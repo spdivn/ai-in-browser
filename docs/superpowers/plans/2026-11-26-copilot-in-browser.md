@@ -29,6 +29,7 @@ copilot-in-browser/
   host/src/ipc-client.ts               # lato browser-mcp del socket
   host/src/acp-session.ts              # processo `copilot --acp`
   host/src/hub-core.ts                 # logica hub testabile
+  host/src/native-send.ts              # framing stdout con limite 1 MB
   host/src/hub.ts                      # entry hub (stdio Native Messaging)
   host/src/mcp-helpers.ts              # ToolSpec→zod, ToolResult→MCP
   host/src/browser-mcp.ts              # entry server MCP stdio
@@ -188,6 +189,7 @@ export type HubToExt =
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }
   | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "permission.cancelled"; requestId: number }
   | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
 
 export type IpcClientMsg =
@@ -1152,18 +1154,19 @@ git add -A && git commit -m "feat(host): ACP session wrapper for copilot --acp"
 ### Task 6: Hub (logica + entry Native Messaging)
 
 **Files:**
-- Create: `host/src/hub-core.ts`, `host/src/hub.ts`
-- Test: `test/hub-core.test.ts`
+- Create: `host/src/hub-core.ts`, `host/src/native-send.ts`, `host/src/hub.ts`
+- Test: `test/hub-core.test.ts`, `test/native-send.test.ts`
 
 - [ ] **Step 1: Test che fallisce**
 
+`test/hub-core.test.ts`:
 ```ts
 import { describe, expect, it, vi } from "vitest";
 import type { AcpEvents } from "../host/src/acp-session";
-import { Hub, type SessionLike } from "../host/src/hub-core";
+import { Hub, TOOL_CALL_TIMEOUT_MS, type SessionLike } from "../host/src/hub-core";
 import type { HubToExt } from "../shared/protocol";
 
-function setup(overrides: Partial<SessionLike> = {}) {
+function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => boolean = () => true) {
   const sent: HubToExt[] = [];
   let events!: AcpEvents;
   const session: SessionLike = {
@@ -1173,7 +1176,7 @@ function setup(overrides: Partial<SessionLike> = {}) {
     stop: vi.fn(),
     ...overrides,
   };
-  const hub = new Hub((m) => sent.push(m), (e) => ((events = e), session), "/home/u");
+  const hub = new Hub((m) => (sent.push(m), deliver(m)), (e) => ((events = e), session), "/home/u");
   return { hub, sent, session, events: () => events };
 }
 
@@ -1195,6 +1198,17 @@ describe("Hub", () => {
     const { hub, sent } = setup({ start: vi.fn(async () => { throw new Error("Authentication required"); }) });
     await hub.handle({ type: "session.start" });
     expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("copilot login") });
+  });
+
+  it("does not report errors from a superseded session.start", async () => {
+    let rejectFirst!: (e: Error) => void;
+    const start = vi
+      .fn<SessionLike["start"]>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)))
+      .mockImplementationOnce(async () => rejectFirst(new Error("stopped")));
+    const { hub, sent } = setup({ start });
+    await Promise.all([hub.handle({ type: "session.start" }), hub.handle({ type: "session.start" })]);
+    expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
   });
 
   it("reports prompt completion and errors", async () => {
@@ -1231,9 +1245,36 @@ describe("Hub", () => {
     void events().onPermission({ title: "Run ls", options: [] }, ac.signal).then(() => (settled = true));
     const req = sent.at(-1) as Extract<HubToExt, { type: "permission.request" }>;
     ac.abort();
+    expect(sent.at(-1)).toEqual({ type: "permission.cancelled", requestId: req.requestId });
     await hub.handle({ type: "permission.reply", requestId: req.requestId, optionId: "allow" });
     await Promise.resolve();
     expect(settled).toBe(false);
+  });
+
+  it("answers null when a permission request cannot be delivered", async () => {
+    const { events } = setup({}, (m) => m.type !== "permission.request");
+    await expect(events().onPermission({ title: "x", options: [] }, new AbortController().signal)).resolves.toBeNull();
+  });
+
+  it("fails a tool call that cannot be delivered and ignores a later result", async () => {
+    const { hub, sent } = setup({}, (m) => m.type !== "tool.call");
+    await expect(hub.callTool("browser_type", { text: "x" })).resolves.toEqual({ ok: false, error: "Argomenti del tool troppo grandi" });
+    const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
+    await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
+  });
+
+  it("times out a tool call the extension never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { hub, sent } = setup();
+      const p = hub.callTool("browser_click", { ref: "e1" });
+      const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
+      vi.advanceTimersByTime(TOOL_CALL_TIMEOUT_MS);
+      await expect(p).resolves.toEqual({ ok: false, error: expect.stringContaining("Timeout") });
+      await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails pending tool calls on shutdown", async () => {
@@ -1264,6 +1305,9 @@ export interface SessionLike {
   stop(): void;
 }
 
+// Longer than browser-mcp's own 120 s IPC timeout, so the client normally gives up first.
+export const TOOL_CALL_TIMEOUT_MS = 130_000;
+
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function describeStartError(e: unknown): string {
@@ -1278,9 +1322,11 @@ export class Hub {
   private pendingTools = new Map<string, (r: ToolResult) => void>();
   private pendingPerms = new Map<number, (optionId: string | null) => void>();
   private seq = 0;
+  private startGen = 0;
 
   constructor(
-    private send: (m: HubToExt) => void,
+    /** Returns false when the message could not be delivered (e.g. too large). */
+    private send: (m: HubToExt) => boolean,
     makeSession: (events: AcpEvents) => SessionLike,
     private defaultCwd: string,
   ) {
@@ -1291,8 +1337,18 @@ export class Hub {
           const requestId = ++this.seq;
           this.pendingPerms.set(requestId, resolve);
           // AcpSession already answered "cancelled" (cancel/exit/stop): drop the entry so a late reply is ignored.
-          signal?.addEventListener("abort", () => this.pendingPerms.delete(requestId), { once: true });
-          this.send({ type: "permission.request", requestId, title, options });
+          // Tell the extension to drop the card too.
+          signal?.addEventListener(
+            "abort",
+            () => {
+              if (this.pendingPerms.delete(requestId)) this.send({ type: "permission.cancelled", requestId });
+            },
+            { once: true },
+          );
+          if (!this.send({ type: "permission.request", requestId, title, options })) {
+            this.pendingPerms.delete(requestId);
+            resolve(null);
+          }
         }),
       onExit: (code, stderrTail) =>
         this.send({ type: "status", copilot: "exited", message: `copilot terminato (codice ${code})${stderrTail ? `: ${stderrTail}` : ""}` }),
@@ -1301,15 +1357,18 @@ export class Hub {
 
   async handle(msg: ExtToHub): Promise<void> {
     switch (msg.type) {
-      case "session.start":
+      case "session.start": {
+        // A newer session.start stops the current one: the superseded start must not report anything.
+        const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
           await this.session.start(msg.cwd?.trim() || this.defaultCwd);
-          this.send({ type: "status", copilot: "ready" });
+          if (gen === this.startGen) this.send({ type: "status", copilot: "ready" });
         } catch (e) {
-          this.send({ type: "status", copilot: "error", message: describeStartError(e) });
+          if (gen === this.startGen) this.send({ type: "status", copilot: "error", message: describeStartError(e) });
         }
         break;
+      }
       case "prompt":
         try {
           this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
@@ -1334,8 +1393,18 @@ export class Hub {
   callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
-      this.pendingTools.set(callId, resolve);
-      this.send({ type: "tool.call", callId, name, args });
+      const timer = setTimeout(() => {
+        if (this.pendingTools.delete(callId)) resolve({ ok: false, error: "Timeout: l'estensione non ha risposto." });
+      }, TOOL_CALL_TIMEOUT_MS);
+      this.pendingTools.set(callId, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      if (!this.send({ type: "tool.call", callId, name, args })) {
+        clearTimeout(timer);
+        this.pendingTools.delete(callId);
+        resolve({ ok: false, error: "Argomenti del tool troppo grandi" });
+      }
     });
   }
 
@@ -1352,24 +1421,87 @@ export class Hub {
 - [ ] **Step 4: Verificare che passi**
 
 Run: `npx vitest run test/hub-core.test.ts`
-Expected: PASS (8 test).
+Expected: PASS (12 test).
 
-- [ ] **Step 5: Implementare entry `host/src/hub.ts`** (stdout è riservato al protocollo Native Messaging: mai `console.log`)
+- [ ] **Step 5: Test e implementazione del framing con limite di dimensione**
+
+`test/native-send.test.ts`:
+```ts
+import { describe, expect, it, vi } from "vitest";
+import { NativeDecoder } from "../host/src/native-codec";
+import { MAX_NATIVE_MESSAGE, makeNativeSender } from "../host/src/native-send";
+
+function setup() {
+  const frames: Buffer[] = [];
+  const send = makeNativeSender((f) => frames.push(f), vi.fn());
+  const decoded = () => frames.flatMap((f) => new NativeDecoder().push(f));
+  return { send, frames, decoded };
+}
+
+const big = "x".repeat(MAX_NATIVE_MESSAGE);
+
+describe("makeNativeSender", () => {
+  it("writes framed messages", () => {
+    const { send, decoded } = setup();
+    expect(send({ type: "status", copilot: "idle" })).toBe(true);
+    expect(decoded()).toEqual([{ type: "status", copilot: "idle" }]);
+  });
+
+  it("replaces an oversized session.update with a notice", () => {
+    const { send, decoded } = setup();
+    expect(send({ type: "session.update", update: { sessionUpdate: "agent_message_chunk", text: big } })).toBe(true);
+    expect(decoded()).toEqual([{ type: "session.update", update: { sessionUpdate: "notice", text: expect.any(String) } }]);
+  });
+
+  it("drops other oversized messages and reports it", () => {
+    const { send, frames } = setup();
+    expect(send({ type: "tool.call", callId: "t1", name: "browser_type", args: { text: big } })).toBe(false);
+    expect(frames).toEqual([]);
+  });
+});
+```
+
+`host/src/native-send.ts`:
+```ts
+import type { HubToExt } from "../../shared/protocol";
+import { encodeNative } from "./native-codec";
+
+// Chrome rejects host→browser messages larger than 1 MB.
+export const MAX_NATIVE_MESSAGE = 1_000_000;
+
+/** Returns a sender that frames messages and enforces the size cap; it returns false when the message was dropped. */
+export function makeNativeSender(write: (frame: Buffer) => void, log: (...parts: unknown[]) => void): (msg: HubToExt) => boolean {
+  return (msg) => {
+    let frame = encodeNative(msg);
+    if (frame.length > MAX_NATIVE_MESSAGE) {
+      log("oversized message", msg.type, frame.length);
+      // Request/reply messages must not be replaced: the caller has to fail its pending entry instead.
+      if (msg.type !== "session.update") return false;
+      frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: "Aggiornamento troppo grande per il browser: omesso." } });
+    }
+    write(frame);
+    return true;
+  };
+}
+```
+
+Run: `npx vitest run test/native-send.test.ts`
+Expected: PASS (3 test).
+
+- [ ] **Step 6: Implementare entry `host/src/hub.ts`** (stdout è riservato al protocollo Native Messaging: mai `console.log`; ogni uscita — stdin chiuso, SIGTERM/SIGINT/SIGHUP, errore su stdout, eccezione non gestita — passa da `close()` che termina anche `copilot`)
 
 ```ts
 import fs from "node:fs";
 import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { ExtToHub, HubToExt } from "../../shared/protocol";
+import type { ExtToHub } from "../../shared/protocol";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
 import { startIpcServer } from "./ipc-server";
-import { NativeDecoder, encodeNative } from "./native-codec";
+import { NativeDecoder } from "./native-codec";
+import { makeNativeSender } from "./native-send";
 import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
-
-// Chrome rejects host→browser messages larger than 1 MB.
-const MAX_NATIVE_MESSAGE = 1_000_000;
 
 function log(...parts: unknown[]): void {
   try {
@@ -1379,13 +1511,34 @@ function log(...parts: unknown[]): void {
   }
 }
 
-function send(msg: HubToExt): void {
-  let frame = encodeNative(msg);
-  if (frame.length > MAX_NATIVE_MESSAGE) {
-    frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: "Aggiornamento troppo grande per il browser: omesso." } });
+const send = makeNativeSender((frame) => process.stdout.write(frame), log);
+
+let hub: Hub | undefined;
+let ipc: net.Server | undefined;
+let closing = false;
+
+function close(code = 0): void {
+  if (closing) return;
+  closing = true;
+  try {
+    hub?.shutdown();
+    ipc?.close();
+  } catch (e) {
+    log("shutdown error", e);
   }
-  process.stdout.write(frame);
+  process.exit(code);
 }
+
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => close(0));
+process.stdout.on("error", (e) => {
+  log("stdout error", e);
+  close(1);
+});
+process.on("uncaughtException", (e) => {
+  log("fatal", e);
+  close(1);
+});
+process.on("unhandledRejection", (e) => log("fatal", e));
 
 async function main(): Promise<void> {
   fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
@@ -1395,32 +1548,41 @@ async function main(): Promise<void> {
   let copilotPath = "copilot";
   let token = "";
   try {
-    copilotPath = JSON.parse(fs.readFileSync(configPath(), "utf8")).copilotPath ?? copilotPath;
-    token = fs.readFileSync(tokenPath(), "utf8").trim();
+    copilotPath = (JSON.parse(fs.readFileSync(configPath(), "utf8")) ?? {}).copilotPath ?? copilotPath;
   } catch (e) {
     log("config error", e);
   }
+  try {
+    token = fs.readFileSync(tokenPath(), "utf8").trim();
+  } catch (e) {
+    log("token error", e);
+  }
 
-  const hub = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
+  const h = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
+  hub = h;
 
-  let ipc: net.Server | undefined;
   if (token) {
     try {
-      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => hub.callTool(n, a) });
+      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => h.callTool(n, a) });
+      ipc.on("error", (e) => log("ipc error", e));
     } catch (e) {
       log("ipc error", e);
     }
   }
 
-  const decoder = new NativeDecoder();
+  let decoder = new NativeDecoder();
   process.stdin.on("data", (chunk: Buffer) => {
-    for (const msg of decoder.push(chunk)) hub.handle(msg as ExtToHub).catch((e) => log("handle error", e));
+    let msgs: unknown[];
+    try {
+      msgs = decoder.push(chunk);
+    } catch (e) {
+      log("decode error", e);
+      decoder = new NativeDecoder();
+      return;
+    }
+    for (const msg of msgs) h.handle(msg as ExtToHub).catch((e) => log("handle error", e));
   });
-  process.stdin.on("end", () => {
-    hub.shutdown();
-    ipc?.close();
-    process.exit(0);
-  });
+  process.stdin.on("end", () => close(0));
 
   send({ type: "status", copilot: "idle" });
   log("hub started");
@@ -1428,16 +1590,16 @@ async function main(): Promise<void> {
 
 main().catch((e) => {
   log("fatal", e);
-  process.exit(1);
+  close(1);
 });
 ```
 
-- [ ] **Step 6: Typecheck**
+- [ ] **Step 7: Typecheck**
 
 Run: `npx tsc --noEmit`
 Expected: exit 0.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
 git add -A && git commit -m "feat(host): hub core and native messaging entry"
@@ -2546,6 +2708,10 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       hub?.postMessage({ type: "permission.reply", requestId: msg.requestId, optionId });
       break;
     }
+    case "permission.cancelled":
+      // copilot withdrew the request (cancel/exit): drop the card; the hub ignores the resulting reply.
+      pending.get(`p${msg.requestId}`)?.resolve(null);
+      break;
     case "status":
       lastStatus = msg;
       broadcast({ type: "hub", msg });
