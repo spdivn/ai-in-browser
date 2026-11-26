@@ -1,0 +1,27 @@
+import fs from "node:fs";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { MCP_SERVER_NAME } from "../../shared/constants";
+import { TOOLS } from "../../shared/tools";
+import { HubClient } from "./ipc-client";
+import { toMcpResult, zodShape } from "./mcp-helpers";
+import { socketPath, tokenPath } from "./paths";
+
+let token = "";
+try {
+  token = fs.readFileSync(tokenPath(), "utf8").trim();
+} catch {
+  /* reported per call below */
+}
+
+const client = new HubClient(socketPath(), token);
+const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" });
+
+for (const spec of TOOLS) {
+  server.registerTool(spec.name, { description: spec.description, inputSchema: zodShape(spec) }, async (args) => {
+    if (!token) return toMcpResult({ ok: false, error: "Token mancante: esegui `npm run install-host`." });
+    return toMcpResult(await client.call(spec.name, args as Record<string, unknown>));
+  });
+}
+
+await server.connect(new StdioServerTransport());
