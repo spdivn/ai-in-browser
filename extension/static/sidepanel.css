@@ -215,3 +215,16 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 [data-contrast="high"] .round-btn:disabled { background: var(--bg); color: var(--fg); border: 2px dashed var(--fg); }
 [data-contrast="high"] #settings::backdrop, [data-contrast="high"] #history::backdrop { background: rgb(0 0 0 / .5); }
 [data-contrast="high"] ::placeholder { color: var(--fg); opacity: .8; font-style: italic; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; }
+.thumbs[hidden] { display: none; }
+.thumbs li { position: relative; }
+.thumbs img { display: block; width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--border); border-radius: 10px; }
+.thumbs button { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 11px; line-height: 1; cursor: pointer; }
+#add-image { padding: 4px 8px; background: none; }
+#add-image:hover { color: var(--fg); }
+.composer.dragging { border-color: var(--brand-3); border-style: dashed; }
+.msg-images { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.msg-images:not(:first-child) { margin-top: 6px; }
+.msg-images img { display: block; flex: none; height: 120px; width: auto; max-width: 100%; object-fit: cover; border-radius: 10px; background: var(--surface); }
+.img-missing { font-style: italic; opacity: .9; }
+[data-contrast="high"] .thumbs img { border: 2px solid var(--fg); }

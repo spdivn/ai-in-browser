@@ -1,10 +1,11 @@
-import type { CopilotState, HubToExt, PromptBlock } from "../../../shared/protocol";
+import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
 import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
 import { PAGE_MARKER, describeUpdate, stripPage, type UpdateView } from "./updates";
 import type { ChatEntry } from "../chats";
+import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -37,6 +38,8 @@ const attachEl = $<HTMLInputElement>("attach");
 const sendEl = $<HTMLButtonElement>("send");
 const stopEl = $<HTMLButtonElement>("stop");
 const composerEl = $<HTMLFormElement>("composer");
+const thumbsEl = $("thumbs");
+const imageFileEl = $<HTMLInputElement>("image-file");
 const chipEls = [...document.querySelectorAll<HTMLButtonElement>(".chip")];
 
 const TOOL_STATUS: Record<string, string> = { pending: "in attesa", in_progress: "in corso", completed: "fatto", failed: "errore", running: "in corso", done: "fatto", denied: "negato", error: "errore" };
@@ -63,6 +66,8 @@ let agentText = "";
 let userEl: HTMLElement | null = null;
 let userText = "";
 let currentChat: string | undefined;
+/** Images waiting to be sent with the next prompt. */
+let pendingImages: ImageData[] = [];
 let chats: ChatEntry[] = [];
 let theme: ThemeSettings = DEFAULT_THEME;
 let ready = false;
@@ -99,6 +104,77 @@ function add(cls: string, text = ""): HTMLElement {
   chatEl.classList.add("has-messages");
   scrollToEnd();
   return el;
+}
+
+function userTextEl(bubble: HTMLElement): HTMLElement {
+  let t = bubble.querySelector<HTMLElement>(".msg-text");
+  if (!t) {
+    t = document.createElement("span");
+    t.className = "msg-text";
+    bubble.prepend(t);
+  }
+  return t;
+}
+
+/** Adds an image (or a placeholder when it was too big to replay) to a user bubble. */
+function addUserImage(bubble: HTMLElement, img: { mimeType: string; data?: string }): void {
+  let box = bubble.querySelector<HTMLElement>(".msg-images");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "msg-images";
+    bubble.append(box);
+  }
+  if (img.data) {
+    const el = document.createElement("img");
+    el.src = dataUrl({ mimeType: img.mimeType, data: img.data });
+    el.alt = "Immagine allegata";
+    box.append(el);
+  } else {
+    const el = document.createElement("span");
+    el.className = "img-missing";
+    el.textContent = "🖼️ Immagine allegata";
+    box.append(el);
+  }
+  scrollToEnd();
+}
+
+function renderThumbs(): void {
+  thumbsEl.hidden = pendingImages.length === 0;
+  thumbsEl.replaceChildren(
+    ...pendingImages.map((img, i) => {
+      const li = document.createElement("li");
+      const el = document.createElement("img");
+      el.src = dataUrl(img);
+      el.alt = `Immagine ${i + 1}`;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "✕";
+      rm.title = "Rimuovi";
+      rm.setAttribute("aria-label", `Rimuovi immagine ${i + 1}`);
+      rm.onclick = () => {
+        pendingImages = pendingImages.filter((p) => p !== img);
+        renderThumbs();
+        inputEl.focus();
+      };
+      li.append(el, rm);
+      return li;
+    }),
+  );
+}
+
+async function addImages(files: Iterable<File>): Promise<void> {
+  for (const file of files) {
+    if (pendingImages.length >= MAX_IMAGES) {
+      add("msg notice error", `Puoi allegare al massimo ${MAX_IMAGES} immagini per messaggio.`);
+      break;
+    }
+    try {
+      pendingImages = [...pendingImages, await readImage(file)];
+    } catch (e) {
+      add("msg notice error", e instanceof Error ? e.message : String(e));
+    }
+    renderThumbs();
+  }
 }
 
 const endAgent = () => {
@@ -203,7 +279,15 @@ function renderUpdate(v: UpdateView): void {
       userEl = add("msg user");
     }
     userText += v.text;
-    userEl.textContent = stripPage(userText);
+    userTextEl(userEl).textContent = stripPage(userText);
+    return;
+  }
+  if (v.kind === "user-image") {
+    if (!userEl) {
+      endAgent();
+      userEl = add("msg user");
+    }
+    addUserImage(userEl, v);
     return;
   }
   if (v.kind === "agent-text") {
@@ -421,11 +505,14 @@ function onMessage(m: SwToPanel): void {
         `Host nativo non disponibile (${m.message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run setup\npoi ricarica l'estensione.`,
       );
       break;
-    case "user.prompt":
+    case "user.prompt": {
       endAgent();
-      add("msg user", m.text);
+      const bubble = add("msg user");
+      if (m.text) userTextEl(bubble).textContent = m.text;
+      for (const img of m.images ?? []) addUserImage(bubble, img);
       setBusy(true);
       break;
+    }
     case "confirm": {
       const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
       const buttons = [{ label: "Consenti", onClick: () => reply("allow") }];
@@ -464,11 +551,14 @@ function requestPageContext(): Promise<{ context?: PageContext; error?: string }
 
 async function submit(): Promise<void> {
   const text = inputEl.value.trim();
-  if (!text || !ready || busy || submitting) return;
+  const images = pendingImages;
+  if ((!text && images.length === 0) || !ready || busy || submitting) return;
   submitting = true;
   refreshComposer();
   try {
-    const blocks: PromptBlock[] = [{ type: "text", text }];
+    // The user's words (if any) come first: the service worker shows the first block as the prompt.
+    const blocks: PromptBlock[] = text ? [{ type: "text", text }] : [];
+    for (const img of images) blocks.push({ type: "image", ...img });
     if (attachEl.checked) {
       const r = await requestPageContext();
       if (r.context) {
@@ -480,7 +570,11 @@ async function submit(): Promise<void> {
     }
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
-    if (post({ type: "hub", msg: { type: "prompt", blocks } })) inputEl.value = "";
+    if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
+      inputEl.value = "";
+      pendingImages = pendingImages.filter((p) => !images.includes(p));
+      renderThumbs();
+    }
   } finally {
     submitting = false;
     refreshComposer();
@@ -507,6 +601,32 @@ composerEl.addEventListener("submit", (e) => {
   e.preventDefault();
   void submit();
 });
+inputEl.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files ?? [])];
+  if (files.length === 0) return;
+  // Keep the text when the clipboard carries both (e.g. a copied spreadsheet range).
+  if (!e.clipboardData?.getData?.("text/plain")) e.preventDefault();
+  void addImages(files);
+});
+const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+composerEl.addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  composerEl.classList.add("dragging");
+});
+composerEl.addEventListener("dragleave", () => composerEl.classList.remove("dragging"));
+composerEl.addEventListener("drop", (e) => {
+  composerEl.classList.remove("dragging");
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (files.length === 0) return;
+  e.preventDefault();
+  void addImages(files);
+});
+$("add-image").onclick = () => imageFileEl.click();
+imageFileEl.onchange = () => {
+  void addImages([...(imageFileEl.files ?? [])]);
+  imageFileEl.value = "";
+};
 inputEl.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter" && !e.shiftKey) {

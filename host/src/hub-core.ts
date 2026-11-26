@@ -1,4 +1,4 @@
-import type { ExtToHub, HubToExt, ModelsState, PromptBlock, ToolResult } from "../../shared/protocol";
+import type { ExtToHub, HubToExt, ModelsState, PromptBlock, SessionUpdate, ToolResult } from "../../shared/protocol";
 import type { AcpEvents } from "./acp-session";
 
 export interface SessionLike {
@@ -37,7 +37,7 @@ export class Hub {
     private defaultCwd: string,
   ) {
     this.session = makeSession({
-      onUpdate: (update) => this.send({ type: "session.update", update }),
+      onUpdate: (update) => this.send({ type: "session.update", update: shrinkReplayedImage(update) }),
       onPermission: ({ title, options }, signal) =>
         new Promise((resolve) => {
           const requestId = ++this.seq;
@@ -136,4 +136,14 @@ export class Hub {
     this.pendingTools.clear();
     this.pendingPerms.clear();
   }
+}
+
+/** Base64 length above which a replayed image would not fit Chrome's 1 MB host→browser message cap. */
+const MAX_REPLAYED_IMAGE = 700_000;
+
+/** Resumed chats replay the user's images: keep the small ones, send only a placeholder for the rest. */
+function shrinkReplayedImage(update: SessionUpdate): SessionUpdate {
+  const c = update.content as { type?: string; mimeType?: string; data?: string } | undefined;
+  if (update.sessionUpdate !== "user_message_chunk" || c?.type !== "image" || (c.data?.length ?? 0) <= MAX_REPLAYED_IMAGE) return update;
+  return { ...update, content: { type: "image", mimeType: c.mimeType } };
 }

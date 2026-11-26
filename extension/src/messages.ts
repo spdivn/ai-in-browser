@@ -1,4 +1,4 @@
-import type { ExtToHub, HubToExt, PermissionOption } from "../../shared/protocol";
+import type { ExtToHub, HubToExt, ImageData, PermissionOption } from "../../shared/protocol";
 
 export interface PageContext {
   url: string;
@@ -11,7 +11,7 @@ export type ConfirmChoice = "allow" | "always" | "deny";
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
   | { type: "hub.disconnected"; message: string }
-  | { type: "user.prompt"; text: string }
+  | { type: "user.prompt"; text: string; images?: ImageData[] }
   | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
   | { type: "request.resolved"; id: string }

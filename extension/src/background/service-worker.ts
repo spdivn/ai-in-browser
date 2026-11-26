@@ -242,8 +242,10 @@ chrome.runtime.onConnect.addListener((port) => {
         }
         if (m.msg.type === "prompt") {
           const first = m.msg.blocks[0];
-          record({ type: "user.prompt", text: first?.type === "text" ? first.text : "" });
-          noteChat(first?.type === "text" ? first.text : "");
+          const text = first?.type === "text" ? first.text : "";
+          const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
+          record({ type: "user.prompt", text, ...(images.length ? { images } : {}) });
+          noteChat(text || "🖼️ Immagine");
         }
         hub.postMessage(m.msg);
         break;

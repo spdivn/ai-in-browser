@@ -44,6 +44,8 @@ describe("describeUpdate", () => {
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
     expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "ciao" } })).toEqual({ kind: "user-text", text: "ciao" });
+    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "AQID" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: "AQID" });
+    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: undefined });
   });
 });
 
@@ -195,6 +197,44 @@ describe("side panel connection", () => {
     expect(blocks.every((b: any) => b.type === "text")).toBe(true);
     expect(blocks[1].text).toContain("https://a.it/");
     expect(blocks[1].text).toContain("corpo");
+  });
+
+  it("pastes, previews, removes and sends images, also without text", async () => {
+    const png = (n: number) => new File([new Uint8Array([n])], `${n}.png`, { type: "image/png" });
+    const paste = new Event("paste", { cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { files: [png(1), png(2)] } });
+    el("input").dispatchEvent(paste);
+    await vi.waitFor(() => expect(el("thumbs").querySelectorAll("img")).toHaveLength(2));
+    expect(el("thumbs").querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AQ==");
+
+    el("thumbs").querySelector<HTMLButtonElement>("button")!.click();
+    expect(el("thumbs").querySelectorAll("img")).toHaveLength(1);
+
+    const bad = new Event("drop", { cancelable: true });
+    Object.defineProperty(bad, "dataTransfer", { value: { files: [new File(["x"], "a.pdf", { type: "application/pdf" })] } });
+    el("composer").dispatchEvent(bad);
+    await vi.waitFor(() => expect(el("messages").textContent).toContain("formato"));
+
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(blocks).toEqual([{ type: "image", mimeType: "image/png", data: "Ag==" }]);
+    expect(el("thumbs").querySelectorAll("img")).toHaveLength(0);
+  });
+
+  it("shows images in the user bubble, live and when replayed", () => {
+    last().emit({ type: "user.prompt", text: "cos'è?", images: [{ mimeType: "image/png", data: "AQ==" }] });
+    const bubble = el("messages").querySelector(".msg.user")!;
+    expect(bubble.textContent).toContain("cos'è?");
+    expect(bubble.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AQ==");
+
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "e questa?" } } } });
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } } } });
+    const replayed = el("messages").querySelectorAll(".msg.user")[1]!;
+    expect(replayed.textContent).toContain("e questa?");
+    expect(replayed.textContent).toContain("Immagine");
   });
 
   it("lists past chats and resumes one, replaying it without the attached page", async () => {

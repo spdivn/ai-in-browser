@@ -76,6 +76,18 @@ describe("Hub", () => {
     expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
   });
 
+  it("drops the data of replayed images too big for the browser", async () => {
+    const { hub, sent, events } = setup();
+    await hub.handle({ type: "session.start" });
+    const img = (data: string) => ({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data } });
+    events().onUpdate(img("AQID"));
+    events().onUpdate(img("A".repeat(800_000)));
+    expect(sent.slice(-2)).toEqual([
+      { type: "session.update", update: img("AQID") },
+      { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } } },
+    ]);
+  });
+
   it("reports prompt completion and errors", async () => {
     const { hub, sent, session } = setup();
     await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "hi" }] });

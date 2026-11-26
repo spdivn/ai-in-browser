@@ -10,8 +10,15 @@ export interface PermissionOption {
   kind: string;
 }
 
+export interface ImageData {
+  mimeType: string;
+  /** Base64, without the data: URL prefix. */
+  data: string;
+}
+
 export type PromptBlock =
   | { type: "text"; text: string }
+  | ({ type: "image" } & ImageData)
   | { type: "resource"; resource: { uri: string; mimeType: string; text: string } };
 
 export interface SessionUpdate {
