@@ -1,158 +1,172 @@
 # Copilot in Browser
 
-Estensione Chromium (Chrome, Edge, Brave, Chromium) che porta **GitHub Copilot CLI** in un side panel e gli permette di leggere e controllare le tab del browser — anche quando usi `copilot` dal terminale.
+A Chromium extension (Chrome, Edge, Brave, Chromium) that brings **GitHub Copilot CLI** into a side panel and lets it read and control your browser tabs — even when you use `copilot` from the terminal.
 
 ```
-Side panel + service worker ──Native Messaging──► hub (Node) ──► copilot --acp   (chat del side panel)
-                                                   ▲ socket locale + token
-             copilot (terminale) / copilot --acp ──► browser-mcp (server MCP "copilot-in-browser")
+Side panel + service worker ──Native Messaging──► hub (Node) ──► copilot --acp   (side panel chat)
+                                                   ▲ local socket + token
+             copilot (terminal) / copilot --acp ──► browser-mcp (MCP server "copilot-in-browser")
 ```
 
-L'hub è avviato da Chrome tramite Native Messaging quando l'estensione si carica e resta attivo finché Chrome è aperto: è lui a servire i tool `browser_*` sia alla chat del side panel sia al `copilot` lanciato nel terminale.
+The hub is started by Chrome through Native Messaging when the extension loads and stays alive as long as Chrome is open: it serves the `browser_*` tools both to the side panel chat and to `copilot` launched from the terminal.
 
-## Requisiti
+> The extension UI is in Italian; UI labels are quoted below as they appear, with an English translation where useful.
 
-- **Node.js ≥ 20**. L'installer scrive nel launcher e nella configurazione MCP il percorso assoluto del `node` con cui lo esegui (es. quello di nvm), perché Chrome avvia l'host con un `PATH` minimale. **Se cambi versione di Node (o la rimuovi) riesegui l'installer.**
-- **GitHub Copilot CLI** installato, nel `PATH` e autenticato (`copilot login`). L'installer salva il percorso di `copilot` che trova nel `PATH`.
-- **Chrome / Chromium / Edge / Brave ≥ 116**, su Linux, macOS o Windows.
+## Requirements
 
-## Installazione
+- **Node.js ≥ 20**. The installer writes the absolute path of the `node` you run it with (e.g. the nvm one) into the launcher and the MCP config, because Chrome starts the host with a minimal `PATH`. **If you switch (or remove) your Node version, re-run the installer.**
+- **GitHub Copilot CLI** installed, on your `PATH` and authenticated (`copilot login`). The installer saves the path of the `copilot` it finds on the `PATH`.
+- **Chrome / Chromium / Edge / Brave ≥ 116**, on Linux, macOS or Windows.
 
-1. Dalla cartella del progetto, un solo comando:
+## Installation
+
+1. From the project folder, a single command:
    ```bash
    npm install
-   npm run setup        # compila dist/ e registra host nativo + server MCP
+   npm run setup        # builds dist/ and registers the native host + MCP server
    ```
-2. Apri `chrome://extensions` (o `edge://extensions`, `brave://extensions`), attiva **Modalità sviluppatore**, clicca **Carica estensione non pacchettizzata** e seleziona la cartella `dist/extension`.
-3. Clicca l'icona dell'estensione: si apre il side panel e lo stato passa a **Pronto**. Se il browser era già aperto con l'estensione caricata, ricaricala.
+2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`), enable **Developer mode**, click **Load unpacked** and select the `dist/extension` folder.
+3. Click the extension icon: the side panel opens and the status turns to **Pronto** (Ready). If the browser was already open with the extension loaded, reload it.
 
-Non serve copiare l'ID: `manifest.json` contiene una chiave pubblica (`"key"`) che fissa l'ID a `cdlghmlokolpmlichmfgbddfbbhjomkf` su qualunque PC e cartella, e l'installer lo ricava da lì. Solo se rimuovi la chiave dal manifest passa l'ID a mano: `npm run setup -- --extension-id <ID>` (`install-host` resta come alias).
+You don't need to copy the ID: `manifest.json` contains a public key (`"key"`) that pins the ID to `cdlghmlokolpmlichmfgbddfbbhjomkf` on any machine and folder, and the installer derives it from there. Only if you remove the key from the manifest do you need to pass the ID by hand: `npm run setup -- --extension-id <ID>` (`install-host` remains as an alias).
 
-Riesegui `npm run setup` se cambi versione di Node o sposti la cartella del progetto (i percorsi in `dist/host` sono assoluti).
+Re-run `npm run setup` if you change Node version or move the project folder (paths in `dist/host` are absolute).
 
-### Cosa scrive l'installer
+### What the installer writes
 
-| Percorso | Contenuto |
+| Path | Content |
 |---|---|
-| `~/.copilot-in-browser/` (permessi `0700`) | cartella dell'app |
-| `~/.copilot-in-browser/token` (`0600`) | token casuale per l'IPC hub ↔ browser-mcp (creato solo se manca) |
-| `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…", "path": "…" }`: percorso di `copilot` e `PATH` del terminale da cui hai eseguito il setup (serve a hook e server MCP di Copilot, es. comandi in `~/.local/bin`). **Se cambi il `PATH`, riesegui il setup.** |
-| `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher che fissa il `node` corrente ed esegue `dist/host/hub.js` |
-| Manifest Native Messaging `com.github.copilot_in_browser.json` | vedi sotto; `allowed_origins` contiene solo `chrome-extension://<ID>/` |
-| `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) | aggiunge/aggiorna il server `copilot-in-browser` (`node dist/host/browser-mcp.js`, `tools: ["*"]`) conservando gli altri server; se il file non è JSON valido l'installer si ferma senza toccare nulla |
+| `~/.copilot-in-browser/` (mode `0700`) | app folder |
+| `~/.copilot-in-browser/token` (`0600`) | random token for hub ↔ browser-mcp IPC (created only if missing) |
+| `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…", "path": "…" }`: path of `copilot` and the `PATH` of the terminal you ran setup from (needed by Copilot hooks and MCP servers, e.g. commands in `~/.local/bin`). **If you change your `PATH`, re-run setup.** |
+| `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher that pins the current `node` and runs `dist/host/hub.js` |
+| Native Messaging manifest `com.github.copilot_in_browser.json` | see below; `allowed_origins` contains only `chrome-extension://<ID>/` |
+| `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) | adds/updates the `copilot-in-browser` server (`node dist/host/browser-mcp.js`, `tools: ["*"]`) keeping the other servers; if the file is not valid JSON the installer stops without touching anything |
 
-Manifest Native Messaging, scritti **solo per i browser la cui cartella profilo esiste**:
+Native Messaging manifests are written **only for browsers whose profile folder exists**:
 
-- **Linux**: `~/.config/{google-chrome,chromium,microsoft-edge,BraveSoftware/Brave-Browser}/NativeMessagingHosts/` e, per Chromium snap, `~/snap/chromium/common/chromium/NativeMessagingHosts/` (se esiste `~/snap/chromium`).
+- **Linux**: `~/.config/{google-chrome,chromium,microsoft-edge,BraveSoftware/Brave-Browser}/NativeMessagingHosts/` and, for snap Chromium, `~/snap/chromium/common/chromium/NativeMessagingHosts/` (if `~/snap/chromium` exists).
 - **macOS**: `~/Library/Application Support/{Google/Chrome,Chromium,Microsoft Edge,BraveSoftware/Brave-Browser}/NativeMessagingHosts/`.
-- **Windows**: il manifest va in `%USERPROFILE%\.copilot-in-browser\` e viene registrato in `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,BraveSoftware\Brave-Browser}\NativeMessagingHosts\com.github.copilot_in_browser`.
+- **Windows**: the manifest goes into `%USERPROFILE%\.copilot-in-browser\` and is registered under `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,BraveSoftware\Brave-Browser}\NativeMessagingHosts\com.github.copilot_in_browser`.
 
-Se non trova nessun browser l'installer termina con errore elencando le cartelle controllate. I browser **Flatpak** (`~/.var/app/…`) non sono supportati.
+If no browser is found the installer exits with an error listing the folders it checked. **Flatpak** browsers (`~/.var/app/…`) are not supported.
 
-A runtime l'hub crea anche `~/.copilot-in-browser/hub.sock` (socket Unix `0600`; su Windows la named pipe `\\.\pipe\copilot-in-browser-<utente>`) e il log `~/.copilot-in-browser/hub.log`.
+At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0600`; on Windows the named pipe `\\.\pipe\copilot-in-browser-<user>`) and the log `~/.copilot-in-browser/hub.log`.
 
-## Uso
+## Usage
 
 ### Side panel
-- Chatta con Copilot (risposte in streaming in markdown, una riga di stato per ogni tool call). **Stop** interrompe la risposta, **Nuova sessione** riavvia `copilot --acp`.
-- **Allega pagina corrente** aggiunge URL, titolo e testo della tab attiva al prompt.
-- **Impostazioni**: cartella di lavoro della sessione (default: home utente) e siti consentiti in modalità Automatico (rimovibili).
-- Le richieste di permesso di Copilot stesso (comandi shell, scrittura file…) compaiono come card con le opzioni proposte da Copilot.
-- Riaprendo il side panel si rivede la cronologia della sessione corrente finché il service worker resta attivo.
+- Chat with Copilot (streaming markdown answers). **Enter** sends, **Shift+Enter** inserts a newline; **Stop** interrupts the answer, **Nuova sessione** (`+`, New session) starts a new chat.
+- **Header**: shows the chat title (generated by Copilot with its first answer, 2–5 words) and, while it works, what it is doing ("Sta scrivendo…", "Clic…", …).
+- **Model**: the selector above the input lists the models available in Copilot CLI; the choice is saved and applied to later sessions.
+- **Pagina corrente** (Current page): attaches the active tab's URL, title and text to the prompt (as inline text). The welcome-screen suggestions ("Riassumi questa pagina", "Link principali", "Cosa posso fare qui?") attach it on their own when needed.
+- **Images**: attach them with the image button, by pasting (Ctrl+V) or by dropping them onto the panel. Up to 5 per message, PNG/JPEG/GIF/WebP; large ones are scaled down (longest side 1568 px, JPEG), GIFs are sent as-is (max 5 MB).
+- **Chat recenti** (Recent chats, clock icon): the last 50 chats; clicking one resumes the Copilot session (`session/load`) and replays its history in the panel, ✕ removes it from the list. In resumed chats the attached page text is hidden and images too large to replay show as a placeholder.
+- **Impostazioni** (Settings, gear icon):
+  - session working directory (default: user home);
+  - sites allowed in Auto mode: add them with the input field or remove them;
+  - **Aspetto** (Appearance): system / light / dark scheme, color theme (Viola, Oceano, Smeraldo, Tramonto, Rosa, Grafite, or two custom colors) and **Alto contrasto (WCAG AAA)** high-contrast mode. The toolbar icon follows the theme;
+  - **Modalità debug** (Debug mode): shows the technical steps in the chat (Copilot tool calls and `browser_*` tools), hidden otherwise.
+- The side panel chat can use **only the browser tools**: Copilot's local tools (shell, file read/write, search, sub-agents, skills…) are disabled with `--excluded-tools`. Any permission request from Copilot itself still shows up as a card with the options it offers.
+- Settings, mode, theme, model and recent chats are stored in `chrome.storage.local`.
 
-### Permessi (selettore in alto, salvato in `chrome.storage.local`)
-- **Sola lettura**: Copilot può solo leggere tab, pagine e screenshot; le azioni vengono rifiutate.
-- **Chiedi** (default): ogni azione (click, digitazione, navigazione, tasti, scroll, apertura/chiusura tab) mostra una card **Consenti / Nega**. Senza risposta entro 60 s l'azione è negata.
-- **Automatico**: azioni senza conferma sui siti in allowlist (sottodomini inclusi); altrove la card offre anche **Consenti sempre per questo sito**, che aggiunge il dominio.
-- Sempre bloccate, in ogni modalità: pagine `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` e il Chrome Web Store ("Pagina protetta"). `browser_navigate`/`browser_tab_new` accettano solo URL `http(s)` (più `about:blank`).
-- Se la tab cambia dominio tra la conferma e l'esecuzione, l'azione viene annullata.
+### Permissions (selector at the top)
+- **🔒 Lettura** (Read-only): Copilot can only read tabs, pages and screenshots; actions are refused.
+- **✋ Chiedi** (Ask, default): every action (click, typing, navigation, keys, scroll, opening/closing tabs) shows a **Consenti / Nega** (Allow / Deny) card. Without an answer within 60 s the action is denied.
+- **⚡ Auto**: actions run without confirmation on allowlisted sites (subdomains included); elsewhere the card also offers **Consenti sempre per questo sito** (Always allow for this site), which adds the domain.
+- Always blocked, in every mode: `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` pages and the Chrome Web Store ("Pagina protetta", Protected page). `browser_navigate`/`browser_tab_new` only accept `http(s)` URLs (plus `about:blank`).
+- If the tab changes domain between confirmation and execution, the action is cancelled.
 
-### I 13 tool (server MCP `copilot-in-browser`)
+### The 13 tools (MCP server `copilot-in-browser`)
 
-| Tool | Tipo | Cosa fa |
+| Tool | Kind | What it does |
 |---|---|---|
-| `browser_tabs_list` | lettura | elenca le tab (id, titolo, URL); `*` marca la tab bersaglio |
-| `browser_tab_select` | lettura | porta in primo piano una tab e la rende bersaglio |
-| `browser_get_page_text` | lettura | titolo, URL e testo visibile (max 20 000 caratteri) |
-| `browser_read_page` | lettura | albero di accessibilità semplificato con ref `[e12]` per gli elementi interattivi (password mascherate) |
-| `browser_find` | lettura | cerca elementi per testo visibile o selettore CSS, restituisce i ref |
-| `browser_screenshot` | lettura | JPEG dell'area visibile (senza overlay) |
-| `browser_navigate` | azione | va a un URL, oppure `back` / `forward` |
-| `browser_click` | azione | click su un ref |
-| `browser_type` | azione | imposta il valore di input/textarea/contenteditable o sceglie un'opzione di `<select>` |
-| `browser_press_key` | azione | preme un tasto (Enter, Tab, Escape, Backspace, frecce, PageUp/Down, Home, End) come input "trusted" |
-| `browser_scroll` | azione | scorre su/giù o porta in vista un ref |
-| `browser_tab_new` | azione | apre una tab con un URL e la rende bersaglio |
-| `browser_tab_close` | azione | chiude una tab per id |
+| `browser_tabs_list` | read | lists tabs (id, title, URL); `*` marks the target tab |
+| `browser_tab_select` | read | brings a tab to the front and makes it the target |
+| `browser_get_page_text` | read | title, URL and visible text (max 20,000 characters) |
+| `browser_read_page` | read | simplified accessibility tree with `[e12]` refs for interactive elements (passwords masked) |
+| `browser_find` | read | finds elements by visible text or CSS selector, returns their refs |
+| `browser_screenshot` | read | JPEG of the visible area (without overlay) |
+| `browser_navigate` | action | goes to a URL, or `back` / `forward` |
+| `browser_click` | action | clicks a ref |
+| `browser_type` | action | sets the value of an input/textarea or picks a `<select>` option; in `contenteditable` editors (Teams, CKEditor, ProseMirror…) it types as trusted input and checks the text actually landed |
+| `browser_press_key` | action | presses a key (Enter, Tab, Escape, Backspace, arrows, PageUp/Down, Home, End) as trusted input |
+| `browser_scroll` | action | scrolls up/down or brings a ref into view |
+| `browser_tab_new` | action | opens a tab with a URL and makes it the target |
+| `browser_tab_close` | action | closes a tab by id |
 
-Mentre Copilot agisce su una pagina compaiono un bordo viola, la pill "Copilot sta lavorando qui" e un cursore animato con l'etichetta dell'azione; l'overlay sparisce a fine risposta o dopo 15 s di inattività.
+While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui" (Copilot is working here) pill with the action label appear; actions on an element (click, typing) also show an animated cursor on it, while reading, scrolling and navigation only show the label. The overlay disappears when the answer ends or after 15 s of inactivity.
 
-`browser_press_key` usa `chrome.debugger`: per un istante Chrome mostra la barra gialla "… ha avviato il debug di questo browser". È normale; la sessione di debug viene chiusa subito dopo il tasto.
+`browser_press_key` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
 
-### Dal terminale
-Con il browser aperto e l'estensione attiva, `copilot` vede i tool `browser_*` tramite `~/.copilot/mcp-config.json`:
+### From the terminal
+With the browser open and the extension active, `copilot` sees the `browser_*` tools through `~/.copilot/mcp-config.json`:
 
 ```bash
-copilot                                    # interattivo: "leggi la pagina aperta nel browser e riassumila"
-copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser
+copilot                                    # interactive: "read the page open in the browser and summarize it"
+copilot -p "Use browser_tabs_list and tell me the titles of the open tabs" --allow-tool copilot-in-browser
 ```
 
-Le conferme delle azioni seguono la modalità scelta nel side panel. Se il side panel è chiuso compaiono un badge sull'icona e una notifica di sistema; la card è visibile quando apri il panel. Se il browser non è aperto i tool rispondono "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva."
+Action confirmations follow the mode selected in the side panel. If the side panel is closed, a badge on the icon and a system notification appear; the card is shown when you open the panel. If the browser is not open the tools reply "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva." (Browser not connected).
 
-## Sviluppo
+## Development
 
 ```bash
-npm test             # unit test (Vitest)
+npm test             # unit tests (Vitest)
 npm run typecheck    # tsc --noEmit
 npm run build        # dist/host + dist/extension
-npm run smoke        # build + smoke test dell'host (vedi sotto)
+npm run smoke        # build + host smoke test (see below)
 ```
 
-### Smoke test dell'host
-`npm run smoke` (Linux/macOS) **non tocca il tuo profilo**: esegue l'installer con `HOME` e `COPILOT_HOME` puntati a `.smoke/home` (ignorata da git) e verifica manifest, launcher, token, merge di `mcp-config.json`; poi controlla che `browser-mcp` esponga 13 tool e risponda "Browser non connesso" senza hub; infine avvia l'hub tramite il launcher (come fa Chrome) con una finta estensione sul canale Native Messaging e verifica che una chiamata MCP arrivi all'estensione e torni indietro.
+### Host smoke test
+`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 13 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back.
 
 ```bash
 npm run build && node scripts/smoke.mjs --prompt
 ```
-aggiunge un prompt reale a `copilot --acp` (serve `copilot login`; per l'autenticazione usa il tuo `COPILOT_HOME`, senza modificarne `mcp-config.json`). Atteso: `status starting`, `status ready`, righe `session.update … agent_message_chunk`, `prompt.done end_turn`.
+adds a real prompt to `copilot --acp` (requires `copilot login`; authentication uses your `COPILOT_HOME`, without modifying its `mcp-config.json`). Expected: `status starting`, `status ready`, `session.update … agent_message_chunk` lines, `prompt.done end_turn`.
 
-### Verifica end-to-end manuale
-1. `npm run setup`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
-2. Servire la fixture: `python3 -m http.server 8765 -d test/fixtures` (o `npx --yes http-server test/fixtures -p 8765`) e aprire `http://localhost:8765/form.html`.
-3. Modalità **Chiedi**: "Compila il campo Nome con 'Ivan' e invia il form". Attese: card di conferma per `browser_type` e `browser_click`; dopo **Consenti** la pagina mostra "Inviato: Ivan". Nel frattempo: bordo viola + pill "Copilot sta lavorando qui", cursore viola sul campo Nome ("Digitazione") e poi su "Invia" ("Clic", con onda); a risposta conclusa l'overlay sparisce.
-4. Modalità **Sola lettura**: stessa richiesta → Copilot riferisce che l'azione è disattivata; la pagina non cambia.
-5. Modalità **Automatico**: alla prima azione scegliere **Consenti sempre per questo sito** → `localhost` compare in Impostazioni; la richiesta successiva non chiede conferma.
-6. **Allega pagina corrente** + "Di cosa parla questa pagina?" → risposta basata sulla fixture.
-7. "Premi Tab nella pagina" → barra gialla di debug per un istante, il focus si sposta.
-8. Aprire `chrome://settings` e chiedere di leggerla → errore "Pagina protetta".
-9. `browser_screenshot` ("fai uno screenshot della pagina") → l'immagine non contiene l'overlay.
-10. Terminale: `copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser` → elenco corretto.
-11. Chiudere il side panel, dal terminale chiedere un click in modalità Chiedi → badge + notifica; riaprendo il panel la card è presente.
+### Manual end-to-end check
+1. `npm run setup`, reload the extension, open the side panel: status **Pronto**.
+2. Serve the fixture: `python3 -m http.server 8765 -d test/fixtures` (or `npx --yes http-server test/fixtures -p 8765`) and open `http://localhost:8765/form.html`.
+3. **Chiedi** mode: "Compila il campo Nome con 'Ivan' e invia il form" (fill the Nome field with 'Ivan' and submit). Expected: confirmation cards for `browser_type` and `browser_click`; after **Consenti** the page shows "Inviato: Ivan". Meanwhile: purple border + "Copilot sta lavorando qui" pill, purple cursor on the Nome field ("Digitazione") and then on "Invia" ("Clic", with a ripple); when the answer ends the overlay disappears. The chat gets a title in the header.
+4. **Lettura** mode: same request → Copilot reports that the action is disabled; the page does not change.
+5. **Auto** mode: on the first action choose **Consenti sempre per questo sito** → `localhost` appears in Settings; the next request does not ask for confirmation.
+6. **Pagina corrente** + "What is this page about?" → answer based on the fixture.
+7. Paste a screenshot (Ctrl+V) + "What do you see?" → the thumbnail shows in the composer and in the message; the answer describes the image.
+8. "Press Tab in the page" → yellow debug bar for a moment, focus moves.
+9. Open `chrome://settings` and ask to read it → "Pagina protetta" error.
+10. `browser_screenshot` ("take a screenshot of the page") → the image does not contain the overlay.
+11. **Chat recenti**: open an earlier chat → history is replayed and the conversation continues.
+12. Settings: change theme, scheme and high contrast → panel and toolbar icon update; enable **Modalità debug** → tool calls appear in the chat.
+13. Terminal: `copilot -p "Use browser_tabs_list and tell me the titles of the open tabs" --allow-tool copilot-in-browser` → correct list.
+14. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
 
-## Risoluzione problemi
+## Troubleshooting
 
-- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer non eseguito, ID sbagliato o browser non rilevato (controlla l'output dell'installer: elenca le cartelle in cui ha scritto il manifest). Riesegui `npm run setup` e ricarica l'estensione.
-- **"Native host has exited" / l'hub muore subito**: di solito il `node` fissato nel launcher non esiste più (versione nvm rimossa) o `dist/` è stata cancellata/spostata. Riesegui l'installer. Dettagli in `~/.copilot-in-browser/hub.log`.
-- **"Copilot CLI non trovato"**: `copilot` è stato spostato o reinstallato altrove; riesegui l'installer (salva il percorso in `config.json`).
-- **"Copilot non autenticato"**: `copilot login` nel terminale, poi **Nuova sessione**.
-- **"Browser non connesso" dal terminale**: il browser non è aperto, l'estensione è disattivata o l'host non parte (vedi sopra). Con più profili/browser attivi serve il terminale solo l'ultimo hub avviato (il più recente prende il socket).
-- **"Token mancante"**: `~/.copilot-in-browser/token` assente; riesegui l'installer.
-- **"…mcp-config.json non è JSON valido"**: correggi o rimuovi il file e riesegui l'installer.
-- **Chromium snap**: il manifest viene scritto, ma il confinamento snap potrebbe impedire l'avvio del launcher in `~/.copilot-in-browser`; se l'hub non parte usa Chrome/Chromium non-snap.
-- **Pagina "Pagina protetta"**: comportamento voluto per le pagine interne del browser e il Web Store.
+- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer not run, wrong ID or browser not detected (check the installer output: it lists the folders where it wrote the manifest). Re-run `npm run setup` and reload the extension.
+- **"Native host has exited" / the hub dies immediately**: usually the `node` pinned in the launcher no longer exists (nvm version removed) or `dist/` was deleted/moved. Re-run the installer. Details in `~/.copilot-in-browser/hub.log`.
+- **"Copilot CLI non trovato"** (not found): `copilot` was moved or reinstalled elsewhere; re-run the installer (it saves the path in `config.json`).
+- **"Copilot non autenticato"** (not authenticated): run `copilot login` in the terminal, then **Nuova sessione**.
+- **"Browser non connesso" from the terminal**: the browser is not open, the extension is disabled or the host doesn't start (see above). With several profiles/browsers running, only the most recently started hub serves the terminal (the newest one takes the socket).
+- **"Token mancante"** (missing token): `~/.copilot-in-browser/token` is missing; re-run the installer.
+- **"…mcp-config.json non è JSON valido"** (not valid JSON): fix or remove the file and re-run the installer.
+- **No model selector**: it appears only when Copilot CLI reports the available models; update Copilot CLI if it stays hidden.
+- **Snap Chromium**: the manifest is written, but snap confinement may prevent starting the launcher in `~/.copilot-in-browser`; if the hub doesn't start use non-snap Chrome/Chromium.
+- **"Pagina protetta"**: intended behaviour for internal browser pages and the Web Store.
 
-## Disinstallazione
+## Uninstall
 
-Non c'è uno script di disinstallazione. A mano:
-1. Rimuovi l'estensione da `chrome://extensions`.
-2. Elimina i file `com.github.copilot_in_browser.json` nelle cartelle `NativeMessagingHosts` elencate sopra (Windows: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.github.copilot_in_browser" /f`, e analoghe per Chromium, Edge, Brave).
-3. Elimina `~/.copilot-in-browser/`.
-4. Rimuovi la voce `copilot-in-browser` da `mcpServers` in `~/.copilot/mcp-config.json` (o `$COPILOT_HOME/mcp-config.json`).
+There is no uninstall script. By hand:
+1. Remove the extension from `chrome://extensions`.
+2. Delete the `com.github.copilot_in_browser.json` files in the `NativeMessagingHosts` folders listed above (Windows: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.github.copilot_in_browser" /f`, and the same for Chromium, Edge, Brave).
+3. Delete `~/.copilot-in-browser/`.
+4. Remove the `copilot-in-browser` entry from `mcpServers` in `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`).
 
-## Note di sicurezza
+## Security notes
 
-- Solo l'estensione con l'ID indicato (`allowed_origins`) può avviare l'host nativo.
-- Il socket/pipe dell'hub accetta comandi solo da client che presentano il token di `~/.copilot-in-browser/token` (cartella `0700`, file e socket `0600`); connessioni non autenticate vengono chiuse dopo 5 s. Qualunque processo del tuo utente che legga il token può però controllare il browser: è lo stesso perimetro di fiducia di Copilot CLI.
-- La sessione del side panel avvia `copilot --acp --allow-tool copilot-in-browser`: Copilot non chiede conferme proprie per i tool del browser perché il controllo è fatto dall'estensione (modalità + allowlist + pagine protette). Gli altri permessi di Copilot (shell, file) restano soggetti alle sue conferme, mostrate nel side panel.
-- L'estensione ha `host_permissions: <all_urls>` e il permesso `debugger`: i contenuti delle pagine aperte possono finire nel contesto del modello. Usa **Sola lettura** o **Chiedi** su siti sensibili e ricorda che il testo di una pagina può contenere istruzioni malevole (prompt injection): rileggi le card di conferma prima di consentire.
-- I campi password sono mascherati in `browser_read_page`, ma `browser_get_page_text` e gli screenshot mostrano ciò che è visibile nella pagina.
+- Only the extension with the listed ID (`allowed_origins`) can start the native host.
+- The hub socket/pipe accepts commands only from clients presenting the token in `~/.copilot-in-browser/token` (folder `0700`, file and socket `0600`); unauthenticated connections are closed after 5 s. Any process of your user that can read the token can however control the browser: it is the same trust boundary as Copilot CLI.
+- The side panel session runs `copilot --acp --allow-tool copilot-in-browser --excluded-tools bash view create edit grep glob …`: Copilot does not ask its own confirmations for the browser tools because the extension enforces them (mode + allowlist + protected pages), and it has no access to the local machine's shell, files or sub-agents. `copilot` launched from the terminal has none of these restrictions.
+- The extension has `host_permissions: <all_urls>` and the `debugger` permission: content of open pages (and attached images) can end up in the model's context. Use **Lettura** or **Chiedi** on sensitive sites and remember that page text can contain malicious instructions (prompt injection): read the confirmation cards before allowing.
+- Password fields are masked in `browser_read_page`, but `browser_get_page_text` and screenshots show whatever is visible on the page.
