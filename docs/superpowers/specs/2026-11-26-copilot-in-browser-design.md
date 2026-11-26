@@ -41,7 +41,7 @@ browser-mcp (server MCP stdio) ── usato da `copilot --acp` e da `copilot` ne
 - Messaggi: JSON delimitato da newline, `{id, type, payload}`.
 
 ## Tool MCP (prefisso `browser_`)
-Lettura: `tabs_list`, `tab_select`, `get_page_text`, `read_page` (albero accessibile semplificato; ogni elemento interattivo ha un `ref` stabile per la durata dello snapshot), `find` (testo o selettore CSS), `screenshot` (PNG della tab attiva via `captureVisibleTab`).
+Lettura: `tabs_list`, `tab_select`, `get_page_text`, `read_page` (albero accessibile semplificato; ogni elemento interattivo ha un `ref` stabile per la durata dello snapshot), `find` (testo o selettore CSS), `screenshot` (JPEG della tab attiva via `captureVisibleTab`).
 
 Azione: `navigate`, `click(ref)`, `type(ref, text)`, `press_key(key)`, `scroll(direction|ref)`, `tab_new(url)`, `tab_close(tabId)`.
 

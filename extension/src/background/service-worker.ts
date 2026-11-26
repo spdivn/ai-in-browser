@@ -3,7 +3,7 @@ import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
-import { executeTool, getPageContext, resolveToolUrl } from "./tool-executor";
+import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 2000;
@@ -16,11 +16,17 @@ let confirmSeq = 0;
 let permState: PermissionState = DEFAULT_PERMISSIONS;
 const panels = new Set<chrome.runtime.Port>();
 const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void }>();
+/** Tab-changing tools: their target legitimately differs from the confirmed page. */
+const NO_PAGE_RECHECK = new Set(["browser_navigate", "browser_tab_new", "browser_tab_close", "browser_tab_select"]);
+let execChain: Promise<unknown> = Promise.resolve();
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-chrome.storage.local.get("perm").then((r) => {
-  if (r.perm) permState = r.perm as PermissionState;
-});
+const permReady = chrome.storage.local
+  .get("perm")
+  .then((r) => {
+    if (r.perm) permState = r.perm as PermissionState;
+  })
+  .catch(() => {});
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
 });
@@ -46,6 +52,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
       if (!pending.has(id)) return;
       clearTimeout(timer);
       pending.delete(id);
+      chrome.notifications.clear(id).catch(() => {});
       broadcast({ type: "request.resolved", id });
       updateBadge();
       resolve(v);
@@ -60,15 +67,47 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
   });
 }
 
+/** Runs tool executions one at a time, in arrival order. */
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = execChain.then(fn, fn);
+  execChain = run.catch(() => {});
+  return run;
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
+  if (NO_PAGE_RECHECK.has(name) || target.tabId === undefined) return false;
+  const tab = await chrome.tabs.get(target.tabId).catch(() => undefined);
+  return !tab || hostOf(tab.url) !== hostOf(target.url);
+}
+
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
-  const url = await resolveToolUrl(name, args).catch(() => undefined);
+  if (name === "browser_tab_new" || (name === "browser_navigate" && args.url !== "back" && args.url !== "forward")) {
+    try {
+      webUrl(args.url);
+    } catch (e) {
+      record({ type: "tool.activity", name, status: "denied", detail: errorText(e) });
+      return { ok: false, error: errorText(e) };
+    }
+  }
+  let target: ToolTarget;
+  try {
+    target = await resolveTarget(name, args);
+  } catch (e) {
+    record({ type: "tool.activity", name, status: "error", detail: errorText(e) });
+    return { ok: false, error: errorText(e) };
+  }
+  const url = target.url;
+  await permReady;
   const d = decide(permState, spec.kind, url);
   if (d.decision === "deny") {
     record({ type: "tool.activity", name, status: "denied", detail: d.reason });
     return { ok: false, error: d.reason };
   }
+  let confirmed = false;
   if (d.decision === "ask") {
     const id = `c${++confirmSeq}`;
     const choice = await ask<ConfirmChoice>(id, { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow }, CONFIRM_TIMEOUT_MS, "deny");
@@ -81,11 +120,19 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       permState = addToAllowlist(permState, host);
       await chrome.storage.local.set({ perm: permState });
     }
+    confirmed = true;
   }
-  record({ type: "tool.activity", name, status: "running" });
-  const result = await executeTool(name, args);
-  record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
-  return result;
+  return serialized(async () => {
+    if (confirmed && (await pageChanged(name, target))) {
+      const error = "La pagina è cambiata dopo la conferma; ripeti browser_read_page.";
+      record({ type: "tool.activity", name, status: "error", detail: error });
+      return { ok: false, error };
+    }
+    record({ type: "tool.activity", name, status: "running" });
+    const result = await executeTool(name, args, target.tabId);
+    record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
+    return result;
+  });
 }
 
 async function onHubMessage(msg: HubToExt): Promise<void> {
@@ -123,7 +170,8 @@ function connectHub(): void {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
     lastStatus = undefined;
-    for (const [id, entry] of pending) if (id.startsWith("p")) entry.resolve(null);
+    // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
+    for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
     broadcast({ type: "hub.disconnected", message: lastDisconnect });
   });
 }
@@ -143,7 +191,11 @@ chrome.runtime.onConnect.addListener((port) => {
           port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
           return;
         }
-        if (m.msg.type === "session.start") history = [];
+        if (m.msg.type === "session.start") {
+          // another panel already started a session: ignore the duplicate.
+          if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
+          history = [];
+        }
         if (m.msg.type === "prompt") {
           const first = m.msg.blocks[0];
           record({ type: "user.prompt", text: first?.type === "text" ? first.text : "" });

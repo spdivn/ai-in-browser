@@ -13,7 +13,7 @@ const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: fal
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Only web pages: blocks javascript:, data:, file:, chrome: and other privileged schemes. */
-function webUrl(raw: unknown): string {
+export function webUrl(raw: unknown): string {
   const url = String(raw);
   let protocol: string;
   try {
@@ -40,10 +40,12 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
 
 async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = []): Promise<T> {
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  if (!res || res.result === undefined) throw new Error("Script non eseguito nella pagina.");
   return res.result as T;
 }
 
-function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
+/** Resolves when the tab finishes loading. checkNow: also resolve if it is already complete (not for navigations not yet started). */
+function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -55,6 +57,14 @@ function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
     };
     const timer = setTimeout(done, timeoutMs);
     chrome.tabs.onUpdated.addListener(listener);
+    if (checkNow) {
+      chrome.tabs.get(tabId).then(
+        (t) => {
+          if (t.status === "complete") done();
+        },
+        done,
+      );
+    }
   });
 }
 
@@ -72,13 +82,23 @@ async function pressKey(tabId: number, key: string): Promise<void> {
   }
 }
 
-/** URL whose domain governs the permission decision for this call. */
-export async function resolveToolUrl(name: string, args: Record<string, unknown>): Promise<string | undefined> {
-  if (name === "browser_tabs_list") return undefined;
-  if (name === "browser_tab_new") return String(args.url);
-  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return String(args.url);
-  if (name === "browser_tab_select" || name === "browser_tab_close") return (await chrome.tabs.get(Number(args.tabId))).url;
-  return (await targetTab()).url;
+export interface ToolTarget {
+  /** Tab the call will run on (pinned across confirmation). */
+  tabId?: number;
+  /** URL whose domain governs the permission decision for this call. */
+  url?: string;
+}
+
+export async function resolveTarget(name: string, args: Record<string, unknown>): Promise<ToolTarget> {
+  if (name === "browser_tabs_list") return {};
+  if (name === "browser_tab_new") return { url: String(args.url) };
+  if (name === "browser_tab_select" || name === "browser_tab_close") {
+    const tab = await chrome.tabs.get(Number(args.tabId));
+    return { tabId: tab.id, url: tab.url };
+  }
+  const tab = await targetTab();
+  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return { tabId: tab.id, url: String(args.url) };
+  return { tabId: tab.id, url: tab.url };
 }
 
 export async function getPageContext(): Promise<PageContext> {
@@ -86,7 +106,24 @@ export async function getPageContext(): Promise<PageContext> {
   return runInTab(tab.id!, getPageText);
 }
 
-export async function executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+async function captureTab(tabId: number): Promise<string> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active) {
+    await chrome.tabs.update(tabId, { active: true });
+    await sleep(150);
+  }
+  try {
+    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg)) throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.");
+    throw new Error(`Screenshot non riuscito: ${msg}`);
+  }
+}
+
+/** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
+export async function executeTool(name: string, args: Record<string, unknown>, tabId?: number): Promise<ToolResult> {
+  const tid = async () => tabId ?? (await targetTab()).id!;
   try {
     switch (name) {
       case "browser_tabs_list": {
@@ -102,47 +139,45 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
         return text(`Tab ${tab.id} selezionata: ${tab.title}`);
       }
       case "browser_get_page_text": {
-        const p = await getPageContext();
+        const p = await runInTab<PageContext>(await tid(), getPageText);
         return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}`);
       }
       case "browser_read_page":
-        return text(await runInTab((await targetTab()).id!, readPage));
+        return text(await runInTab(await tid(), readPage));
       case "browser_find":
-        return text(await runInTab((await targetTab()).id!, findElements, [String(args.query)]));
+        return text(await runInTab(await tid(), findElements, [String(args.query)]));
       case "browser_screenshot": {
-        const tab = await targetTab();
-        if (!tab.active) await chrome.tabs.update(tab.id!, { active: true });
-        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-        return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
+        const dataUrl = await captureTab(await tid());
+        return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
       case "browser_navigate": {
         if (args.url !== "back" && args.url !== "forward") webUrl(args.url);
-        const tab = await targetTab();
-        const loaded = waitForLoad(tab.id!);
-        if (args.url === "back") await chrome.tabs.goBack(tab.id!);
-        else if (args.url === "forward") await chrome.tabs.goForward(tab.id!);
-        else await chrome.tabs.update(tab.id!, { url: String(args.url) });
+        const id = await tid();
+        const loaded = waitForLoad(id, false);
+        if (args.url === "back") await chrome.tabs.goBack(id);
+        else if (args.url === "forward") await chrome.tabs.goForward(id);
+        else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
-        const t = await chrome.tabs.get(tab.id!);
+        const t = await chrome.tabs.get(id);
         return text(`Pagina caricata: ${t.title} (${t.url})`);
       }
       case "browser_click": {
-        const r = await runInTab((await targetTab()).id!, clickRef, [String(args.ref)]);
+        const r = await runInTab(await tid(), clickRef, [String(args.ref)]);
         await sleep(500);
         return fromPage(r);
       }
       case "browser_type":
-        return fromPage(await runInTab((await targetTab()).id!, typeRef, [String(args.ref), String(args.text)]));
+        return fromPage(await runInTab(await tid(), typeRef, [String(args.ref), String(args.text)]));
       case "browser_press_key":
-        await pressKey((await targetTab()).id!, String(args.key));
+        await pressKey(await tid(), String(args.key));
         await sleep(300);
         return text(`Tasto ${args.key} premuto.`);
       case "browser_scroll":
-        return fromPage(await runInTab((await targetTab()).id!, scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
+        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url) });
         targetTabId = tab.id;
-        await waitForLoad(tab.id!);
+        await waitForLoad(tab.id!, true);
         return text(`Nuova tab ${tab.id} aperta e selezionata.`);
       }
       case "browser_tab_close": {

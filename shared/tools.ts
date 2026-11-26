@@ -24,7 +24,7 @@ export const TOOLS: ToolSpec[] = [
   { name: "browser_get_page_text", kind: "read", description: "Return title, URL and visible text of the target tab (max 20000 chars).", params: {} },
   { name: "browser_read_page", kind: "read", description: "Return a simplified accessibility tree of the target tab. Interactive elements have refs like [e12] usable with browser_click/browser_type/browser_scroll. Refs are invalidated by the next browser_read_page.", params: {} },
   { name: "browser_find", kind: "read", description: "Find elements by visible text or CSS selector in the target tab; returns refs.", params: { query: { type: "string", description: "Visible text or CSS selector" } } },
-  { name: "browser_screenshot", kind: "read", description: "PNG screenshot of the visible area of the target tab.", params: {} },
+  { name: "browser_screenshot", kind: "read", description: "JPEG screenshot of the visible area of the target tab.", params: {} },
   { name: "browser_navigate", kind: "action", description: "Navigate the target tab to a URL, or go 'back' / 'forward'.", params: { url: { type: "string", description: "Absolute URL, 'back' or 'forward'" } } },
   { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
   { name: "browser_type", kind: "action", description: "Replace the value of a text input/textarea/contenteditable element by ref, or choose a <select> option by value or visible text. Use browser_click for checkboxes, radios and buttons.", params: { ref, text: { type: "string", description: "Text to set" } } },

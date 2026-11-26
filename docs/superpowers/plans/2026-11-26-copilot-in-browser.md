@@ -231,7 +231,7 @@ export const TOOLS: ToolSpec[] = [
   { name: "browser_get_page_text", kind: "read", description: "Return title, URL and visible text of the target tab (max 20000 chars).", params: {} },
   { name: "browser_read_page", kind: "read", description: "Return a simplified accessibility tree of the target tab. Interactive elements have refs like [e12] usable with browser_click/browser_type/browser_scroll. Refs are invalidated by the next browser_read_page.", params: {} },
   { name: "browser_find", kind: "read", description: "Find elements by visible text or CSS selector in the target tab; returns refs.", params: { query: { type: "string", description: "Visible text or CSS selector" } } },
-  { name: "browser_screenshot", kind: "read", description: "PNG screenshot of the visible area of the target tab.", params: {} },
+  { name: "browser_screenshot", kind: "read", description: "JPEG screenshot of the visible area of the target tab.", params: {} },
   { name: "browser_navigate", kind: "action", description: "Navigate the target tab to a URL, or go 'back' / 'forward'.", params: { url: { type: "string", description: "Absolute URL, 'back' or 'forward'" } } },
   { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
   { name: "browser_type", kind: "action", description: "Replace the value of a text input/textarea/contenteditable element by ref, or choose a <select> option by value or visible text. Use browser_click for checkboxes, radios and buttons.", params: { ref, text: { type: "string", description: "Text to set" } } },
@@ -2758,7 +2758,7 @@ const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: fal
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Only web pages: blocks javascript:, data:, file:, chrome: and other privileged schemes. */
-function webUrl(raw: unknown): string {
+export function webUrl(raw: unknown): string {
   const url = String(raw);
   let protocol: string;
   try {
@@ -2785,10 +2785,12 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
 
 async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = []): Promise<T> {
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  if (!res || res.result === undefined) throw new Error("Script non eseguito nella pagina.");
   return res.result as T;
 }
 
-function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
+/** Resolves when the tab finishes loading. checkNow: also resolve if it is already complete (not for navigations not yet started). */
+function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -2800,6 +2802,14 @@ function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
     };
     const timer = setTimeout(done, timeoutMs);
     chrome.tabs.onUpdated.addListener(listener);
+    if (checkNow) {
+      chrome.tabs.get(tabId).then(
+        (t) => {
+          if (t.status === "complete") done();
+        },
+        done,
+      );
+    }
   });
 }
 
@@ -2817,13 +2827,23 @@ async function pressKey(tabId: number, key: string): Promise<void> {
   }
 }
 
-/** URL whose domain governs the permission decision for this call. */
-export async function resolveToolUrl(name: string, args: Record<string, unknown>): Promise<string | undefined> {
-  if (name === "browser_tabs_list") return undefined;
-  if (name === "browser_tab_new") return String(args.url);
-  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return String(args.url);
-  if (name === "browser_tab_select" || name === "browser_tab_close") return (await chrome.tabs.get(Number(args.tabId))).url;
-  return (await targetTab()).url;
+export interface ToolTarget {
+  /** Tab the call will run on (pinned across confirmation). */
+  tabId?: number;
+  /** URL whose domain governs the permission decision for this call. */
+  url?: string;
+}
+
+export async function resolveTarget(name: string, args: Record<string, unknown>): Promise<ToolTarget> {
+  if (name === "browser_tabs_list") return {};
+  if (name === "browser_tab_new") return { url: String(args.url) };
+  if (name === "browser_tab_select" || name === "browser_tab_close") {
+    const tab = await chrome.tabs.get(Number(args.tabId));
+    return { tabId: tab.id, url: tab.url };
+  }
+  const tab = await targetTab();
+  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return { tabId: tab.id, url: String(args.url) };
+  return { tabId: tab.id, url: tab.url };
 }
 
 export async function getPageContext(): Promise<PageContext> {
@@ -2831,7 +2851,24 @@ export async function getPageContext(): Promise<PageContext> {
   return runInTab(tab.id!, getPageText);
 }
 
-export async function executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+async function captureTab(tabId: number): Promise<string> {
+  const tab = await chrome.tabs.get(tabId);
+  if (!tab.active) {
+    await chrome.tabs.update(tabId, { active: true });
+    await sleep(150);
+  }
+  try {
+    return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg)) throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.");
+    throw new Error(`Screenshot non riuscito: ${msg}`);
+  }
+}
+
+/** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
+export async function executeTool(name: string, args: Record<string, unknown>, tabId?: number): Promise<ToolResult> {
+  const tid = async () => tabId ?? (await targetTab()).id!;
   try {
     switch (name) {
       case "browser_tabs_list": {
@@ -2847,47 +2884,45 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
         return text(`Tab ${tab.id} selezionata: ${tab.title}`);
       }
       case "browser_get_page_text": {
-        const p = await getPageContext();
+        const p = await runInTab<PageContext>(await tid(), getPageText);
         return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}`);
       }
       case "browser_read_page":
-        return text(await runInTab((await targetTab()).id!, readPage));
+        return text(await runInTab(await tid(), readPage));
       case "browser_find":
-        return text(await runInTab((await targetTab()).id!, findElements, [String(args.query)]));
+        return text(await runInTab(await tid(), findElements, [String(args.query)]));
       case "browser_screenshot": {
-        const tab = await targetTab();
-        if (!tab.active) await chrome.tabs.update(tab.id!, { active: true });
-        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-        return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
+        const dataUrl = await captureTab(await tid());
+        return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
       case "browser_navigate": {
         if (args.url !== "back" && args.url !== "forward") webUrl(args.url);
-        const tab = await targetTab();
-        const loaded = waitForLoad(tab.id!);
-        if (args.url === "back") await chrome.tabs.goBack(tab.id!);
-        else if (args.url === "forward") await chrome.tabs.goForward(tab.id!);
-        else await chrome.tabs.update(tab.id!, { url: String(args.url) });
+        const id = await tid();
+        const loaded = waitForLoad(id, false);
+        if (args.url === "back") await chrome.tabs.goBack(id);
+        else if (args.url === "forward") await chrome.tabs.goForward(id);
+        else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
-        const t = await chrome.tabs.get(tab.id!);
+        const t = await chrome.tabs.get(id);
         return text(`Pagina caricata: ${t.title} (${t.url})`);
       }
       case "browser_click": {
-        const r = await runInTab((await targetTab()).id!, clickRef, [String(args.ref)]);
+        const r = await runInTab(await tid(), clickRef, [String(args.ref)]);
         await sleep(500);
         return fromPage(r);
       }
       case "browser_type":
-        return fromPage(await runInTab((await targetTab()).id!, typeRef, [String(args.ref), String(args.text)]));
+        return fromPage(await runInTab(await tid(), typeRef, [String(args.ref), String(args.text)]));
       case "browser_press_key":
-        await pressKey((await targetTab()).id!, String(args.key));
+        await pressKey(await tid(), String(args.key));
         await sleep(300);
         return text(`Tasto ${args.key} premuto.`);
       case "browser_scroll":
-        return fromPage(await runInTab((await targetTab()).id!, scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
+        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url) });
         targetTabId = tab.id;
-        await waitForLoad(tab.id!);
+        await waitForLoad(tab.id!, true);
         return text(`Nuova tab ${tab.id} aperta e selezionata.`);
       }
       case "browser_tab_close": {
@@ -2913,7 +2948,7 @@ import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
-import { executeTool, getPageContext, resolveToolUrl } from "./tool-executor";
+import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 2000;
@@ -2926,11 +2961,17 @@ let confirmSeq = 0;
 let permState: PermissionState = DEFAULT_PERMISSIONS;
 const panels = new Set<chrome.runtime.Port>();
 const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void }>();
+/** Tab-changing tools: their target legitimately differs from the confirmed page. */
+const NO_PAGE_RECHECK = new Set(["browser_navigate", "browser_tab_new", "browser_tab_close", "browser_tab_select"]);
+let execChain: Promise<unknown> = Promise.resolve();
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-chrome.storage.local.get("perm").then((r) => {
-  if (r.perm) permState = r.perm as PermissionState;
-});
+const permReady = chrome.storage.local
+  .get("perm")
+  .then((r) => {
+    if (r.perm) permState = r.perm as PermissionState;
+  })
+  .catch(() => {});
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
 });
@@ -2956,6 +2997,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
       if (!pending.has(id)) return;
       clearTimeout(timer);
       pending.delete(id);
+      chrome.notifications.clear(id).catch(() => {});
       broadcast({ type: "request.resolved", id });
       updateBadge();
       resolve(v);
@@ -2970,15 +3012,47 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
   });
 }
 
+/** Runs tool executions one at a time, in arrival order. */
+function serialized<T>(fn: () => Promise<T>): Promise<T> {
+  const run = execChain.then(fn, fn);
+  execChain = run.catch(() => {});
+  return run;
+}
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
+  if (NO_PAGE_RECHECK.has(name) || target.tabId === undefined) return false;
+  const tab = await chrome.tabs.get(target.tabId).catch(() => undefined);
+  return !tab || hostOf(tab.url) !== hostOf(target.url);
+}
+
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
-  const url = await resolveToolUrl(name, args).catch(() => undefined);
+  if (name === "browser_tab_new" || (name === "browser_navigate" && args.url !== "back" && args.url !== "forward")) {
+    try {
+      webUrl(args.url);
+    } catch (e) {
+      record({ type: "tool.activity", name, status: "denied", detail: errorText(e) });
+      return { ok: false, error: errorText(e) };
+    }
+  }
+  let target: ToolTarget;
+  try {
+    target = await resolveTarget(name, args);
+  } catch (e) {
+    record({ type: "tool.activity", name, status: "error", detail: errorText(e) });
+    return { ok: false, error: errorText(e) };
+  }
+  const url = target.url;
+  await permReady;
   const d = decide(permState, spec.kind, url);
   if (d.decision === "deny") {
     record({ type: "tool.activity", name, status: "denied", detail: d.reason });
     return { ok: false, error: d.reason };
   }
+  let confirmed = false;
   if (d.decision === "ask") {
     const id = `c${++confirmSeq}`;
     const choice = await ask<ConfirmChoice>(id, { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow }, CONFIRM_TIMEOUT_MS, "deny");
@@ -2991,11 +3065,19 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       permState = addToAllowlist(permState, host);
       await chrome.storage.local.set({ perm: permState });
     }
+    confirmed = true;
   }
-  record({ type: "tool.activity", name, status: "running" });
-  const result = await executeTool(name, args);
-  record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
-  return result;
+  return serialized(async () => {
+    if (confirmed && (await pageChanged(name, target))) {
+      const error = "La pagina è cambiata dopo la conferma; ripeti browser_read_page.";
+      record({ type: "tool.activity", name, status: "error", detail: error });
+      return { ok: false, error };
+    }
+    record({ type: "tool.activity", name, status: "running" });
+    const result = await executeTool(name, args, target.tabId);
+    record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
+    return result;
+  });
 }
 
 async function onHubMessage(msg: HubToExt): Promise<void> {
@@ -3033,7 +3115,8 @@ function connectHub(): void {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
     lastStatus = undefined;
-    for (const [id, entry] of pending) if (id.startsWith("p")) entry.resolve(null);
+    // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
+    for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
     broadcast({ type: "hub.disconnected", message: lastDisconnect });
   });
 }
@@ -3053,7 +3136,11 @@ chrome.runtime.onConnect.addListener((port) => {
           port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
           return;
         }
-        if (m.msg.type === "session.start") history = [];
+        if (m.msg.type === "session.start") {
+          // another panel already started a session: ignore the duplicate.
+          if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
+          history = [];
+        }
         if (m.msg.type === "prompt") {
           const first = m.msg.blocks[0];
           record({ type: "user.prompt", text: first?.type === "text" ? first.text : "" });
