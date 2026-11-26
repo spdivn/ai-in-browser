@@ -1176,6 +1176,7 @@ Expected: PASS (7 test).
 
 ```ts
 import fs from "node:fs";
+import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { ExtToHub, HubToExt } from "../../shared/protocol";
@@ -1205,7 +1206,7 @@ function send(msg: HubToExt): void {
 }
 
 async function main(): Promise<void> {
-  fs.mkdirSync(appDir(), { recursive: true });
+  fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
   // Chrome starts hosts with a minimal PATH; copilot may be a node script.
   process.env.PATH = [path.dirname(process.execPath), process.env.PATH ?? ""].join(path.delimiter);
 
@@ -1220,9 +1221,10 @@ async function main(): Promise<void> {
 
   const hub = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
 
+  let ipc: net.Server | undefined;
   if (token) {
     try {
-      await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => hub.callTool(n, a) });
+      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => hub.callTool(n, a) });
     } catch (e) {
       log("ipc error", e);
     }
@@ -1234,6 +1236,7 @@ async function main(): Promise<void> {
   });
   process.stdin.on("end", () => {
     hub.shutdown();
+    ipc?.close();
     process.exit(0);
   });
 
@@ -1517,7 +1520,8 @@ if (!argv.includes("--extension-id") || !isValidExtensionId(extensionId)) {
 const platform = process.platform;
 const home = os.homedir();
 const dir = appDir(home);
-fs.mkdirSync(dir, { recursive: true });
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+fs.chmodSync(dir, 0o700);
 
 if (!fs.existsSync(tokenPath(home))) {
   fs.writeFileSync(tokenPath(home), crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
