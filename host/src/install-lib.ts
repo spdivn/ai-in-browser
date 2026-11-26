@@ -11,12 +11,21 @@ export function nativeManifest(launcherPath: string, extensionId: string) {
   };
 }
 
-export function manifestDirs(platform: NodeJS.Platform, home: string): string[] {
+/** `dir` is where the manifest goes; it is used only if `requires` (the browser's profile root) exists. */
+export function manifestDirs(platform: NodeJS.Platform, home: string): { dir: string; requires: string }[] {
   if (platform === "linux") {
-    return ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, ".config", b, "NativeMessagingHosts"));
+    const cfg = ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"].map((b) => {
+      const root = path.posix.join(home, ".config", b);
+      return { dir: path.posix.join(root, "NativeMessagingHosts"), requires: root };
+    });
+    const snap = path.posix.join(home, "snap", "chromium");
+    return [...cfg, { dir: path.posix.join(snap, "common", "chromium", "NativeMessagingHosts"), requires: snap }];
   }
   if (platform === "darwin") {
-    return ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, "Library", "Application Support", b, "NativeMessagingHosts"));
+    return ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((b) => {
+      const root = path.posix.join(home, "Library", "Application Support", b);
+      return { dir: path.posix.join(root, "NativeMessagingHosts"), requires: root };
+    });
   }
   return [];
 }
@@ -25,18 +34,48 @@ export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\
   (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
 );
 
+const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const batEscape = (s: string) => s.replace(/%/g, "%%");
+
+/** Launcher pins the absolute node path and prepends its dir to PATH (Chrome's PATH may lack nvm's node, needed by `#!/usr/bin/env node`). */
 export function launcherScript(platform: NodeJS.Platform, nodePath: string, scriptPath: string): { fileName: string; content: string } {
   if (platform === "win32") {
-    return { fileName: `${path.win32.basename(scriptPath, ".js")}.bat`, content: `@echo off\r\n"${nodePath}" "${scriptPath}" %*\r\n` };
+    const nodeDir = path.win32.dirname(nodePath);
+    return {
+      fileName: `${path.win32.basename(scriptPath, ".js")}.bat`,
+      content: `@echo off\r\nset "PATH=${batEscape(nodeDir)};%PATH%"\r\n"${batEscape(nodePath)}" "${batEscape(scriptPath)}" %*\r\n`,
+    };
   }
-  return { fileName: `${path.posix.basename(scriptPath, ".js")}.sh`, content: `#!/bin/sh\nexec "${nodePath}" "${scriptPath}" "$@"\n` };
+  const nodeDir = path.posix.dirname(nodePath);
+  return {
+    fileName: `${path.posix.basename(scriptPath, ".js")}.sh`,
+    content: `#!/bin/sh\nexport PATH=${shQuote(nodeDir)}:"$PATH"\nexec ${shQuote(nodePath)} ${shQuote(scriptPath)} "$@"\n`,
+  };
 }
 
-export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }): string {
-  const cfg = existing ? JSON.parse(existing) : {};
-  cfg.mcpServers ??= {};
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }, fileName = "mcp-config.json"): string {
+  const text = existing?.trim();
+  let cfg: unknown = {};
+  if (text) {
+    try {
+      cfg = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`);
+    }
+  }
+  if (!isPlainObject(cfg)) throw new Error(`${fileName}: la radice deve essere un oggetto JSON.`);
+  if (cfg.mcpServers === undefined) cfg.mcpServers = {};
+  if (!isPlainObject(cfg.mcpServers)) throw new Error(`${fileName}: "mcpServers" deve essere un oggetto JSON.`);
   cfg.mcpServers[MCP_SERVER_NAME] = { type: "local", command: entry.command, args: entry.args, tools: ["*"] };
   return JSON.stringify(cfg, null, 2) + "\n";
+}
+
+/** Picks the runnable copilot from `where copilot` output: first .exe, else .cmd/.bat (skips the extensionless npm shim). */
+export function pickWindowsExecutable(whereOutput: string): string | undefined {
+  const lines = whereOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => /\.exe$/i.test(l)) ?? lines.find((l) => /\.(cmd|bat)$/i.test(l));
 }
 
 export function isValidExtensionId(id: string | undefined): id is string {

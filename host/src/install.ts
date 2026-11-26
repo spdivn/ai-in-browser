@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest } from "./install-lib";
+import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
 function fail(msg: string): never {
@@ -22,24 +22,44 @@ if (!argv.includes("--extension-id") || !isValidExtensionId(extensionId)) {
 const platform = process.platform;
 const home = os.homedir();
 const dir = appDir(home);
-fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-fs.chmodSync(dir, 0o700);
 
-if (!fs.existsSync(tokenPath(home))) {
-  fs.writeFileSync(tokenPath(home), crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
-}
-
-let copilotPath: string;
+let copilotPath: string | undefined;
 try {
-  copilotPath = execFileSync(platform === "win32" ? "where" : "which", ["copilot"], { encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  copilotPath =
+    platform === "win32"
+      ? pickWindowsExecutable(execFileSync("where", ["copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
+      : execFileSync("sh", ["-c", "command -v copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(/\r?\n/)[0].trim() || undefined;
 } catch {
-  fail("Copilot CLI non trovato nel PATH. Installalo e riprova.");
+  copilotPath = undefined;
 }
-fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
+if (!copilotPath) {
+  fail(platform === "win32" ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova." : "Copilot CLI non trovato nel PATH. Installalo e riprova.");
+}
 
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 const hubJs = path.join(distDir, "hub.js");
 const mcpJs = path.join(distDir, "browser-mcp.js");
+
+// Merge MCP config before touching anything, so a broken user file aborts the install cleanly.
+const mcpFile = path.join(process.env.COPILOT_HOME || path.join(home, ".copilot"), "mcp-config.json");
+let mcpContent: string;
+try {
+  const existing = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, "utf8") : undefined;
+  mcpContent = mergeMcpConfig(existing, { command: process.execPath, args: [mcpJs] }, mcpFile);
+} catch (e) {
+  fail((e as Error).message);
+}
+
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+fs.chmodSync(dir, 0o700);
+
+const tokenFile = tokenPath(home);
+if (!fs.existsSync(tokenFile) || fs.readFileSync(tokenFile, "utf8").trim() === "") {
+  fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
+}
+fs.chmodSync(tokenFile, 0o600);
+
+fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
 
 const launcher = launcherScript(platform, process.execPath, hubJs);
 const launcherPath = path.join(dir, launcher.fileName);
@@ -51,23 +71,30 @@ if (platform === "win32") {
   const manifestFile = path.join(dir, `${HOST_NAME}.json`);
   fs.writeFileSync(manifestFile, manifest);
   for (const key of WINDOWS_REGISTRY_KEYS) {
-    execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
+    try {
+      execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
+    } catch (e) {
+      fail(`Impossibile scrivere la chiave di registro ${key}: ${(e as Error).message}`);
+    }
     registered.push(key);
   }
 } else {
-  for (const d of manifestDirs(platform, home)) {
-    if (!fs.existsSync(path.dirname(d))) continue;
+  const candidates = manifestDirs(platform, home);
+  for (const { dir: d, requires } of candidates) {
+    if (!fs.existsSync(requires)) continue;
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, `${HOST_NAME}.json`), manifest);
     registered.push(d);
   }
+  if (registered.length === 0) {
+    fail("Nessun browser Chromium trovato per registrare l'host. Cartelle controllate:\n  " + candidates.map((c) => c.requires).join("\n  "));
+  }
 }
-if (registered.length === 0) fail("Nessun browser Chromium trovato per registrare l'host.");
 
-const mcpFile = path.join(home, ".copilot", "mcp-config.json");
 fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
-const existing = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, "utf8") : undefined;
-fs.writeFileSync(mcpFile, mergeMcpConfig(existing, { command: process.execPath, args: [mcpJs] }));
+const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
+fs.writeFileSync(tmpMcp, mcpContent);
+fs.renameSync(tmpMcp, mcpFile);
 
 console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
 console.log(`✔ Server MCP aggiunto a ${mcpFile}`);

@@ -1738,8 +1738,13 @@ git add -A && git commit -m "feat(host): browser MCP server forwarding to hub"
 - [ ] **Step 1: Test che fallisce**
 
 ```ts
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest } from "../host/src/install-lib";
+import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "../host/src/install-lib";
+
+const entry = { command: "/n/node", args: ["/d/browser-mcp.js"] };
 
 describe("install-lib", () => {
   it("builds the native messaging manifest", () => {
@@ -1752,23 +1757,76 @@ describe("install-lib", () => {
     });
   });
 
-  it("lists per-browser manifest dirs on linux and mac, none on windows", () => {
-    expect(manifestDirs("linux", "/home/u")).toContain("/home/u/.config/google-chrome/NativeMessagingHosts");
-    expect(manifestDirs("darwin", "/Users/u")).toContain("/Users/u/Library/Application Support/Google/Chrome/NativeMessagingHosts");
+  it("lists per-browser manifest dirs on linux (incl. snap) and mac, none on windows", () => {
+    expect(manifestDirs("linux", "/home/u")).toContainEqual({ dir: "/home/u/.config/google-chrome/NativeMessagingHosts", requires: "/home/u/.config/google-chrome" });
+    expect(manifestDirs("linux", "/home/u")).toContainEqual({ dir: "/home/u/snap/chromium/common/chromium/NativeMessagingHosts", requires: "/home/u/snap/chromium" });
+    expect(manifestDirs("darwin", "/Users/u")).toContainEqual({
+      dir: "/Users/u/Library/Application Support/Google/Chrome/NativeMessagingHosts",
+      requires: "/Users/u/Library/Application Support/Google/Chrome",
+    });
     expect(manifestDirs("win32", "C:\\Users\\u")).toEqual([]);
     expect(WINDOWS_REGISTRY_KEYS[0]).toBe("HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.github.copilot_in_browser");
   });
 
-  it("creates launchers that pin the absolute node path", () => {
-    expect(launcherScript("linux", "/n/node", "/d/hub.js")).toEqual({ fileName: "hub.sh", content: '#!/bin/sh\nexec "/n/node" "/d/hub.js" "$@"\n' });
-    expect(launcherScript("win32", "C:\\n\\node.exe", "C:\\d\\hub.js")).toEqual({ fileName: "hub.bat", content: '@echo off\r\n"C:\\n\\node.exe" "C:\\d\\hub.js" %*\r\n' });
+  it("creates launchers that pin the absolute node path and put its dir on PATH", () => {
+    expect(launcherScript("linux", "/n/node", "/d/hub.js")).toEqual({
+      fileName: "hub.sh",
+      content: "#!/bin/sh\nexport PATH='/n':\"$PATH\"\nexec '/n/node' '/d/hub.js' \"$@\"\n",
+    });
+    expect(launcherScript("win32", "C:\\n\\node.exe", "C:\\d\\hub.js")).toEqual({
+      fileName: "hub.bat",
+      content: '@echo off\r\nset "PATH=C:\\n;%PATH%"\r\n"C:\\n\\node.exe" "C:\\d\\hub.js" %*\r\n',
+    });
+  });
+
+  it("quotes special characters in launchers", () => {
+    expect(launcherScript("linux", "/o'k/$x/node", "/d/hub.js").content).toBe(
+      "#!/bin/sh\nexport PATH='/o'\\''k/$x':\"$PATH\"\nexec '/o'\\''k/$x/node' '/d/hub.js' \"$@\"\n",
+    );
+    expect(launcherScript("win32", "C:\\100%\\node.exe", "C:\\d\\hub.js").content).toBe(
+      '@echo off\r\nset "PATH=C:\\100%%;%PATH%"\r\n"C:\\100%%\\node.exe" "C:\\d\\hub.js" %*\r\n',
+    );
+  });
+
+  it("generated sh launcher runs correctly with quotes and $ in paths", () => {
+    if (process.platform === "win32") return;
+    const tmp = path.join(__dirname, "..", ".tmp-launcher-test", "it's $HOME");
+    fs.mkdirSync(tmp, { recursive: true });
+    try {
+      const script = path.join(tmp, "echo.js");
+      fs.writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)))");
+      const l = launcherScript("linux", process.execPath, script);
+      const lp = path.join(tmp, l.fileName);
+      fs.writeFileSync(lp, l.content, { mode: 0o755 });
+      expect(JSON.parse(execFileSync(lp, ["a b"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } }))).toEqual(["a b"]);
+    } finally {
+      fs.rmSync(path.join(__dirname, "..", ".tmp-launcher-test"), { recursive: true, force: true });
+    }
   });
 
   it("merges the MCP server entry without touching others", () => {
-    const merged = JSON.parse(mergeMcpConfig('{"mcpServers":{"other":{"type":"http","url":"u"}}}', { command: "/n/node", args: ["/d/browser-mcp.js"] }));
+    const merged = JSON.parse(mergeMcpConfig('{"mcpServers":{"other":{"type":"http","url":"u"}}}', entry));
     expect(merged.mcpServers.other).toEqual({ type: "http", url: "u" });
     expect(merged.mcpServers["copilot-in-browser"]).toEqual({ type: "local", command: "/n/node", args: ["/d/browser-mcp.js"], tools: ["*"] });
     expect(JSON.parse(mergeMcpConfig(undefined, { command: "n", args: [] })).mcpServers["copilot-in-browser"].command).toBe("n");
+  });
+
+  it("treats whitespace-only MCP config as empty", () => {
+    expect(Object.keys(JSON.parse(mergeMcpConfig("  \n", entry)).mcpServers)).toEqual(["copilot-in-browser"]);
+  });
+
+  it("refuses to overwrite malformed MCP configs", () => {
+    expect(() => mergeMcpConfig("{oops", entry, "/h/mcp-config.json")).toThrow(/\/h\/mcp-config\.json.*JSON/);
+    expect(() => mergeMcpConfig("null", entry)).toThrow(/radice/);
+    expect(() => mergeMcpConfig("[]", entry)).toThrow(/radice/);
+    expect(() => mergeMcpConfig('{"mcpServers":[]}', entry)).toThrow(/mcpServers/);
+    expect(() => mergeMcpConfig('{"mcpServers":null}', entry)).toThrow(/mcpServers/);
+  });
+
+  it("picks the runnable copilot from `where` output", () => {
+    expect(pickWindowsExecutable("C:\\npm\\copilot\r\nC:\\npm\\copilot.cmd\r\n")).toBe("C:\\npm\\copilot.cmd");
+    expect(pickWindowsExecutable("C:\\npm\\copilot\r\nC:\\npm\\copilot.cmd\r\nC:\\bin\\copilot.EXE\r\n")).toBe("C:\\bin\\copilot.EXE");
+    expect(pickWindowsExecutable("C:\\npm\\copilot\r\n")).toBeUndefined();
   });
 
   it("validates extension ids", () => {
@@ -1799,12 +1857,21 @@ export function nativeManifest(launcherPath: string, extensionId: string) {
   };
 }
 
-export function manifestDirs(platform: NodeJS.Platform, home: string): string[] {
+/** `dir` is where the manifest goes; it is used only if `requires` (the browser's profile root) exists. */
+export function manifestDirs(platform: NodeJS.Platform, home: string): { dir: string; requires: string }[] {
   if (platform === "linux") {
-    return ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, ".config", b, "NativeMessagingHosts"));
+    const cfg = ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"].map((b) => {
+      const root = path.posix.join(home, ".config", b);
+      return { dir: path.posix.join(root, "NativeMessagingHosts"), requires: root };
+    });
+    const snap = path.posix.join(home, "snap", "chromium");
+    return [...cfg, { dir: path.posix.join(snap, "common", "chromium", "NativeMessagingHosts"), requires: snap }];
   }
   if (platform === "darwin") {
-    return ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, "Library", "Application Support", b, "NativeMessagingHosts"));
+    return ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((b) => {
+      const root = path.posix.join(home, "Library", "Application Support", b);
+      return { dir: path.posix.join(root, "NativeMessagingHosts"), requires: root };
+    });
   }
   return [];
 }
@@ -1813,18 +1880,48 @@ export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\
   (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
 );
 
+const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const batEscape = (s: string) => s.replace(/%/g, "%%");
+
+/** Launcher pins the absolute node path and prepends its dir to PATH (Chrome's PATH may lack nvm's node, needed by `#!/usr/bin/env node`). */
 export function launcherScript(platform: NodeJS.Platform, nodePath: string, scriptPath: string): { fileName: string; content: string } {
   if (platform === "win32") {
-    return { fileName: `${path.win32.basename(scriptPath, ".js")}.bat`, content: `@echo off\r\n"${nodePath}" "${scriptPath}" %*\r\n` };
+    const nodeDir = path.win32.dirname(nodePath);
+    return {
+      fileName: `${path.win32.basename(scriptPath, ".js")}.bat`,
+      content: `@echo off\r\nset "PATH=${batEscape(nodeDir)};%PATH%"\r\n"${batEscape(nodePath)}" "${batEscape(scriptPath)}" %*\r\n`,
+    };
   }
-  return { fileName: `${path.posix.basename(scriptPath, ".js")}.sh`, content: `#!/bin/sh\nexec "${nodePath}" "${scriptPath}" "$@"\n` };
+  const nodeDir = path.posix.dirname(nodePath);
+  return {
+    fileName: `${path.posix.basename(scriptPath, ".js")}.sh`,
+    content: `#!/bin/sh\nexport PATH=${shQuote(nodeDir)}:"$PATH"\nexec ${shQuote(nodePath)} ${shQuote(scriptPath)} "$@"\n`,
+  };
 }
 
-export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }): string {
-  const cfg = existing ? JSON.parse(existing) : {};
-  cfg.mcpServers ??= {};
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }, fileName = "mcp-config.json"): string {
+  const text = existing?.trim();
+  let cfg: unknown = {};
+  if (text) {
+    try {
+      cfg = JSON.parse(text);
+    } catch (e) {
+      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`);
+    }
+  }
+  if (!isPlainObject(cfg)) throw new Error(`${fileName}: la radice deve essere un oggetto JSON.`);
+  if (cfg.mcpServers === undefined) cfg.mcpServers = {};
+  if (!isPlainObject(cfg.mcpServers)) throw new Error(`${fileName}: "mcpServers" deve essere un oggetto JSON.`);
   cfg.mcpServers[MCP_SERVER_NAME] = { type: "local", command: entry.command, args: entry.args, tools: ["*"] };
   return JSON.stringify(cfg, null, 2) + "\n";
+}
+
+/** Picks the runnable copilot from `where copilot` output: first .exe, else .cmd/.bat (skips the extensionless npm shim). */
+export function pickWindowsExecutable(whereOutput: string): string | undefined {
+  const lines = whereOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => /\.exe$/i.test(l)) ?? lines.find((l) => /\.(cmd|bat)$/i.test(l));
 }
 
 export function isValidExtensionId(id: string | undefined): id is string {
@@ -1835,7 +1932,7 @@ export function isValidExtensionId(id: string | undefined): id is string {
 - [ ] **Step 4: Verificare che passi**
 
 Run: `npx vitest run test/install-lib.test.ts`
-Expected: PASS (5 test).
+Expected: PASS (10 test).
 
 - [ ] **Step 5: Implementare entry `host/src/install.ts`**
 
@@ -1847,7 +1944,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest } from "./install-lib";
+import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
 function fail(msg: string): never {
@@ -1864,24 +1961,44 @@ if (!argv.includes("--extension-id") || !isValidExtensionId(extensionId)) {
 const platform = process.platform;
 const home = os.homedir();
 const dir = appDir(home);
-fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-fs.chmodSync(dir, 0o700);
 
-if (!fs.existsSync(tokenPath(home))) {
-  fs.writeFileSync(tokenPath(home), crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
-}
-
-let copilotPath: string;
+let copilotPath: string | undefined;
 try {
-  copilotPath = execFileSync(platform === "win32" ? "where" : "which", ["copilot"], { encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  copilotPath =
+    platform === "win32"
+      ? pickWindowsExecutable(execFileSync("where", ["copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
+      : execFileSync("sh", ["-c", "command -v copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(/\r?\n/)[0].trim() || undefined;
 } catch {
-  fail("Copilot CLI non trovato nel PATH. Installalo e riprova.");
+  copilotPath = undefined;
 }
-fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
+if (!copilotPath) {
+  fail(platform === "win32" ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova." : "Copilot CLI non trovato nel PATH. Installalo e riprova.");
+}
 
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 const hubJs = path.join(distDir, "hub.js");
 const mcpJs = path.join(distDir, "browser-mcp.js");
+
+// Merge MCP config before touching anything, so a broken user file aborts the install cleanly.
+const mcpFile = path.join(process.env.COPILOT_HOME || path.join(home, ".copilot"), "mcp-config.json");
+let mcpContent: string;
+try {
+  const existing = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, "utf8") : undefined;
+  mcpContent = mergeMcpConfig(existing, { command: process.execPath, args: [mcpJs] }, mcpFile);
+} catch (e) {
+  fail((e as Error).message);
+}
+
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+fs.chmodSync(dir, 0o700);
+
+const tokenFile = tokenPath(home);
+if (!fs.existsSync(tokenFile) || fs.readFileSync(tokenFile, "utf8").trim() === "") {
+  fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
+}
+fs.chmodSync(tokenFile, 0o600);
+
+fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
 
 const launcher = launcherScript(platform, process.execPath, hubJs);
 const launcherPath = path.join(dir, launcher.fileName);
@@ -1893,23 +2010,30 @@ if (platform === "win32") {
   const manifestFile = path.join(dir, `${HOST_NAME}.json`);
   fs.writeFileSync(manifestFile, manifest);
   for (const key of WINDOWS_REGISTRY_KEYS) {
-    execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
+    try {
+      execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
+    } catch (e) {
+      fail(`Impossibile scrivere la chiave di registro ${key}: ${(e as Error).message}`);
+    }
     registered.push(key);
   }
 } else {
-  for (const d of manifestDirs(platform, home)) {
-    if (!fs.existsSync(path.dirname(d))) continue;
+  const candidates = manifestDirs(platform, home);
+  for (const { dir: d, requires } of candidates) {
+    if (!fs.existsSync(requires)) continue;
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, `${HOST_NAME}.json`), manifest);
     registered.push(d);
   }
+  if (registered.length === 0) {
+    fail("Nessun browser Chromium trovato per registrare l'host. Cartelle controllate:\n  " + candidates.map((c) => c.requires).join("\n  "));
+  }
 }
-if (registered.length === 0) fail("Nessun browser Chromium trovato per registrare l'host.");
 
-const mcpFile = path.join(home, ".copilot", "mcp-config.json");
 fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
-const existing = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, "utf8") : undefined;
-fs.writeFileSync(mcpFile, mergeMcpConfig(existing, { command: process.execPath, args: [mcpJs] }));
+const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
+fs.writeFileSync(tmpMcp, mcpContent);
+fs.renameSync(tmpMcp, mcpFile);
 
 console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
 console.log(`✔ Server MCP aggiunto a ${mcpFile}`);
