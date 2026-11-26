@@ -119,7 +119,7 @@ npm run smoke        # build + host smoke test (see below)
 ```
 
 ### Host smoke test
-`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 13 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back.
+`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 13 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
 
 ```bash
 npm run build && node scripts/smoke.mjs --prompt
@@ -157,11 +157,13 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
 
 ## Uninstall
 
-There is no uninstall script. By hand:
-1. Remove the extension from `chrome://extensions`.
-2. Delete the `com.github.copilot_in_browser.json` files in the `NativeMessagingHosts` folders listed above (Windows: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.github.copilot_in_browser" /f`, and the same for Chromium, Edge, Brave).
-3. Delete `~/.copilot-in-browser/`.
-4. Remove the `copilot-in-browser` entry from `mcpServers` in `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`).
+1. Remove the extension from `chrome://extensions` (or `edge://extensions`, `brave://extensions`).
+2. From the project folder:
+   ```bash
+   npm run uninstall-host
+   ```
+   It removes the Native Messaging manifests (Windows: the `HKCU` registry keys), the `~/.copilot-in-browser/` folder (token, config, launcher, socket, log) and the `copilot-in-browser` entry from `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`), keeping the other MCP servers. If that file is not valid JSON it is left untouched and the script tells you to remove the entry by hand.
+3. Restart the browser to stop a hub that is still running.
 
 ## Security notes
 

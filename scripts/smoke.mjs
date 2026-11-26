@@ -195,5 +195,15 @@ try {
   hub.kill();
 }
 
+// Uninstaller: undoes everything the installer wrote, keeping the other MCP servers.
+try {
+  execFileSync(process.execPath, [path.join(root, "dist", "host", "uninstall.js")], { env, stdio: "pipe" });
+  const left = JSON.parse(fs.readFileSync(path.join(copilotHome, "mcp-config.json"), "utf8")).mcpServers;
+  check(!fs.existsSync(appDir) && manifestFiles.every((f) => !fs.existsSync(f)), "uninstaller removes app folder and manifests");
+  check(!!left.other && !left["copilot-in-browser"], "uninstaller removes only our MCP server");
+} catch (e) {
+  check(false, "uninstaller exits 0", String(e.stderr ?? e));
+}
+
 console.log(failures ? `\n${failures} check falliti (log: ${path.join(appDir, "hub.log")})` : "\nSmoke test OK");
 process.exit(failures ? 1 : 0);

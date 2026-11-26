@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, mergePath, nativeManifest, userPath, pickWindowsExecutable } from "../host/src/install-lib";
+import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, mergePath, nativeManifest, removeMcpServer, userPath, pickWindowsExecutable } from "../host/src/install-lib";
 
 const entry = { command: "/n/node", args: ["/d/browser-mcp.js"] };
 
@@ -84,6 +84,14 @@ describe("install-lib", () => {
     expect(merged.mcpServers.other).toEqual({ type: "http", url: "u" });
     expect(merged.mcpServers["copilot-in-browser"]).toEqual({ type: "local", command: "/n/node", args: ["/d/browser-mcp.js"], tools: ["*"] });
     expect(JSON.parse(mergeMcpConfig(undefined, { command: "n", args: [] })).mcpServers["copilot-in-browser"].command).toBe("n");
+  });
+
+  it("removes only our server from the MCP config", () => {
+    const cfg = '{"x":1,"mcpServers":{"other":{"type":"http","url":"u"},"copilot-in-browser":{"type":"local"}}}';
+    expect(JSON.parse(removeMcpServer(cfg)!)).toEqual({ x: 1, mcpServers: { other: { type: "http", url: "u" } } });
+    expect(removeMcpServer('{"mcpServers":{"other":{}}}')).toBeUndefined();
+    expect(removeMcpServer(undefined)).toBeUndefined();
+    expect(() => removeMcpServer("{oops", "/h/mcp-config.json")).toThrow(/\/h\/mcp-config\.json.*copilot-in-browser/);
   });
 
   it("treats whitespace-only MCP config as empty", () => {

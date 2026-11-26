@@ -83,6 +83,20 @@ export function mergeMcpConfig(existing: string | undefined, entry: { command: s
   return JSON.stringify(cfg, null, 2) + "\n";
 }
 
+/** Removes our server from an MCP config; undefined when there is nothing to remove. */
+export function removeMcpServer(existing: string | undefined, fileName = "mcp-config.json"): string | undefined {
+  if (!existing?.trim()) return undefined;
+  let cfg: unknown;
+  try {
+    cfg = JSON.parse(existing);
+  } catch (e) {
+    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`);
+  }
+  if (!isPlainObject(cfg) || !isPlainObject(cfg.mcpServers) || !(MCP_SERVER_NAME in cfg.mcpServers)) return undefined;
+  delete cfg.mcpServers[MCP_SERVER_NAME];
+  return JSON.stringify(cfg, null, 2) + "\n";
+}
+
 /** Picks the runnable copilot from `where copilot` output: first .exe, else .cmd/.bat (skips the extensionless npm shim). */
 export function pickWindowsExecutable(whereOutput: string): string | undefined {
   const lines = whereOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);

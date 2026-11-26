@@ -7,6 +7,7 @@
     "build": "node scripts/build.mjs",
     "setup": "node scripts/build.mjs && node dist/host/install.js",
     "install-host": "node scripts/build.mjs && node dist/host/install.js",
+    "uninstall-host": "node scripts/build.mjs && node dist/host/uninstall.js",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
