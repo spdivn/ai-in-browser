@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "./install-lib";
+import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
 function fail(msg: string): never {
@@ -13,11 +13,25 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-const argv = process.argv.slice(2);
-const extensionId = argv[argv.indexOf("--extension-id") + 1];
-if (!argv.includes("--extension-id") || !isValidExtensionId(extensionId)) {
-  fail("Uso: npm run install-host -- --extension-id <ID mostrato in chrome://extensions>");
+const distDir = path.dirname(fileURLToPath(import.meta.url));
+
+/** The manifest "key" pins the ID of the unpacked extension, so no argument is needed; --extension-id overrides it. */
+function resolveExtensionId(argv: string[]): string {
+  if (argv.includes("--extension-id")) {
+    const id = argv[argv.indexOf("--extension-id") + 1];
+    if (!isValidExtensionId(id)) fail("Uso: npm run setup [-- --extension-id <ID mostrato in chrome://extensions>]");
+    return id;
+  }
+  try {
+    const { key } = JSON.parse(fs.readFileSync(path.join(distDir, "..", "extension", "manifest.json"), "utf8")) as { key?: string };
+    if (key) return extensionIdFromKey(key);
+  } catch {
+    // Fall through to the error below.
+  }
+  fail("Impossibile ricavare l'ID dell'estensione da dist/extension/manifest.json: esegui `npm run setup` oppure passa --extension-id <ID>.");
 }
+
+const extensionId = resolveExtensionId(process.argv.slice(2));
 
 const platform = process.platform;
 const home = os.homedir();
@@ -36,7 +50,6 @@ if (!copilotPath) {
   fail(platform === "win32" ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova." : "Copilot CLI non trovato nel PATH. Installalo e riprova.");
 }
 
-const distDir = path.dirname(fileURLToPath(import.meta.url));
 const hubJs = path.join(distDir, "hub.js");
 const mcpJs = path.join(distDir, "browser-mcp.js");
 
@@ -96,6 +109,7 @@ const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
 fs.writeFileSync(tmpMcp, mcpContent);
 fs.renameSync(tmpMcp, mcpFile);
 
+console.log(`✔ ID estensione: ${extensionId}`);
 console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
 console.log(`✔ Server MCP aggiunto a ${mcpFile}`);
 console.log("→ Ricarica l'estensione in chrome://extensions e apri il side panel.");

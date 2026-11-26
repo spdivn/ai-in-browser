@@ -15,7 +15,7 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function describeStartError(e: unknown): string {
   const m = errMsg(e);
-  if (/ENOENT/.test(m)) return "Copilot CLI non trovato. Reinstalla l'host con `npm run install-host`.";
+  if (/ENOENT/.test(m)) return "Copilot CLI non trovato. Reinstalla l'host con `npm run setup`.";
   if (/auth|login|unauthori/i.test(m)) return "Copilot non autenticato: esegui `copilot login` nel terminale.";
   return m;
 }

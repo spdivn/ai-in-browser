@@ -18,21 +18,17 @@ L'hub è avviato da Chrome tramite Native Messaging quando l'estensione si caric
 
 ## Installazione
 
-1. Compila:
+1. Dalla cartella del progetto, un solo comando:
    ```bash
    npm install
-   npm run build        # genera dist/host e dist/extension
+   npm run setup        # compila dist/ e registra host nativo + server MCP
    ```
 2. Apri `chrome://extensions` (o `edge://extensions`, `brave://extensions`), attiva **Modalità sviluppatore**, clicca **Carica estensione non pacchettizzata** e seleziona la cartella `dist/extension`.
-3. Copia l'**ID** dell'estensione (32 lettere `a`–`p`, mostrato nella scheda dell'estensione). Lo trovi anche nel side panel: finché l'host non è installato, il messaggio d'errore mostra il comando esatto da lanciare.
-4. Registra l'host nativo dalla cartella del progetto:
-   ```bash
-   npm run install-host -- --extension-id <ID>
-   ```
-   (`install-host` ricompila e poi esegue `dist/host/install.js`; l'unica opzione è `--extension-id`, obbligatoria.)
-5. Ricarica l'estensione in `chrome://extensions` e clicca la sua icona: si apre il side panel, lo stato passa a **Pronto**.
+3. Clicca l'icona dell'estensione: si apre il side panel e lo stato passa a **Pronto**. Se il browser era già aperto con l'estensione caricata, ricaricala.
 
-Riesegui il passo 4 se cambi versione di Node, sposti la cartella del progetto (i percorsi in `dist/host` sono assoluti) o l'ID dell'estensione cambia (ad esempio caricandola da un'altra cartella).
+Non serve copiare l'ID: `manifest.json` contiene una chiave pubblica (`"key"`) che fissa l'ID a `cdlghmlokolpmlichmfgbddfbbhjomkf` su qualunque PC e cartella, e l'installer lo ricava da lì. Solo se rimuovi la chiave dal manifest passa l'ID a mano: `npm run setup -- --extension-id <ID>` (`install-host` resta come alias).
+
+Riesegui `npm run setup` se cambi versione di Node o sposti la cartella del progetto (i percorsi in `dist/host` sono assoluti).
 
 ### Cosa scrive l'installer
 
@@ -121,7 +117,7 @@ npm run build && node scripts/smoke.mjs --prompt
 aggiunge un prompt reale a `copilot --acp` (serve `copilot login`; per l'autenticazione usa il tuo `COPILOT_HOME`, senza modificarne `mcp-config.json`). Atteso: `status starting`, `status ready`, righe `session.update … agent_message_chunk`, `prompt.done end_turn`.
 
 ### Verifica end-to-end manuale
-1. `npm run install-host -- --extension-id <ID>`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
+1. `npm run setup`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
 2. Servire la fixture: `python3 -m http.server 8765 -d test/fixtures` (o `npx --yes http-server test/fixtures -p 8765`) e aprire `http://localhost:8765/form.html`.
 3. Modalità **Chiedi**: "Compila il campo Nome con 'Ivan' e invia il form". Attese: card di conferma per `browser_type` e `browser_click`; dopo **Consenti** la pagina mostra "Inviato: Ivan". Nel frattempo: bordo viola + pill "Copilot sta lavorando qui", cursore viola sul campo Nome ("Digitazione") e poi su "Invia" ("Clic", con onda); a risposta conclusa l'overlay sparisce.
 4. Modalità **Sola lettura**: stessa richiesta → Copilot riferisce che l'azione è disattivata; la pagina non cambia.
@@ -135,7 +131,7 @@ aggiunge un prompt reale a `copilot --acp` (serve `copilot login`; per l'autenti
 
 ## Risoluzione problemi
 
-- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer non eseguito, ID sbagliato o browser non rilevato (controlla l'output dell'installer: elenca le cartelle in cui ha scritto il manifest). Riesegui `npm run install-host -- --extension-id <ID>` e ricarica l'estensione.
+- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer non eseguito, ID sbagliato o browser non rilevato (controlla l'output dell'installer: elenca le cartelle in cui ha scritto il manifest). Riesegui `npm run setup` e ricarica l'estensione.
 - **"Native host has exited" / l'hub muore subito**: di solito il `node` fissato nel launcher non esiste più (versione nvm rimossa) o `dist/` è stata cancellata/spostata. Riesegui l'installer. Dettagli in `~/.copilot-in-browser/hub.log`.
 - **"Copilot CLI non trovato"**: `copilot` è stato spostato o reinstallato altrove; riesegui l'installer (salva il percorso in `config.json`).
 - **"Copilot non autenticato"**: `copilot login` nel terminale, poi **Nuova sessione**.

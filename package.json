@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "setup": "node scripts/build.mjs && node dist/host/install.js",
     "install-host": "node scripts/build.mjs && node dist/host/install.js",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
     "test": "vitest run",

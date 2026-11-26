@@ -19,7 +19,7 @@ const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" });
 
 for (const spec of TOOLS) {
   server.registerTool(spec.name, { description: spec.description, inputSchema: zodShape(spec) }, async (args) => {
-    if (!token) return toMcpResult({ ok: false, error: "Token mancante: esegui `npm run install-host`." });
+    if (!token) return toMcpResult({ ok: false, error: "Token mancante: esegui `npm run setup`." });
     return toMcpResult(await client.call(spec.name, args as Record<string, unknown>));
   });
 }

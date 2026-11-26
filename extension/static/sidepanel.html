@@ -2,34 +2,82 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <title>Copilot</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
 <body>
-  <header>
-    <span id="status" class="status">Connessione…</span>
-    <select id="mode" title="Permessi sulle pagine">
-      <option value="readonly">Sola lettura</option>
-      <option value="ask">Chiedi</option>
-      <option value="auto">Automatico</option>
-    </select>
-    <button id="new-session" type="button">Nuova sessione</button>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-copilot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/>
+      <rect x="6.5" y="10" width="4.5" height="4" rx="1.6"/><rect x="13" y="10" width="4.5" height="4" rx="1.6"/>
+      <path d="M10 17.2h4"/>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-page" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo"><svg><use href="#i-copilot"/></svg></span>
+      <div class="brand-text">
+        <strong>Copilot</strong>
+        <span id="status" class="status" role="status">Connessione…</span>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="new-session" class="icon-btn" type="button" title="Nuova sessione" aria-label="Nuova sessione"><svg><use href="#i-plus"/></svg></button>
+      <button class="icon-btn" type="button" popovertarget="settings" title="Impostazioni" aria-label="Impostazioni"><svg><use href="#i-gear"/></svg></button>
+    </div>
   </header>
-  <details id="settings">
-    <summary>Impostazioni</summary>
-    <label>Cartella di lavoro <input id="cwd" placeholder="(home utente)"></label>
-    <div>Siti consentiti (modalità Automatico):</div>
-    <ul id="allowlist"></ul>
-  </details>
-  <div id="banner" hidden></div>
-  <main id="messages"></main>
-  <div id="requests"></div>
-  <form id="composer">
-    <label class="attach"><input type="checkbox" id="attach"> Allega pagina corrente</label>
-    <textarea id="input" rows="3" placeholder="Chiedi a Copilot… (Invio per inviare, Shift+Invio per andare a capo)"></textarea>
-    <div class="row">
-      <button type="button" id="stop" hidden>Stop</button>
-      <button type="submit" id="send" disabled>Invia</button>
+
+  <fieldset id="mode" class="segmented" aria-label="Permessi sulle pagine">
+    <label title="Copilot può solo leggere le pagine"><input type="radio" name="mode" value="readonly"><span>🔒 Lettura</span></label>
+    <label title="Ogni azione chiede conferma"><input type="radio" name="mode" value="ask"><span>✋ Chiedi</span></label>
+    <label title="Nessuna conferma sui siti consentiti"><input type="radio" name="mode" value="auto"><span>⚡ Auto</span></label>
+  </fieldset>
+
+  <div id="settings" popover>
+    <h2>Impostazioni</h2>
+    <label class="field">Cartella di lavoro
+      <input id="cwd" placeholder="Home utente" spellcheck="false">
+    </label>
+    <div class="field">Siti consentiti in modalità Auto</div>
+    <ul id="allowlist" class="allowlist"></ul>
+  </div>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main id="chat" class="chat">
+    <section id="welcome" class="welcome">
+      <span class="logo logo-xl"><svg><use href="#i-copilot"/></svg></span>
+      <h1>Ciao! Come posso aiutarti?</h1>
+      <p>Posso leggere questa pagina, cliccare, compilare moduli e navigare per te.</p>
+      <div class="chips">
+        <button type="button" class="chip" data-prompt="Riassumi questa pagina" data-attach>📝 Riassumi questa pagina</button>
+        <button type="button" class="chip" data-prompt="Quali sono i link più importanti di questa pagina?" data-attach>🔗 Link principali</button>
+        <button type="button" class="chip" data-prompt="Leggi la pagina e dimmi quali azioni posso fare qui">🧭 Cosa posso fare qui?</button>
+      </div>
+    </section>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> Copilot sta pensando…</div>
+  </main>
+
+  <div id="requests" class="requests"></div>
+
+  <form id="composer" class="composer">
+    <label for="input" class="visually-hidden">Messaggio</label>
+    <textarea id="input" rows="1" placeholder="Chiedi a Copilot…"></textarea>
+    <div class="composer-bar">
+      <label class="toggle" title="Allega URL, titolo e testo della pagina corrente">
+        <input type="checkbox" id="attach"><svg><use href="#i-page"/></svg><span>Pagina corrente</span>
+      </label>
+      <span class="hint">Invio per inviare · Shift+Invio a capo</span>
+      <button type="button" id="stop" class="round-btn stop" hidden title="Interrompi" aria-label="Interrompi"><svg><use href="#i-stop"/></svg></button>
+      <button type="submit" id="send" class="round-btn" disabled title="Invia" aria-label="Invia"><svg><use href="#i-send"/></svg></button>
     </div>
   </form>
   <script type="module" src="sidepanel.js"></script>

@@ -6,16 +6,26 @@ import { describeUpdate, type UpdateView } from "./updates";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
-const modeEl = $<HTMLSelectElement>("mode");
+const modeEl = $<HTMLFieldSetElement>("mode");
 const cwdEl = $<HTMLInputElement>("cwd");
 const allowlistEl = $("allowlist");
 const bannerEl = $("banner");
+const chatEl = $("chat");
 const messagesEl = $("messages");
+const thinkingEl = $("thinking");
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
 const attachEl = $<HTMLInputElement>("attach");
 const sendEl = $<HTMLButtonElement>("send");
 const stopEl = $<HTMLButtonElement>("stop");
+const composerEl = $<HTMLFormElement>("composer");
+const chipEls = [...document.querySelectorAll<HTMLButtonElement>(".chip")];
+
+const TOOL_STATUS: Record<string, string> = { pending: "in attesa", in_progress: "in corso", completed: "fatto", failed: "errore", running: "in corso", done: "fatto", denied: "negato", error: "errore" };
+
+function setMode(mode: Mode): void {
+  for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
+}
 
 const STATUS_LABEL: Record<CopilotState, string> = { idle: "In attesa", starting: "Avvio di Copilot…", ready: "Pronto", error: "Errore", exited: "Sessione terminata" };
 
@@ -43,14 +53,14 @@ const settingsReady = chrome.storage.local
   .get(["perm", "cwd"])
   .then((r) => {
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
-    modeEl.value = perm.mode;
+    setMode(perm.mode);
     cwdEl.value = (r.cwd as string | undefined) ?? "";
     renderAllowlist();
   })
   .catch(() => {});
 
 function scrollToEnd(): void {
-  messagesEl.scrollTop = messagesEl.scrollHeight;
+  chatEl.scrollTop = chatEl.scrollHeight;
 }
 
 function add(cls: string, text = ""): HTMLElement {
@@ -58,6 +68,7 @@ function add(cls: string, text = ""): HTMLElement {
   el.className = cls;
   el.textContent = text;
   messagesEl.append(el);
+  chatEl.classList.add("has-messages");
   scrollToEnd();
   return el;
 }
@@ -70,6 +81,22 @@ const endAgent = () => {
 function refreshComposer(): void {
   sendEl.disabled = !ready || busy || submitting;
   stopEl.hidden = !busy;
+  sendEl.hidden = busy;
+  for (const c of chipEls) c.disabled = sendEl.disabled;
+  thinkingEl.hidden = !busy || agentEl !== null;
+  if (!thinkingEl.hidden) scrollToEnd();
+}
+
+/** A compact pill row: status dot + "label — status". */
+function pill(el: HTMLElement, label: string, status?: string): void {
+  el.dataset.status = status ?? "";
+  const dot = document.createElement("span");
+  dot.className = "dot";
+  const text = document.createElement("span");
+  text.className = "label";
+  text.textContent = status ? `${label} — ${TOOL_STATUS[status] ?? status}` : label;
+  el.title = text.textContent;
+  el.replaceChildren(dot, text);
 }
 
 function setBusy(b: boolean): void {
@@ -89,6 +116,7 @@ function showBanner(text: string | null): void {
 
 function clearTranscript(): void {
   messagesEl.replaceChildren();
+  chatEl.classList.remove("has-messages");
   toolEls.clear();
   endAgent();
   setBusy(false);
@@ -100,10 +128,12 @@ function renderUpdate(v: UpdateView): void {
     agentText += v.text;
     agentEl ??= add("msg agent");
     agentEl.replaceChildren(renderMarkdown(agentText));
+    refreshComposer();
     scrollToEnd();
     return;
   }
   endAgent();
+  refreshComposer();
   if (v.kind === "tool") {
     let el = toolEls.get(v.id);
     if (!el) {
@@ -112,16 +142,18 @@ function renderUpdate(v: UpdateView): void {
       el.dataset.title = v.title ?? "Tool";
     }
     if (v.title) el.dataset.title = v.title;
-    el.textContent = `⚙ ${el.dataset.title}${v.status ? ` — ${v.status}` : ""}`;
+    if (v.status) el.dataset.lastStatus = v.status;
+    pill(el, el.dataset.title!, el.dataset.lastStatus);
   } else if (v.kind === "plan") {
     const ul = document.createElement("ul");
     ul.className = "plan";
     for (const e of v.entries) {
       const li = document.createElement("li");
+      li.dataset.status = e.status;
       li.textContent = `${e.status === "completed" ? "✔" : e.status === "in_progress" ? "▶" : "○"} ${e.content}`;
       ul.append(li);
     }
-    add("msg").append(ul);
+    add("msg plan-box").append(ul);
   } else {
     add("msg notice", v.text);
   }
@@ -246,7 +278,7 @@ function onMessage(m: SwToPanel): void {
       setStatus("Host non connesso", "error");
       setBusy(false);
       showBanner(
-        `Host nativo non disponibile (${m.message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run install-host -- --extension-id ${chrome.runtime.id}\npoi ricarica l'estensione.`,
+        `Host nativo non disponibile (${m.message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run setup\npoi ricarica l'estensione.`,
       );
       break;
     case "user.prompt":
@@ -273,7 +305,8 @@ function onMessage(m: SwToPanel): void {
       break;
     case "tool.activity":
       endAgent();
-      add("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
+      pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
+      refreshComposer();
       break;
     case "page.context.result":
       resolvePageContext(m);
@@ -320,6 +353,7 @@ function renderAllowlist(): void {
       const rm = document.createElement("button");
       rm.type = "button";
       rm.textContent = "Rimuovi";
+      rm.setAttribute("aria-label", `Rimuovi ${host}`);
       rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, allowlist: perm.allowlist.filter((h) => h !== host) } });
       li.append(rm);
       return li;
@@ -327,19 +361,27 @@ function renderAllowlist(): void {
   );
 }
 
-$("composer").addEventListener("submit", (e) => {
+composerEl.addEventListener("submit", (e) => {
   e.preventDefault();
   void submit();
 });
 inputEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    void submit();
+    composerEl.requestSubmit();
   }
 });
+for (const chip of chipEls) {
+  chip.onclick = () => {
+    inputEl.value = chip.dataset.prompt ?? "";
+    if (chip.hasAttribute("data-attach")) attachEl.checked = true;
+    composerEl.requestSubmit();
+  };
+}
 stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
-modeEl.onchange = () => chrome.storage.local.set({ perm: { ...perm, mode: modeEl.value as Mode } });
+modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
 
 connect();
@@ -347,7 +389,7 @@ connect();
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;
-    modeEl.value = perm.mode;
+    setMode(perm.mode);
     renderAllowlist();
   }
 });

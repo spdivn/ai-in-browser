@@ -2,11 +2,17 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "../host/src/install-lib";
+import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "../host/src/install-lib";
 
 const entry = { command: "/n/node", args: ["/d/browser-mcp.js"] };
 
 describe("install-lib", () => {
+  it("derives the fixed extension ID from the manifest key", () => {
+    const { key } = JSON.parse(fs.readFileSync("extension/static/manifest.json", "utf8"));
+    expect(extensionIdFromKey(key)).toBe("cdlghmlokolpmlichmfgbddfbbhjomkf");
+    expect(isValidExtensionId(extensionIdFromKey(key))).toBe(true);
+  });
+
   it("builds the native messaging manifest", () => {
     expect(nativeManifest("/x/hub.sh", "abcdefghijklmnopabcdefghijklmnop")).toEqual({
       name: "com.github.copilot_in_browser",
