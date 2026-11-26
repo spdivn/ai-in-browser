@@ -3,7 +3,8 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type Permission
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
-import { describeUpdate, type UpdateView } from "./updates";
+import { PAGE_MARKER, describeUpdate, stripPage, type UpdateView } from "./updates";
+import type { ChatEntry } from "../chats";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -19,6 +20,9 @@ const thinkingEl = $("thinking");
 const thinkingTextEl = $("thinking-text");
 const debugEl = $<HTMLInputElement>("debug");
 const modelEl = $<HTMLSelectElement>("model");
+const historyEl = $("history");
+const chatListEl = $("chat-list");
+const chatEmptyEl = $("chat-empty");
 const THINKING = "Copilot sta pensando…";
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
@@ -48,6 +52,11 @@ let reconnectDelay = RECONNECT_MIN_MS;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let agentEl: HTMLElement | null = null;
 let agentText = "";
+/** Replayed user prompts may arrive in several chunks. */
+let userEl: HTMLElement | null = null;
+let userText = "";
+let currentChat: string | undefined;
+let chats: ChatEntry[] = [];
 let ready = false;
 let busy = false;
 let submitting = false;
@@ -57,8 +66,10 @@ const toolEls = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug"])
+  .get(["perm", "cwd", "debug", "chats"])
   .then((r) => {
+    chats = (r.chats as ChatEntry[] | undefined) ?? [];
+    renderChats();
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
     setMode(perm.mode);
     cwdEl.value = (r.cwd as string | undefined) ?? "";
@@ -84,6 +95,8 @@ function add(cls: string, text = ""): HTMLElement {
 const endAgent = () => {
   agentEl = null;
   agentText = "";
+  userEl = null;
+  userText = "";
 };
 
 function refreshComposer(): void {
@@ -138,7 +151,18 @@ function clearTranscript(): void {
 
 function renderUpdate(v: UpdateView): void {
   if (!v) return;
+  if (v.kind === "user-text") {
+    if (!userEl) {
+      endAgent();
+      userEl = add("msg user");
+    }
+    userText += v.text;
+    userEl.textContent = stripPage(userText);
+    return;
+  }
   if (v.kind === "agent-text") {
+    userEl = null;
+    userText = "";
     agentText += v.text;
     agentEl ??= add("msg agent");
     agentEl.replaceChildren(renderMarkdown(agentText));
@@ -174,10 +198,47 @@ function renderUpdate(v: UpdateView): void {
   }
 }
 
-async function startSession(): Promise<void> {
+async function startSession(resumeId?: string): Promise<void> {
   await settingsReady;
   const { model } = await chrome.storage.local.get("model").catch(() => ({}) as { model?: unknown });
-  post({ type: "hub", msg: { type: "session.start", cwd: cwdEl.value, ...(typeof model === "string" && model ? { model } : {}) } });
+  post({
+    type: "hub",
+    msg: { type: "session.start", cwd: cwdEl.value, ...(typeof model === "string" && model ? { model } : {}), ...(resumeId ? { resumeId } : {}) },
+  });
+}
+
+const DATE_FMT = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+function renderChats(): void {
+  chatEmptyEl.hidden = chats.length > 0;
+  chatListEl.replaceChildren(
+    ...chats.map((c) => {
+      const li = document.createElement("li");
+      if (c.id === currentChat) li.setAttribute("aria-current", "true");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "chat-open";
+      open.title = c.title;
+      const title = document.createElement("span");
+      title.textContent = c.title;
+      const date = document.createElement("small");
+      date.textContent = DATE_FMT.format(c.updatedAt);
+      open.append(title, date);
+      open.onclick = () => {
+        (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+        if (c.id !== currentChat) void startSession(c.id);
+      };
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "chat-del";
+      del.textContent = "✕";
+      del.title = "Rimuovi dalla lista";
+      del.setAttribute("aria-label", `Rimuovi ${c.title}`);
+      del.onclick = () => chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) });
+      li.append(open, del);
+      return li;
+    }),
+  );
 }
 
 function onHub(msg: HubToExt): void {
@@ -191,6 +252,10 @@ function onHub(msg: HubToExt): void {
       if (msg.copilot === "idle") void startSession();
       if (!ready) setBusy(false);
       refreshComposer();
+      break;
+    case "session.info":
+      currentChat = msg.sessionId;
+      renderChats();
       break;
     case "models":
       modelEl.replaceChildren(
@@ -362,7 +427,7 @@ async function submit(): Promise<void> {
       const r = await requestPageContext();
       if (r.context) {
         // Inline text: a resource block becomes a temp file that Copilot would read with shell tools.
-        blocks.push({ type: "text", text: `Pagina corrente del browser (già letta, non serve rileggerla):\nTitolo: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
+        blocks.push({ type: "text", text: `${PAGE_MARKER}\nTitolo: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
       } else {
         add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
       }
@@ -437,6 +502,10 @@ connect();
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.debug) setDebug(changes.debug.newValue === true);
+  if (changes.chats) {
+    chats = (changes.chats.newValue as ChatEntry[] | undefined) ?? [];
+    renderChats();
+  }
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;
     setMode(perm.mode);

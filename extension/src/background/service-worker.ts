@@ -2,6 +2,7 @@ import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
+import { recordChat, type ChatEntry } from "../chats";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
@@ -13,6 +14,8 @@ const HISTORY_LIMIT = 2000;
 let hub: chrome.runtime.Port | undefined;
 let lastStatus: HubToExt | undefined;
 let lastModels: HubToExt | undefined;
+let lastSession: Extract<HubToExt, { type: "session.info" }> | undefined;
+let chatsChain: Promise<unknown> = Promise.resolve();
 let lastDisconnect = "Host non ancora connesso.";
 let history: SwToPanel[] = [];
 let confirmSeq = 0;
@@ -42,6 +45,19 @@ function record(m: SwToPanel): void {
   history.push(m);
   if (history.length > HISTORY_LIMIT) history.shift();
   broadcast(m);
+}
+
+/** Lists the chat in the panel's history (serialized: get+set is not atomic). */
+function noteChat(prompt: string): void {
+  const id = lastSession?.sessionId;
+  if (!id) return;
+  const now = Date.now();
+  chatsChain = chatsChain
+    .then(async () => {
+      const { chats } = await chrome.storage.local.get("chats");
+      await chrome.storage.local.set({ chats: recordChat((chats as ChatEntry[] | undefined) ?? [], id, prompt, now) });
+    })
+    .catch(() => {});
 }
 
 function updateBadge(): void {
@@ -166,6 +182,10 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       lastStatus = msg;
       broadcast({ type: "hub", msg });
       break;
+    case "session.info":
+      lastSession = msg;
+      broadcast({ type: "hub", msg });
+      break;
     case "models":
       lastModels = msg;
       broadcast({ type: "hub", msg });
@@ -190,6 +210,7 @@ function connectHub(): void {
     hub = undefined;
     lastStatus = undefined;
     lastModels = undefined;
+    lastSession = undefined;
     void hideOverlay();
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
     for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
@@ -203,6 +224,7 @@ chrome.runtime.onConnect.addListener((port) => {
   connectHub();
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
+  if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
   port.onDisconnect.addListener(() => panels.delete(port));
@@ -221,6 +243,7 @@ chrome.runtime.onConnect.addListener((port) => {
         if (m.msg.type === "prompt") {
           const first = m.msg.blocks[0];
           record({ type: "user.prompt", text: first?.type === "text" ? first.text : "" });
+          noteChat(first?.type === "text" ? first.text : "");
         }
         hub.postMessage(m.msg);
         break;

@@ -1,7 +1,17 @@
 import type { SessionUpdate } from "../../../shared/protocol";
 
+/** Starts the page text attached to a prompt; resumed chats replay it, the panel hides it. */
+export const PAGE_MARKER = "Pagina corrente del browser (già letta, non serve rileggerla):";
+
+/** The user's own words from a (replayed) prompt, without the attached page. */
+export function stripPage(text: string): string {
+  const i = text.indexOf(PAGE_MARKER);
+  return (i < 0 ? text : text.slice(0, i)).trimEnd();
+}
+
 export type UpdateView =
   | { kind: "agent-text"; text: string }
+  | { kind: "user-text"; text: string }
   | { kind: "tool"; id: string; title?: string; status?: string }
   | { kind: "plan"; entries: { content: string; status: string }[] }
   | { kind: "notice"; text: string }
@@ -12,6 +22,8 @@ export function describeUpdate(u: SessionUpdate): UpdateView {
   switch (u.sessionUpdate) {
     case "agent_message_chunk":
       return content?.type === "text" ? { kind: "agent-text", text: content.text ?? "" } : null;
+    case "user_message_chunk":
+      return content?.type === "text" ? { kind: "user-text", text: content.text ?? "" } : null;
     case "tool_call":
     case "tool_call_update":
     {

@@ -34,6 +34,11 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
                 },
               },
             });
+      if (msg.method === "session/load") {
+        // The agent replays the history before answering.
+        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "prima" } } } });
+        reply({ jsonrpc: "2.0", id: msg.id, result: { models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "Model 1" }] } } });
+      }
       if (msg.method === "session/set_model") reply({ jsonrpc: "2.0", id: msg.id, result: {} });
       if (msg.method === "session/prompt") {
         promptId = msg.id;
@@ -57,6 +62,7 @@ describe("AcpSession", () => {
     const s = new AcpSession("/bin/copilot", { onUpdate: (u) => updates.push(u), onPermission, onExit: vi.fn() }, spawnFn as any);
 
     await s.start("/tmp");
+    expect(s.id()).toBe("s1");
     expect(spawnFn).toHaveBeenCalledWith("/bin/copilot", ["--acp", "--allow-tool", "copilot-in-browser", "--excluded-tools", ...EXCLUDED_TOOLS], expect.objectContaining({ cwd: "/tmp" }));
     expect(EXCLUDED_TOOLS).toEqual(expect.arrayContaining(["bash", "view", "edit", "create"]));
     expect(s.models()).toEqual({ current: "m1", available: [{ id: "auto", name: "Auto", description: "Let Copilot pick" }, { id: "m1", name: "Model 1", description: "Versatile" }] });
@@ -78,6 +84,18 @@ describe("AcpSession", () => {
     expect(s.models()?.current).toBe("auto");
     await s.setModel("m1");
     expect(received.filter((m) => m.method === "session/set_model").at(-1).params).toEqual({ sessionId: "s1", modelId: "m1" });
+    expect(s.models()?.current).toBe("m1");
+  });
+
+  it("resumes a previous session with session/load, relaying the replayed history", async () => {
+    const { proc, received } = fakeAgent();
+    const updates: unknown[] = [];
+    const s = new AcpSession("c", { onUpdate: (u) => updates.push(u), onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp", undefined, "old");
+    expect(received.find((m) => m.method === "session/load").params).toEqual({ sessionId: "old", cwd: "/tmp", mcpServers: [] });
+    expect(received.some((m) => m.method === "session/new")).toBe(false);
+    expect(updates).toEqual([{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "prima" } }]);
+    expect(s.id()).toBe("old");
     expect(s.models()?.current).toBe("m1");
   });
 

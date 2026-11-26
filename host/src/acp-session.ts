@@ -72,7 +72,8 @@ export class AcpSession {
     private platform: NodeJS.Platform = process.platform,
   ) {}
 
-  async start(cwd: string, model?: string): Promise<void> {
+  /** Starts a new session, or resumes `resumeId` (Copilot replays its history as session/update). */
+  async start(cwd: string, model?: string, resumeId?: string): Promise<void> {
     this.stop();
     // --excluded-tools is variadic: keep it last.
     const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, "--excluded-tools", ...EXCLUDED_TOOLS];
@@ -144,13 +145,16 @@ export class AcpSession {
         HANDSHAKE_TIMEOUT_MS,
         "initialize",
       );
-      const res = await withTimeout(
-        peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }),
-        HANDSHAKE_TIMEOUT_MS,
-        "session/new",
-      );
+      let res: { sessionId?: string; models?: unknown };
+      if (resumeId) {
+        // The replay arrives before the response: accept updates for this id already.
+        this.sessionId = resumeId;
+        res = await withTimeout(peer.request<{ models?: unknown }>("session/load", { sessionId: resumeId, cwd, mcpServers: [] }), HANDSHAKE_TIMEOUT_MS, "session/load");
+      } else {
+        res = await withTimeout(peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }), HANDSHAKE_TIMEOUT_MS, "session/new");
+      }
       if (this.proc !== proc) throw new Error("Sessione sostituita durante l'avvio");
-      this.sessionId = res.sessionId;
+      this.sessionId = resumeId ?? res.sessionId;
       this.modelState = parseModels(res.models);
       if (model && this.modelState && model !== this.modelState.current && this.modelState.available.some((m) => m.id === model)) {
         await withTimeout(this.setModel(model), HANDSHAKE_TIMEOUT_MS, "session/set_model");
@@ -166,6 +170,10 @@ export class AcpSession {
     if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
     const res = await this.peer.request<{ stopReason: string }>("session/prompt", { sessionId: this.sessionId, prompt: blocks });
     return res.stopReason;
+  }
+
+  id(): string | undefined {
+    return this.sessionId;
   }
 
   models(): ModelsState | undefined {

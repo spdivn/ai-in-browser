@@ -12,6 +12,7 @@ function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => b
     cancel: vi.fn(),
     stop: vi.fn(),
     models: vi.fn(() => undefined),
+    id: vi.fn(() => undefined),
     setModel: vi.fn(async () => {}),
     ...overrides,
   };
@@ -23,7 +24,7 @@ describe("Hub", () => {
   it("starts a session in the default cwd and reports status", async () => {
     const { hub, sent, session } = setup();
     await hub.handle({ type: "session.start", cwd: "  " });
-    expect(session.start).toHaveBeenCalledWith("/home/u", undefined);
+    expect(session.start).toHaveBeenCalledWith("/home/u", undefined, undefined);
     expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
   });
 
@@ -31,12 +32,19 @@ describe("Hub", () => {
     const models = { current: "m1", available: [{ id: "m1", name: "Model 1" }] };
     const { hub, sent, session } = setup({ models: vi.fn(() => models) });
     await hub.handle({ type: "session.start", model: "m1" });
-    expect(session.start).toHaveBeenCalledWith("/home/u", "m1");
+    expect(session.start).toHaveBeenCalledWith("/home/u", "m1", undefined);
     expect(sent.slice(-2)).toEqual([{ type: "models", ...models }, { type: "status", copilot: "ready" }]);
 
     await hub.handle({ type: "model.set", modelId: "m1" });
     expect(session.setModel).toHaveBeenCalledWith("m1");
     expect(sent.at(-1)).toEqual({ type: "models", ...models });
+  });
+
+  it("resumes a chat and reports the session id before ready", async () => {
+    const { hub, sent, session } = setup({ id: vi.fn(() => "old") });
+    await hub.handle({ type: "session.start", resumeId: "old" });
+    expect(session.start).toHaveBeenCalledWith("/home/u", undefined, "old");
+    expect(sent.slice(-2)).toEqual([{ type: "session.info", sessionId: "old" }, { type: "status", copilot: "ready" }]);
   });
 
   it("reports a failed model switch", async () => {

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
-import { describeUpdate, friendlyToolLabel } from "../extension/src/sidepanel/updates";
+import { PAGE_MARKER, describeUpdate, friendlyToolLabel } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
   const div = document.createElement("div");
@@ -43,6 +43,7 @@ describe("describeUpdate", () => {
     expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
+    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "ciao" } })).toEqual({ kind: "user-text", text: "ciao" });
   });
 });
 
@@ -97,7 +98,13 @@ describe("side panel connection", () => {
           return last();
         }),
       },
-      storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
+      storage: {
+        local: {
+          get: vi.fn(async () => ({ chats: [{ id: "old", title: "Riassumi Jira", updatedAt: Date.UTC(2026, 10, 25, 9, 30) }, { id: "cur", title: "Attuale", updatedAt: 0 }] })),
+          set: vi.fn(async () => {}),
+        },
+        onChanged: { addListener: vi.fn() },
+      },
     });
     await import("../extension/src/sidepanel/sidepanel");
     last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
@@ -188,6 +195,33 @@ describe("side panel connection", () => {
     expect(blocks.every((b: any) => b.type === "text")).toBe(true);
     expect(blocks[1].text).toContain("https://a.it/");
     expect(blocks[1].text).toContain("corpo");
+  });
+
+  it("lists past chats and resumes one, replaying it without the attached page", async () => {
+    last().emit({ type: "hub", msg: { type: "session.info", sessionId: "cur" } });
+    await vi.waitFor(() => expect(el("chat-list").querySelectorAll("li")).toHaveLength(2));
+    const items = [...el("chat-list").querySelectorAll("li")];
+    expect(items[0]!.textContent).toContain("Riassumi Jira");
+    expect(items[1]!.getAttribute("aria-current")).toBe("true");
+
+    items[0]!.querySelector<HTMLButtonElement>(".chat-open")!.click();
+    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "hub", msg: { type: "session.start", cwd: "", resumeId: "old" } }));
+
+    last().emit({ type: "hub", msg: { type: "status", copilot: "starting" } });
+    const chunk = (text: string) => ({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } } });
+    last().emit(chunk("riassumi\n" + PAGE_MARKER.slice(0, 10)));
+    last().emit(chunk(PAGE_MARKER.slice(10) + "\nTitolo: Jira\n\ncorpo segreto"));
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fatto" } } } });
+    const users = el("messages").querySelectorAll(".msg.user");
+    expect(users).toHaveLength(1);
+    expect(users[0]!.textContent).toBe("riassumi");
+    expect(el("messages").textContent).toContain("fatto");
+  });
+
+  it("deletes a chat from the history list", async () => {
+    await vi.waitFor(() => expect(el("chat-list").querySelectorAll("li")).toHaveLength(2));
+    el("chat-list").querySelector<HTMLButtonElement>(".chat-del")!.click();
+    await vi.waitFor(() => expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ chats: [{ id: "cur", title: "Attuale", updatedAt: 0 }] }));
   });
 
   it("backs off when the service worker keeps disconnecting", () => {

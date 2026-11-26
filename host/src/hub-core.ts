@@ -2,7 +2,8 @@ import type { ExtToHub, HubToExt, ModelsState, PromptBlock, ToolResult } from ".
 import type { AcpEvents } from "./acp-session";
 
 export interface SessionLike {
-  start(cwd: string, model?: string): Promise<void>;
+  start(cwd: string, model?: string, resumeId?: string): Promise<void>;
+  id(): string | undefined;
   models(): ModelsState | undefined;
   setModel(modelId: string): Promise<void>;
   prompt(blocks: PromptBlock[]): Promise<string>;
@@ -67,8 +68,10 @@ export class Hub {
         const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
-          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model);
+          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model, msg.resumeId);
           if (gen === this.startGen) {
+            const sessionId = this.session.id();
+            if (sessionId) this.send({ type: "session.info", sessionId });
             const models = this.session.models();
             if (models) this.send({ type: "models", ...models });
             this.send({ type: "status", copilot: "ready" });

@@ -33,7 +33,7 @@ export interface ModelsState {
 }
 
 export type ExtToHub =
-  | { type: "session.start"; cwd?: string; model?: string }
+  | { type: "session.start"; cwd?: string; model?: string; resumeId?: string }
   | { type: "model.set"; modelId: string }
   | { type: "prompt"; blocks: PromptBlock[] }
   | { type: "cancel" }
@@ -43,6 +43,7 @@ export type ExtToHub =
 export type HubToExt =
   | { type: "status"; copilot: CopilotState; message?: string }
   | ({ type: "models" } & ModelsState)
+  | { type: "session.info"; sessionId: string }
   | { type: "session.update"; update: SessionUpdate }
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }
