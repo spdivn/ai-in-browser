@@ -4390,94 +4390,404 @@ git add -A && git commit -m "feat(ext): side panel chat UI"
 
 **Files:**
 - Create: `README.md`
-- Modify: `docs/superpowers/specs/2026-11-26-copilot-in-browser-design.md` (solo se l'implementazione ha richiesto deviazioni)
+- Create: `scripts/smoke.mjs` (smoke test dell'host in una HOME isolata)
+- Modify: `package.json` (script `smoke`), `.gitignore` (`.smoke/`)
+- Modify: `docs/superpowers/specs/2026-11-26-copilot-in-browser-design.md` (deviazioni: installer con `COPILOT_HOME`, launcher che fissa `node`, snap Chromium, Flatpak non supportato; tool call come righe di stato; smoke test)
 
 - [ ] **Step 1: Creare `README.md`**
+
+Tutti i comandi, flag e percorsi sono verificati sul codice (`host/src/install.ts`, `install-lib.ts`, `paths.ts`, `shared/tools.ts`, `extension/src/background/permissions.ts`, `service-worker.ts`). Non esiste uno script di disinstallazione: il README documenta la rimozione manuale.
 
 ````markdown
 # Copilot in Browser
 
 Estensione Chromium (Chrome, Edge, Brave, Chromium) che porta **GitHub Copilot CLI** in un side panel e gli permette di leggere e controllare le tab del browser — anche quando usi `copilot` dal terminale.
 
+```
+Side panel + service worker ──Native Messaging──► hub (Node) ──► copilot --acp   (chat del side panel)
+                                                   ▲ socket locale + token
+             copilot (terminale) / copilot --acp ──► browser-mcp (server MCP "copilot-in-browser")
+```
+
+L'hub è avviato da Chrome tramite Native Messaging quando l'estensione si carica e resta attivo finché Chrome è aperto: è lui a servire i tool `browser_*` sia alla chat del side panel sia al `copilot` lanciato nel terminale.
+
 ## Requisiti
-- Node.js ≥ 20
-- GitHub Copilot CLI installato e autenticato (`copilot login`)
-- Chrome/Chromium ≥ 116
+
+- **Node.js ≥ 20**. L'installer scrive nel launcher e nella configurazione MCP il percorso assoluto del `node` con cui lo esegui (es. quello di nvm), perché Chrome avvia l'host con un `PATH` minimale. **Se cambi versione di Node (o la rimuovi) riesegui l'installer.**
+- **GitHub Copilot CLI** installato, nel `PATH` e autenticato (`copilot login`). L'installer salva il percorso di `copilot` che trova nel `PATH`.
+- **Chrome / Chromium / Edge / Brave ≥ 116**, su Linux, macOS o Windows.
 
 ## Installazione
-1. `npm install && npm run build`
-2. Apri `chrome://extensions`, attiva *Modalità sviluppatore*, *Carica estensione non pacchettizzata* → seleziona `dist/extension`.
-3. Copia l'ID dell'estensione e registra l'host nativo:
+
+1. Compila:
+   ```bash
+   npm install
+   npm run build        # genera dist/host e dist/extension
+   ```
+2. Apri `chrome://extensions` (o `edge://extensions`, `brave://extensions`), attiva **Modalità sviluppatore**, clicca **Carica estensione non pacchettizzata** e seleziona la cartella `dist/extension`.
+3. Copia l'**ID** dell'estensione (32 lettere `a`–`p`, mostrato nella scheda dell'estensione). Lo trovi anche nel side panel: finché l'host non è installato, il messaggio d'errore mostra il comando esatto da lanciare.
+4. Registra l'host nativo dalla cartella del progetto:
    ```bash
    npm run install-host -- --extension-id <ID>
    ```
-   Questo crea `~/.copilot-in-browser/` (token, launcher, log), registra l'host Native Messaging per i browser trovati (registry su Windows) e aggiunge il server MCP `copilot-in-browser` a `~/.copilot/mcp-config.json`.
-4. Ricarica l'estensione e clicca la sua icona per aprire il side panel.
+   (`install-host` ricompila e poi esegue `dist/host/install.js`; l'unica opzione è `--extension-id`, obbligatoria.)
+5. Ricarica l'estensione in `chrome://extensions` e clicca la sua icona: si apre il side panel, lo stato passa a **Pronto**.
+
+Riesegui il passo 4 se cambi versione di Node, sposti la cartella del progetto (i percorsi in `dist/host` sono assoluti) o l'ID dell'estensione cambia (ad esempio caricandola da un'altra cartella).
+
+### Cosa scrive l'installer
+
+| Percorso | Contenuto |
+|---|---|
+| `~/.copilot-in-browser/` (permessi `0700`) | cartella dell'app |
+| `~/.copilot-in-browser/token` (`0600`) | token casuale per l'IPC hub ↔ browser-mcp (creato solo se manca) |
+| `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…" }`, percorso di `copilot` trovato nel `PATH` |
+| `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher che fissa il `node` corrente ed esegue `dist/host/hub.js` |
+| Manifest Native Messaging `com.github.copilot_in_browser.json` | vedi sotto; `allowed_origins` contiene solo `chrome-extension://<ID>/` |
+| `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) | aggiunge/aggiorna il server `copilot-in-browser` (`node dist/host/browser-mcp.js`, `tools: ["*"]`) conservando gli altri server; se il file non è JSON valido l'installer si ferma senza toccare nulla |
+
+Manifest Native Messaging, scritti **solo per i browser la cui cartella profilo esiste**:
+
+- **Linux**: `~/.config/{google-chrome,chromium,microsoft-edge,BraveSoftware/Brave-Browser}/NativeMessagingHosts/` e, per Chromium snap, `~/snap/chromium/common/chromium/NativeMessagingHosts/` (se esiste `~/snap/chromium`).
+- **macOS**: `~/Library/Application Support/{Google/Chrome,Chromium,Microsoft Edge,BraveSoftware/Brave-Browser}/NativeMessagingHosts/`.
+- **Windows**: il manifest va in `%USERPROFILE%\.copilot-in-browser\` e viene registrato in `HKCU\Software\{Google\Chrome,Chromium,Microsoft\Edge,BraveSoftware\Brave-Browser}\NativeMessagingHosts\com.github.copilot_in_browser`.
+
+Se non trova nessun browser l'installer termina con errore elencando le cartelle controllate. I browser **Flatpak** (`~/.var/app/…`) non sono supportati.
+
+A runtime l'hub crea anche `~/.copilot-in-browser/hub.sock` (socket Unix `0600`; su Windows la named pipe `\\.\pipe\copilot-in-browser-<utente>`) e il log `~/.copilot-in-browser/hub.log`.
 
 ## Uso
-- **Side panel**: chatta con Copilot; "Allega pagina corrente" aggiunge URL, titolo e testo della pagina.
-- **Terminale**: con Chrome aperto, `copilot` vede i tool `browser_*` (es. "leggi la pagina aperta nel browser e riassumila"). Le conferme compaiono nel side panel (badge + notifica se chiuso).
-- **Permessi** (selettore in alto):
-  - *Sola lettura*: Copilot può solo leggere pagine, tab e screenshot.
-  - *Chiedi*: ogni azione (click, digitazione, navigazione…) richiede conferma.
-  - *Automatico*: azioni libere sui siti in allowlist, conferma altrove ("Consenti sempre per questo sito" aggiunge il dominio).
-  - Le pagine `chrome://`, delle estensioni e il Web Store sono sempre bloccate.
+
+### Side panel
+- Chatta con Copilot (risposte in streaming in markdown, una riga di stato per ogni tool call). **Stop** interrompe la risposta, **Nuova sessione** riavvia `copilot --acp`.
+- **Allega pagina corrente** aggiunge URL, titolo e testo della tab attiva al prompt.
+- **Impostazioni**: cartella di lavoro della sessione (default: home utente) e siti consentiti in modalità Automatico (rimovibili).
+- Le richieste di permesso di Copilot stesso (comandi shell, scrittura file…) compaiono come card con le opzioni proposte da Copilot.
+- Riaprendo il side panel si rivede la cronologia della sessione corrente finché il service worker resta attivo.
+
+### Permessi (selettore in alto, salvato in `chrome.storage.local`)
+- **Sola lettura**: Copilot può solo leggere tab, pagine e screenshot; le azioni vengono rifiutate.
+- **Chiedi** (default): ogni azione (click, digitazione, navigazione, tasti, scroll, apertura/chiusura tab) mostra una card **Consenti / Nega**. Senza risposta entro 60 s l'azione è negata.
+- **Automatico**: azioni senza conferma sui siti in allowlist (sottodomini inclusi); altrove la card offre anche **Consenti sempre per questo sito**, che aggiunge il dominio.
+- Sempre bloccate, in ogni modalità: pagine `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` e il Chrome Web Store ("Pagina protetta"). `browser_navigate`/`browser_tab_new` accettano solo URL `http(s)` (più `about:blank`).
+- Se la tab cambia dominio tra la conferma e l'esecuzione, l'azione viene annullata.
+
+### I 13 tool (server MCP `copilot-in-browser`)
+
+| Tool | Tipo | Cosa fa |
+|---|---|---|
+| `browser_tabs_list` | lettura | elenca le tab (id, titolo, URL); `*` marca la tab bersaglio |
+| `browser_tab_select` | lettura | porta in primo piano una tab e la rende bersaglio |
+| `browser_get_page_text` | lettura | titolo, URL e testo visibile (max 20 000 caratteri) |
+| `browser_read_page` | lettura | albero di accessibilità semplificato con ref `[e12]` per gli elementi interattivi (password mascherate) |
+| `browser_find` | lettura | cerca elementi per testo visibile o selettore CSS, restituisce i ref |
+| `browser_screenshot` | lettura | JPEG dell'area visibile (senza overlay) |
+| `browser_navigate` | azione | va a un URL, oppure `back` / `forward` |
+| `browser_click` | azione | click su un ref |
+| `browser_type` | azione | imposta il valore di input/textarea/contenteditable o sceglie un'opzione di `<select>` |
+| `browser_press_key` | azione | preme un tasto (Enter, Tab, Escape, Backspace, frecce, PageUp/Down, Home, End) come input "trusted" |
+| `browser_scroll` | azione | scorre su/giù o porta in vista un ref |
+| `browser_tab_new` | azione | apre una tab con un URL e la rende bersaglio |
+| `browser_tab_close` | azione | chiude una tab per id |
+
+Mentre Copilot agisce su una pagina compaiono un bordo viola, la pill "Copilot sta lavorando qui" e un cursore animato con l'etichetta dell'azione; l'overlay sparisce a fine risposta o dopo 15 s di inattività.
+
+`browser_press_key` usa `chrome.debugger`: per un istante Chrome mostra la barra gialla "… ha avviato il debug di questo browser". È normale; la sessione di debug viene chiusa subito dopo il tasto.
+
+### Dal terminale
+Con il browser aperto e l'estensione attiva, `copilot` vede i tool `browser_*` tramite `~/.copilot/mcp-config.json`:
+
+```bash
+copilot                                    # interattivo: "leggi la pagina aperta nel browser e riassumila"
+copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser
+```
+
+Le conferme delle azioni seguono la modalità scelta nel side panel. Se il side panel è chiuso compaiono un badge sull'icona e una notifica di sistema; la card è visibile quando apri il panel. Se il browser non è aperto i tool rispondono "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva."
 
 ## Sviluppo
-- `npm test` — unit test (Vitest)
-- `npm run typecheck`
-- `npm run build` — genera `dist/host` e `dist/extension`
-- Log dell'host: `~/.copilot-in-browser/hub.log`
 
-## Limiti noti
-- Un solo profilo Chrome alla volta può servire il terminale (l'ultimo hub avviato prende il socket).
-- `browser_press_key` usa `chrome.debugger`: Chrome mostra il banner "sta eseguendo il debug" per un istante.
-- Riaprendo il side panel si rivede la cronologia della sessione corrente finché il service worker resta attivo.
+```bash
+npm test             # unit test (Vitest)
+npm run typecheck    # tsc --noEmit
+npm run build        # dist/host + dist/extension
+npm run smoke        # build + smoke test dell'host (vedi sotto)
+```
+
+### Smoke test dell'host
+`npm run smoke` (Linux/macOS) **non tocca il tuo profilo**: esegue l'installer con `HOME` e `COPILOT_HOME` puntati a `.smoke/home` (ignorata da git) e verifica manifest, launcher, token, merge di `mcp-config.json`; poi controlla che `browser-mcp` esponga 13 tool e risponda "Browser non connesso" senza hub; infine avvia l'hub tramite il launcher (come fa Chrome) con una finta estensione sul canale Native Messaging e verifica che una chiamata MCP arrivi all'estensione e torni indietro.
+
+```bash
+npm run build && node scripts/smoke.mjs --prompt
+```
+aggiunge un prompt reale a `copilot --acp` (serve `copilot login`; per l'autenticazione usa il tuo `COPILOT_HOME`, senza modificarne `mcp-config.json`). Atteso: `status starting`, `status ready`, righe `session.update … agent_message_chunk`, `prompt.done end_turn`.
+
+### Verifica end-to-end manuale
+1. `npm run install-host -- --extension-id <ID>`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
+2. Servire la fixture: `python3 -m http.server 8765 -d test/fixtures` (o `npx --yes http-server test/fixtures -p 8765`) e aprire `http://localhost:8765/form.html`.
+3. Modalità **Chiedi**: "Compila il campo Nome con 'Ivan' e invia il form". Attese: card di conferma per `browser_type` e `browser_click`; dopo **Consenti** la pagina mostra "Inviato: Ivan". Nel frattempo: bordo viola + pill "Copilot sta lavorando qui", cursore viola sul campo Nome ("Digitazione") e poi su "Invia" ("Clic", con onda); a risposta conclusa l'overlay sparisce.
+4. Modalità **Sola lettura**: stessa richiesta → Copilot riferisce che l'azione è disattivata; la pagina non cambia.
+5. Modalità **Automatico**: alla prima azione scegliere **Consenti sempre per questo sito** → `localhost` compare in Impostazioni; la richiesta successiva non chiede conferma.
+6. **Allega pagina corrente** + "Di cosa parla questa pagina?" → risposta basata sulla fixture.
+7. "Premi Tab nella pagina" → barra gialla di debug per un istante, il focus si sposta.
+8. Aprire `chrome://settings` e chiedere di leggerla → errore "Pagina protetta".
+9. `browser_screenshot` ("fai uno screenshot della pagina") → l'immagine non contiene l'overlay.
+10. Terminale: `copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser` → elenco corretto.
+11. Chiudere il side panel, dal terminale chiedere un click in modalità Chiedi → badge + notifica; riaprendo il panel la card è presente.
+
+## Risoluzione problemi
+
+- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer non eseguito, ID sbagliato o browser non rilevato (controlla l'output dell'installer: elenca le cartelle in cui ha scritto il manifest). Riesegui `npm run install-host -- --extension-id <ID>` e ricarica l'estensione.
+- **"Native host has exited" / l'hub muore subito**: di solito il `node` fissato nel launcher non esiste più (versione nvm rimossa) o `dist/` è stata cancellata/spostata. Riesegui l'installer. Dettagli in `~/.copilot-in-browser/hub.log`.
+- **"Copilot CLI non trovato"**: `copilot` è stato spostato o reinstallato altrove; riesegui l'installer (salva il percorso in `config.json`).
+- **"Copilot non autenticato"**: `copilot login` nel terminale, poi **Nuova sessione**.
+- **"Browser non connesso" dal terminale**: il browser non è aperto, l'estensione è disattivata o l'host non parte (vedi sopra). Con più profili/browser attivi serve il terminale solo l'ultimo hub avviato (il più recente prende il socket).
+- **"Token mancante"**: `~/.copilot-in-browser/token` assente; riesegui l'installer.
+- **"…mcp-config.json non è JSON valido"**: correggi o rimuovi il file e riesegui l'installer.
+- **Chromium snap**: il manifest viene scritto, ma il confinamento snap potrebbe impedire l'avvio del launcher in `~/.copilot-in-browser`; se l'hub non parte usa Chrome/Chromium non-snap.
+- **Pagina "Pagina protetta"**: comportamento voluto per le pagine interne del browser e il Web Store.
+
+## Disinstallazione
+
+Non c'è uno script di disinstallazione. A mano:
+1. Rimuovi l'estensione da `chrome://extensions`.
+2. Elimina i file `com.github.copilot_in_browser.json` nelle cartelle `NativeMessagingHosts` elencate sopra (Windows: `reg delete "HKCU\Software\Google\Chrome\NativeMessagingHosts\com.github.copilot_in_browser" /f`, e analoghe per Chromium, Edge, Brave).
+3. Elimina `~/.copilot-in-browser/`.
+4. Rimuovi la voce `copilot-in-browser` da `mcpServers` in `~/.copilot/mcp-config.json` (o `$COPILOT_HOME/mcp-config.json`).
+
+## Note di sicurezza
+
+- Solo l'estensione con l'ID indicato (`allowed_origins`) può avviare l'host nativo.
+- Il socket/pipe dell'hub accetta comandi solo da client che presentano il token di `~/.copilot-in-browser/token` (cartella `0700`, file e socket `0600`); connessioni non autenticate vengono chiuse dopo 5 s. Qualunque processo del tuo utente che legga il token può però controllare il browser: è lo stesso perimetro di fiducia di Copilot CLI.
+- La sessione del side panel avvia `copilot --acp --allow-tool copilot-in-browser`: Copilot non chiede conferme proprie per i tool del browser perché il controllo è fatto dall'estensione (modalità + allowlist + pagine protette). Gli altri permessi di Copilot (shell, file) restano soggetti alle sue conferme, mostrate nel side panel.
+- L'estensione ha `host_permissions: <all_urls>` e il permesso `debugger`: i contenuti delle pagine aperte possono finire nel contesto del modello. Usa **Sola lettura** o **Chiedi** su siti sensibili e ricorda che il testo di una pagina può contenere istruzioni malevole (prompt injection): rileggi le card di conferma prima di consentire.
+- I campi password sono mascherati in `browser_read_page`, ma `browser_get_page_text` e gli screenshot mostrano ciò che è visibile nella pagina.
 ````
 
-- [ ] **Step 2: Smoke test del server MCP**
+- [ ] **Step 2: Smoke test dell'host (`scripts/smoke.mjs`)**
 
-Run:
-```bash
-printf '%s\n' \
- '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
- '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
- '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
- '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_tabs_list","arguments":{}}}' \
- | (cat; sleep 2) | timeout 6 node dist/host/browser-mcp.js | tee /tmp/cib-mcp.out | grep -o '"browser_[a-z_]*"' | sort -u | wc -l; grep -o 'Browser non connesso[^"]*' /tmp/cib-mcp.out | head -1
+Non tocca il profilo reale: installer con `HOME`/`COPILOT_HOME` = `.smoke/home` (gitignored), non supportato su Windows (scriverebbe nel registro HKCU reale).
+
+```js
+// Host-side smoke test, isolated from the real profile: runs the installer with HOME and
+// COPILOT_HOME pointing to .smoke/home, then exercises browser-mcp and the hub (through the
+// generated launcher, as Chrome would) with a fake extension on the Native Messaging pipe.
+// Usage: npm run build && node scripts/smoke.mjs [--prompt]
+//   --prompt  also sends a real prompt to `copilot --acp` (requires `copilot login`; uses your real ~/.copilot for auth)
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "..");
+const home = path.join(root, ".smoke", "home");
+const withPrompt = process.argv.includes("--prompt");
+const EXT_ID = "abcdefghijklmnopabcdefghijklmnop";
+const HOST_NAME = "com.github.copilot_in_browser";
+
+if (process.platform === "win32") {
+  console.error("smoke.mjs: on Windows the installer writes to the real HKCU registry; not supported.");
+  process.exit(1);
+}
+if (!fs.existsSync(path.join(root, "dist", "host", "install.js"))) {
+  console.error("smoke.mjs: run `npm run build` first.");
+  process.exit(1);
+}
+
+let failures = 0;
+const check = (ok, label, detail = "") => {
+  console.log(`${ok ? "✔" : "✖"} ${label}${!ok && detail ? `\n    ${detail}` : ""}`);
+  if (!ok) failures++;
+};
+
+fs.rmSync(path.join(root, ".smoke"), { recursive: true, force: true });
+const browserRoot =
+  process.platform === "darwin" ? path.join(home, "Library", "Application Support", "Google", "Chrome") : path.join(home, ".config", "google-chrome");
+fs.mkdirSync(browserRoot, { recursive: true });
+if (process.platform === "linux") fs.mkdirSync(path.join(home, "snap", "chromium"), { recursive: true });
+const copilotHome = path.join(home, ".copilot");
+fs.mkdirSync(copilotHome, { recursive: true });
+fs.writeFileSync(path.join(copilotHome, "mcp-config.json"), JSON.stringify({ mcpServers: { other: { type: "local", command: "x", args: [] } } }));
+
+const env = { ...process.env, HOME: home, COPILOT_HOME: copilotHome };
+
+// 1. Installer
+try {
+  execFileSync(process.execPath, [path.join(root, "dist", "host", "install.js"), "--extension-id", EXT_ID], { env, stdio: "pipe" });
+  check(true, "installer exits 0");
+} catch (e) {
+  check(false, "installer exits 0", String(e.stderr ?? e));
+  process.exit(1);
+}
+const appDir = path.join(home, ".copilot-in-browser");
+const launcher = path.join(appDir, "hub.sh");
+const manifestFiles = [path.join(browserRoot, "NativeMessagingHosts", `${HOST_NAME}.json`)];
+if (process.platform === "linux") manifestFiles.push(path.join(home, "snap", "chromium", "common", "chromium", "NativeMessagingHosts", `${HOST_NAME}.json`));
+for (const f of manifestFiles) {
+  const m = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {};
+  check(m.path === launcher && m.allowed_origins?.[0] === `chrome-extension://${EXT_ID}/`, `native manifest ${path.relative(home, f)}`);
+}
+check(!fs.existsSync(path.join(home, ".config", "chromium", "NativeMessagingHosts")), "no manifest for browsers that are not installed");
+check((fs.statSync(path.join(appDir, "token")).mode & 0o777) === 0o600, "token has mode 0600");
+check(fs.readFileSync(launcher, "utf8").includes(process.execPath), "launcher pins the node path");
+check(!!JSON.parse(fs.readFileSync(path.join(appDir, "config.json"), "utf8")).copilotPath, "config.json has copilotPath");
+const mcp = JSON.parse(fs.readFileSync(path.join(copilotHome, "mcp-config.json"), "utf8"));
+check(!!mcp.mcpServers.other && mcp.mcpServers["copilot-in-browser"]?.args?.[0]?.endsWith("browser-mcp.js"), "mcp-config.json merged, existing servers kept");
+
+// Minimal MCP stdio client for browser-mcp.
+function mcpClient() {
+  const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env, stdio: ["pipe", "pipe", "inherit"] });
+  const waiters = new Map();
+  let buf = "";
+  let nextId = 1;
+  p.stdout.on("data", (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const msg = JSON.parse(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+      waiters.get(msg.id)?.(msg);
+    }
+  });
+  const request = (method, params) =>
+    new Promise((resolve) => {
+      const id = nextId++;
+      waiters.set(id, resolve);
+      p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  return {
+    async init() {
+      await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
+      p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+    },
+    request,
+    callTool: async (name, args = {}) => (await request("tools/call", { name, arguments: args })).result,
+    close: () => p.kill(),
+  };
+}
+
+const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${label}`)), ms))]);
+
+// 2. browser-mcp without a hub
+{
+  const c = mcpClient();
+  await c.init();
+  const tools = (await c.request("tools/list", {})).result.tools.map((t) => t.name);
+  check(tools.length === 13 && tools.every((t) => t.startsWith("browser_")), `browser-mcp lists 13 browser_* tools (${tools.length})`);
+  const r = await c.callTool("browser_tabs_list");
+  check(r.isError && /Browser non connesso/.test(r.content[0].text), "without hub: \"Browser non connesso\"", JSON.stringify(r));
+  c.close();
+}
+
+// 3. Hub via launcher with a fake extension, then browser-mcp → hub → extension round trip
+const enc = (m) => {
+  const b = Buffer.from(JSON.stringify(m));
+  const h = Buffer.alloc(4);
+  h.writeUInt32LE(b.length);
+  return Buffer.concat([h, b]);
+};
+const hub = spawn(launcher, [`chrome-extension://${EXT_ID}/`], { env, stdio: ["pipe", "pipe", "inherit"] });
+const hubListeners = new Set();
+let hbuf = Buffer.alloc(0);
+hub.stdout.on("data", (c) => {
+  hbuf = Buffer.concat([hbuf, c]);
+  while (hbuf.length >= 4) {
+    const n = hbuf.readUInt32LE(0);
+    if (hbuf.length < 4 + n) break;
+    const msg = JSON.parse(hbuf.subarray(4, 4 + n).toString());
+    hbuf = hbuf.subarray(4 + n);
+    for (const l of hubListeners) l(msg);
+  }
+});
+const nextHubMsg = (pred, ms, label) =>
+  withTimeout(
+    new Promise((resolve) => {
+      const l = (m) => {
+        if (pred(m)) {
+          hubListeners.delete(l);
+          resolve(m);
+        }
+      };
+      hubListeners.add(l);
+    }),
+    ms,
+    label,
+  );
+hubListeners.add((m) => {
+  if (m.type === "tool.call") hub.stdin.write(enc({ type: "tool.result", callId: m.callId, result: { ok: true, content: [{ type: "text", text: `fake:${m.name}` }] } }));
+});
+
+try {
+  const idle = await nextHubMsg((m) => m.type === "status", 10_000, "hub status idle");
+  check(idle.copilot === "idle", "hub starts via launcher and reports status idle");
+  const sock = path.join(appDir, "hub.sock");
+  await withTimeout((async () => { while (!fs.existsSync(sock)) await new Promise((r) => setTimeout(r, 50)); })(), 5000, "socket");
+  check((fs.statSync(sock).mode & 0o777) === 0o600, "hub socket has mode 0600");
+
+  const c = mcpClient();
+  await c.init();
+  const r = await c.callTool("browser_tabs_list");
+  check(!r.isError && r.content[0].text === "fake:browser_tabs_list", "terminal MCP call reaches the extension through the hub", JSON.stringify(r));
+  c.close();
+
+  if (withPrompt) {
+    // Real copilot: authenticate with the user's own Copilot home (read-only use, no install).
+    hub.kill();
+    await new Promise((r) => hub.once("exit", r));
+    const realEnv = { ...env, COPILOT_HOME: process.env.COPILOT_HOME || path.join(os.homedir(), ".copilot") };
+    const h2 = spawn(launcher, [], { env: realEnv, stdio: ["pipe", "pipe", "inherit"] });
+    let b2 = Buffer.alloc(0);
+    const seen = [];
+    const done = new Promise((resolve) => {
+      h2.stdout.on("data", (c) => {
+        b2 = Buffer.concat([b2, c]);
+        while (b2.length >= 4) {
+          const n = b2.readUInt32LE(0);
+          if (b2.length < 4 + n) break;
+          const m = JSON.parse(b2.subarray(4, 4 + n).toString());
+          b2 = b2.subarray(4 + n);
+          const line = `${m.type} ${m.copilot ?? m.stopReason ?? m.update?.sessionUpdate ?? m.message ?? ""}`.trim();
+          if (seen.at(-1) !== line) console.log(`    ${line}`);
+          seen.push(line);
+          if (m.copilot === "ready") h2.stdin.write(enc({ type: "prompt", blocks: [{ type: "text", text: "Rispondi solo: ok" }] }));
+          if (m.type === "prompt.done" || m.type === "prompt.error" || m.copilot === "error" || m.copilot === "exited") resolve(m);
+        }
+      });
+    });
+    h2.stdin.write(enc({ type: "session.start", cwd: home }));
+    const end = await withTimeout(done, 120_000, "copilot prompt");
+    check(end.type === "prompt.done" && seen.some((l) => l.includes("agent_message_chunk")), "real copilot answers a prompt", JSON.stringify(end));
+    h2.stdin.end();
+    await new Promise((r) => h2.once("exit", r));
+  }
+} catch (e) {
+  check(false, "hub round trip", String(e));
+} finally {
+  hub.kill();
+}
+
+console.log(failures ? `\n${failures} check falliti (log: ${path.join(appDir, "hub.log")})` : "\nSmoke test OK");
+process.exit(failures ? 1 : 0);
 ```
-Expected: `13` e, con Chrome chiuso o host non avviato, il messaggio "Browser non connesso: …".
 
-- [ ] **Step 3: Smoke test dell'hub via Native Messaging simulato**
+In `package.json`: `"smoke": "node scripts/build.mjs && node scripts/smoke.mjs"`; in `.gitignore`: `.smoke/`.
 
-Run:
-```bash
-node -e '
-const { spawn } = require("child_process");
-const enc = (m) => { const b = Buffer.from(JSON.stringify(m)); const h = Buffer.alloc(4); h.writeUInt32LE(b.length); return Buffer.concat([h, b]); };
-const p = spawn(process.execPath, ["dist/host/hub.js"]);
-let buf = Buffer.alloc(0);
-p.stdout.on("data", (c) => { buf = Buffer.concat([buf, c]); while (buf.length >= 4) { const n = buf.readUInt32LE(0); if (buf.length < 4 + n) break; const m = JSON.parse(buf.subarray(4, 4 + n)); buf = buf.subarray(4 + n); console.log(m.type, m.copilot ?? m.stopReason ?? m.update?.sessionUpdate ?? ""); if (m.copilot === "ready") p.stdin.write(enc({ type: "prompt", blocks: [{ type: "text", text: "Rispondi solo: ok" }] })); if (m.type === "prompt.done" || m.copilot === "error") { p.stdin.end(); } } });
-p.stdin.write(enc({ type: "session.start", cwd: require("os").tmpdir() }));
-setTimeout(() => { console.log("timeout"); p.kill(); }, 90000);'
-```
-Expected (dopo `install-host`): `status idle`, `status starting`, `status ready`, alcune righe `session.update agent_message_chunk`, poi `prompt.done end_turn`. Se compare `status error`, leggere il messaggio e `~/.copilot-in-browser/hub.log`.
+Run: `npm run smoke`
+Expected: 13 righe `✔` (installer, 2 manifest Linux incluso snap, nessun manifest per browser assenti, token 0600, launcher con `node` fissato, `config.json`, merge `mcp-config.json`, 13 tool, "Browser non connesso", hub via launcher → `status idle`, socket 0600, round trip MCP → hub → estensione finta) e `Smoke test OK`.
+
+Run (richiede `copilot login`): `node scripts/smoke.mjs --prompt`
+Expected in più: `status starting`, `status ready`, `session.update … agent_message_chunk`, `prompt.done end_turn`, `✔ real copilot answers a prompt`.
+
+- [ ] **Step 3: Verifiche automatiche**
+
+Run: `npx tsc --noEmit && npx vitest run && npm run build && npm run smoke`
+Expected: nessun errore TypeScript, tutti i test passano, build e smoke OK.
 
 - [ ] **Step 4: Verifica end-to-end manuale in Chrome**
 
-1. `npm run build`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
-2. Servire la fixture: `npx http-server test/fixtures -p 8765` e aprire `http://localhost:8765/form.html`.
-3. Modalità **Chiedi**: "Compila il campo Nome con 'Ivan' e invia il form". Attese: card di conferma per `browser_type` e `browser_click`; dopo "Consenti" la pagina mostra "Inviato: Ivan".
-4. Modalità **Sola lettura**: stessa richiesta → Copilot riferisce che l'azione è disattivata; la pagina non cambia.
-5. Modalità **Automatico**: alla prima azione scegliere "Consenti sempre per questo sito" → `localhost` compare in Impostazioni; la richiesta successiva non chiede conferma.
-6. "Allega pagina corrente" + "Di cosa parla questa pagina?" → risposta basata sulla fixture.
-7. Aprire `chrome://settings` e chiedere di leggerla → errore "Pagina protetta".
-8. Terminale: `copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser` → elenco corretto.
-9. Chiudere il side panel, dal terminale chiedere un click → badge + notifica; riaprendo il panel la card è presente.
-10. Durante il punto 3: nella pagina compaiono bordo viola + pill "Copilot sta lavorando qui", il cursore viola si sposta sul campo Nome (etichetta "Digitazione") e poi su "Invia" ("Clic", con onda); a risposta conclusa l'overlay sparisce. `browser_screenshot` non contiene l'overlay.
+Seguire la checklist "Verifica end-to-end manuale" del README (11 punti: stato Pronto, fixture servita con `python3 -m http.server 8765 -d test/fixtures`, modalità Chiedi con overlay/cursore, Sola lettura, Automatico + allowlist, Allega pagina corrente, `browser_press_key` con barra di debug, `chrome://settings` → "Pagina protetta", screenshot senza overlay, `copilot -p … --allow-tool copilot-in-browser` dal terminale, badge + notifica a side panel chiuso).
 
-- [ ] **Step 5: Aggiornare lo spec se ci sono state deviazioni, poi commit**
+- [ ] **Step 5: Aggiornare lo spec con le deviazioni, poi commit**
 
 ```bash
-git add -A && git commit -m "docs: README and end-to-end verification guide"
+git add -A && git commit -m "docs: README, host smoke test and end-to-end verification guide"
 ```
