@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AcpEvents } from "../host/src/acp-session";
-import { Hub, type SessionLike } from "../host/src/hub-core";
+import { Hub, TOOL_CALL_TIMEOUT_MS, type SessionLike } from "../host/src/hub-core";
 import type { HubToExt } from "../shared/protocol";
 
-function setup(overrides: Partial<SessionLike> = {}) {
+function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => boolean = () => true) {
   const sent: HubToExt[] = [];
   let events!: AcpEvents;
   const session: SessionLike = {
@@ -13,7 +13,7 @@ function setup(overrides: Partial<SessionLike> = {}) {
     stop: vi.fn(),
     ...overrides,
   };
-  const hub = new Hub((m) => sent.push(m), (e) => ((events = e), session), "/home/u");
+  const hub = new Hub((m) => (sent.push(m), deliver(m)), (e) => ((events = e), session), "/home/u");
   return { hub, sent, session, events: () => events };
 }
 
@@ -35,6 +35,17 @@ describe("Hub", () => {
     const { hub, sent } = setup({ start: vi.fn(async () => { throw new Error("Authentication required"); }) });
     await hub.handle({ type: "session.start" });
     expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("copilot login") });
+  });
+
+  it("does not report errors from a superseded session.start", async () => {
+    let rejectFirst!: (e: Error) => void;
+    const start = vi
+      .fn<SessionLike["start"]>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (rejectFirst = reject)))
+      .mockImplementationOnce(async () => rejectFirst(new Error("stopped")));
+    const { hub, sent } = setup({ start });
+    await Promise.all([hub.handle({ type: "session.start" }), hub.handle({ type: "session.start" })]);
+    expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
   });
 
   it("reports prompt completion and errors", async () => {
@@ -71,9 +82,36 @@ describe("Hub", () => {
     void events().onPermission({ title: "Run ls", options: [] }, ac.signal).then(() => (settled = true));
     const req = sent.at(-1) as Extract<HubToExt, { type: "permission.request" }>;
     ac.abort();
+    expect(sent.at(-1)).toEqual({ type: "permission.cancelled", requestId: req.requestId });
     await hub.handle({ type: "permission.reply", requestId: req.requestId, optionId: "allow" });
     await Promise.resolve();
     expect(settled).toBe(false);
+  });
+
+  it("answers null when a permission request cannot be delivered", async () => {
+    const { events } = setup({}, (m) => m.type !== "permission.request");
+    await expect(events().onPermission({ title: "x", options: [] }, new AbortController().signal)).resolves.toBeNull();
+  });
+
+  it("fails a tool call that cannot be delivered and ignores a later result", async () => {
+    const { hub, sent } = setup({}, (m) => m.type !== "tool.call");
+    await expect(hub.callTool("browser_type", { text: "x" })).resolves.toEqual({ ok: false, error: "Argomenti del tool troppo grandi" });
+    const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
+    await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
+  });
+
+  it("times out a tool call the extension never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const { hub, sent } = setup();
+      const p = hub.callTool("browser_click", { ref: "e1" });
+      const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
+      vi.advanceTimersByTime(TOOL_CALL_TIMEOUT_MS);
+      await expect(p).resolves.toEqual({ ok: false, error: expect.stringContaining("Timeout") });
+      await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("fails pending tool calls on shutdown", async () => {

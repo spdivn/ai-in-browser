@@ -2,15 +2,13 @@ import fs from "node:fs";
 import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import type { ExtToHub, HubToExt } from "../../shared/protocol";
+import type { ExtToHub } from "../../shared/protocol";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
 import { startIpcServer } from "./ipc-server";
-import { NativeDecoder, encodeNative } from "./native-codec";
+import { NativeDecoder } from "./native-codec";
+import { makeNativeSender } from "./native-send";
 import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
-
-// Chrome rejects host→browser messages larger than 1 MB.
-const MAX_NATIVE_MESSAGE = 1_000_000;
 
 function log(...parts: unknown[]): void {
   try {
@@ -20,13 +18,34 @@ function log(...parts: unknown[]): void {
   }
 }
 
-function send(msg: HubToExt): void {
-  let frame = encodeNative(msg);
-  if (frame.length > MAX_NATIVE_MESSAGE) {
-    frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: "Aggiornamento troppo grande per il browser: omesso." } });
+const send = makeNativeSender((frame) => process.stdout.write(frame), log);
+
+let hub: Hub | undefined;
+let ipc: net.Server | undefined;
+let closing = false;
+
+function close(code = 0): void {
+  if (closing) return;
+  closing = true;
+  try {
+    hub?.shutdown();
+    ipc?.close();
+  } catch (e) {
+    log("shutdown error", e);
   }
-  process.stdout.write(frame);
+  process.exit(code);
 }
+
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => close(0));
+process.stdout.on("error", (e) => {
+  log("stdout error", e);
+  close(1);
+});
+process.on("uncaughtException", (e) => {
+  log("fatal", e);
+  close(1);
+});
+process.on("unhandledRejection", (e) => log("fatal", e));
 
 async function main(): Promise<void> {
   fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
@@ -36,32 +55,41 @@ async function main(): Promise<void> {
   let copilotPath = "copilot";
   let token = "";
   try {
-    copilotPath = JSON.parse(fs.readFileSync(configPath(), "utf8")).copilotPath ?? copilotPath;
-    token = fs.readFileSync(tokenPath(), "utf8").trim();
+    copilotPath = (JSON.parse(fs.readFileSync(configPath(), "utf8")) ?? {}).copilotPath ?? copilotPath;
   } catch (e) {
     log("config error", e);
   }
+  try {
+    token = fs.readFileSync(tokenPath(), "utf8").trim();
+  } catch (e) {
+    log("token error", e);
+  }
 
-  const hub = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
+  const h = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
+  hub = h;
 
-  let ipc: net.Server | undefined;
   if (token) {
     try {
-      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => hub.callTool(n, a) });
+      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => h.callTool(n, a) });
+      ipc.on("error", (e) => log("ipc error", e));
     } catch (e) {
       log("ipc error", e);
     }
   }
 
-  const decoder = new NativeDecoder();
+  let decoder = new NativeDecoder();
   process.stdin.on("data", (chunk: Buffer) => {
-    for (const msg of decoder.push(chunk)) hub.handle(msg as ExtToHub).catch((e) => log("handle error", e));
+    let msgs: unknown[];
+    try {
+      msgs = decoder.push(chunk);
+    } catch (e) {
+      log("decode error", e);
+      decoder = new NativeDecoder();
+      return;
+    }
+    for (const msg of msgs) h.handle(msg as ExtToHub).catch((e) => log("handle error", e));
   });
-  process.stdin.on("end", () => {
-    hub.shutdown();
-    ipc?.close();
-    process.exit(0);
-  });
+  process.stdin.on("end", () => close(0));
 
   send({ type: "status", copilot: "idle" });
   log("hub started");
@@ -69,5 +97,5 @@ async function main(): Promise<void> {
 
 main().catch((e) => {
   log("fatal", e);
-  process.exit(1);
+  close(1);
 });

@@ -34,6 +34,7 @@ export type HubToExt =
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }
   | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "permission.cancelled"; requestId: number }
   | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
 
 export type IpcClientMsg =

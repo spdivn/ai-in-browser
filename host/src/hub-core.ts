@@ -8,6 +8,9 @@ export interface SessionLike {
   stop(): void;
 }
 
+// Longer than browser-mcp's own 120 s IPC timeout, so the client normally gives up first.
+export const TOOL_CALL_TIMEOUT_MS = 130_000;
+
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function describeStartError(e: unknown): string {
@@ -22,9 +25,11 @@ export class Hub {
   private pendingTools = new Map<string, (r: ToolResult) => void>();
   private pendingPerms = new Map<number, (optionId: string | null) => void>();
   private seq = 0;
+  private startGen = 0;
 
   constructor(
-    private send: (m: HubToExt) => void,
+    /** Returns false when the message could not be delivered (e.g. too large). */
+    private send: (m: HubToExt) => boolean,
     makeSession: (events: AcpEvents) => SessionLike,
     private defaultCwd: string,
   ) {
@@ -35,8 +40,18 @@ export class Hub {
           const requestId = ++this.seq;
           this.pendingPerms.set(requestId, resolve);
           // AcpSession already answered "cancelled" (cancel/exit/stop): drop the entry so a late reply is ignored.
-          signal?.addEventListener("abort", () => this.pendingPerms.delete(requestId), { once: true });
-          this.send({ type: "permission.request", requestId, title, options });
+          // Tell the extension to drop the card too.
+          signal?.addEventListener(
+            "abort",
+            () => {
+              if (this.pendingPerms.delete(requestId)) this.send({ type: "permission.cancelled", requestId });
+            },
+            { once: true },
+          );
+          if (!this.send({ type: "permission.request", requestId, title, options })) {
+            this.pendingPerms.delete(requestId);
+            resolve(null);
+          }
         }),
       onExit: (code, stderrTail) =>
         this.send({ type: "status", copilot: "exited", message: `copilot terminato (codice ${code})${stderrTail ? `: ${stderrTail}` : ""}` }),
@@ -45,15 +60,18 @@ export class Hub {
 
   async handle(msg: ExtToHub): Promise<void> {
     switch (msg.type) {
-      case "session.start":
+      case "session.start": {
+        // A newer session.start stops the current one: the superseded start must not report anything.
+        const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
           await this.session.start(msg.cwd?.trim() || this.defaultCwd);
-          this.send({ type: "status", copilot: "ready" });
+          if (gen === this.startGen) this.send({ type: "status", copilot: "ready" });
         } catch (e) {
-          this.send({ type: "status", copilot: "error", message: describeStartError(e) });
+          if (gen === this.startGen) this.send({ type: "status", copilot: "error", message: describeStartError(e) });
         }
         break;
+      }
       case "prompt":
         try {
           this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
@@ -78,8 +96,18 @@ export class Hub {
   callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
-      this.pendingTools.set(callId, resolve);
-      this.send({ type: "tool.call", callId, name, args });
+      const timer = setTimeout(() => {
+        if (this.pendingTools.delete(callId)) resolve({ ok: false, error: "Timeout: l'estensione non ha risposto." });
+      }, TOOL_CALL_TIMEOUT_MS);
+      this.pendingTools.set(callId, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      if (!this.send({ type: "tool.call", callId, name, args })) {
+        clearTimeout(timer);
+        this.pendingTools.delete(callId);
+        resolve({ ok: false, error: "Argomenti del tool troppo grandi" });
+      }
     });
   }
 
