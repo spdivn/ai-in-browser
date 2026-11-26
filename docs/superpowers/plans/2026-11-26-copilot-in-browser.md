@@ -2444,6 +2444,384 @@ git add -A && git commit -m "feat(ext): manifest, tool executor and service work
 ```
 
 ---
+### Task 11b: Overlay "Copilot sta lavorando qui" e cursore animato
+
+Indicatore visivo nella pagina mentre Copilot agisce (come Claude in Chrome):
+- bordo luminoso viola attorno al viewport + pill in alto al centro con l'icona Copilot e il testo **"Copilot sta lavorando qui"**;
+- un **cursore animato** che si sposta (transizione ~450 ms) sull'elemento bersaglio prima dell'azione, con un'etichetta ("Clic", "Digitazione", "Scorrimento giù", …) e un'onda al clic;
+- l'overlay sparisce a fine risposta (`prompt.done` / `prompt.error`) o dopo 15 s senza tool (uso da terminale); è nascosto durante gli screenshot.
+
+L'overlay vive in uno Shadow DOM (stili isolati), `pointer-events: none`, z-index massimo, agganciato a `document.documentElement` (fuori da `body`, quindi non finisce in `getPageText`/`readPage`). Rispetta `prefers-reduced-motion`.
+
+**Files:**
+- Create: `extension/src/background/overlay-labels.ts`, `extension/src/background/overlay-page.ts`, `extension/src/background/overlay.ts`
+- Modify: `extension/src/background/tool-executor.ts` (screenshot), `extension/src/background/service-worker.ts` (show prima del tool, hide a fine prompt)
+- Test: `test/overlay-labels.test.ts`, `test/overlay-page.test.ts`
+
+- [ ] **Step 1: Test che fallisce per le etichette**
+
+`test/overlay-labels.test.ts`:
+```ts
+import { describe, expect, it } from "vitest";
+import { overlayView } from "../extension/src/background/overlay-labels";
+
+describe("overlayView", () => {
+  it("targets the ref for element actions", () => {
+    expect(overlayView("browser_click", { ref: "e3" })).toEqual({ label: "Clic", ref: "e3", click: true });
+    expect(overlayView("browser_type", { ref: "e1", text: "x" })).toEqual({ label: "Digitazione", ref: "e1", click: true });
+  });
+
+  it("describes scroll, keys and navigation", () => {
+    expect(overlayView("browser_scroll", { direction: "up" })).toEqual({ label: "Scorrimento su", ref: null, click: false });
+    expect(overlayView("browser_scroll", {})).toEqual({ label: "Scorrimento giù", ref: null, click: false });
+    expect(overlayView("browser_scroll", { ref: "e9" })).toEqual({ label: "Scorrimento", ref: "e9", click: false });
+    expect(overlayView("browser_press_key", { key: "Enter" })).toEqual({ label: "Tasto Enter", ref: null, click: false });
+    expect(overlayView("browser_navigate", { url: "back" })?.label).toBe("Indietro");
+    expect(overlayView("browser_navigate", { url: "https://a.it" })?.label).toBe("Navigazione");
+    expect(overlayView("browser_read_page", {})?.label).toBe("Lettura della pagina");
+    expect(overlayView("browser_find", { query: "Invia" })?.label).toBe("Ricerca: Invia");
+  });
+
+  it("rejects malformed refs and skips tab-level tools", () => {
+    expect(overlayView("browser_click", { ref: "x\"]" })?.ref).toBeNull();
+    for (const n of ["browser_tabs_list", "browser_tab_select", "browser_tab_new", "browser_tab_close", "browser_screenshot"]) {
+      expect(overlayView(n, {})).toBeNull();
+    }
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/overlay-labels.test.ts`
+Expected: FAIL (modulo `overlay-labels` inesistente).
+
+- [ ] **Step 3: Implementare `extension/src/background/overlay-labels.ts`**
+
+```ts
+export interface OverlayView {
+  label: string;
+  ref: string | null;
+  click: boolean;
+}
+
+const SCROLL: Record<string, string> = { up: "su", down: "giù" };
+
+function refOf(args: Record<string, unknown>): string | null {
+  return typeof args.ref === "string" && /^e\d+$/.test(args.ref) ? args.ref : null;
+}
+
+/** What the in-page overlay shows for a tool call; null = no overlay (tab-level tools, screenshots). */
+export function overlayView(name: string, args: Record<string, unknown>): OverlayView | null {
+  switch (name) {
+    case "browser_click":
+      return { label: "Clic", ref: refOf(args), click: true };
+    case "browser_type":
+      return { label: "Digitazione", ref: refOf(args), click: true };
+    case "browser_scroll": {
+      const ref = refOf(args);
+      if (ref) return { label: "Scorrimento", ref, click: false };
+      return { label: `Scorrimento ${SCROLL[String(args.direction)] ?? "giù"}`, ref: null, click: false };
+    }
+    case "browser_press_key":
+      return { label: `Tasto ${String(args.key)}`, ref: null, click: false };
+    case "browser_navigate":
+      return { label: args.url === "back" ? "Indietro" : args.url === "forward" ? "Avanti" : "Navigazione", ref: null, click: false };
+    case "browser_read_page":
+    case "browser_get_page_text":
+      return { label: "Lettura della pagina", ref: null, click: false };
+    case "browser_find":
+      return { label: `Ricerca: ${String(args.query).slice(0, 40)}`, ref: null, click: false };
+    default:
+      return null;
+  }
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/overlay-labels.test.ts`
+Expected: PASS (3 test).
+
+- [ ] **Step 5: Test che fallisce per gli script di pagina dell'overlay**
+
+`test/overlay-page.test.ts`:
+```ts
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { overlayHide, overlayShow } from "../extension/src/background/overlay-page";
+
+const host = () => document.getElementById("cib-agent-overlay");
+const shadow = () => host()!.shadowRoot!;
+
+beforeEach(() => {
+  document.body.innerHTML = '<button data-cib-ref="e1">Invia</button>';
+});
+afterEach(() => {
+  host()?.remove();
+  vi.useRealTimers();
+});
+
+describe("overlayShow", () => {
+  it("creates one shadow host with the pill title and the action label", () => {
+    overlayShow("Clic", null, false, "Copilot sta lavorando qui");
+    overlayShow("Digitazione", null, false, "Copilot sta lavorando qui");
+    expect(document.querySelectorAll("#cib-agent-overlay")).toHaveLength(1);
+    expect(host()!.parentElement).toBe(document.documentElement);
+    expect(shadow().querySelector(".title")!.textContent).toBe("Copilot sta lavorando qui");
+    expect(shadow().querySelector(".label")!.textContent).toBe("Digitazione");
+    expect(document.body.textContent).not.toContain("Copilot");
+  });
+
+  it("moves the cursor to the centre of the referenced element", () => {
+    const btn = document.querySelector("button")!;
+    btn.getBoundingClientRect = () => ({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON() {} }) as DOMRect;
+    const pos = overlayShow("Clic", "e1", true, "t");
+    expect(pos).toEqual({ x: 120, y: 210 });
+    const cursor = shadow().querySelector<HTMLElement>(".cursor")!;
+    expect(cursor.style.transform).toBe("translate(120px, 210px)");
+    expect(cursor.classList.contains("click")).toBe(true);
+  });
+
+  it("falls back to the viewport centre for missing refs", () => {
+    const pos = overlayShow("Scorrimento giù", "e99", false, "t");
+    expect(pos).toEqual({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
+    expect(shadow().querySelector(".cursor")!.classList.contains("click")).toBe(false);
+  });
+});
+
+describe("overlayHide", () => {
+  it("removes immediately when asked", () => {
+    overlayShow("Clic", null, false, "t");
+    overlayHide(true);
+    expect(host()).toBeNull();
+  });
+
+  it("fades out then removes", () => {
+    vi.useFakeTimers();
+    overlayShow("Clic", null, false, "t");
+    overlayHide(false);
+    expect(host()!.style.opacity).toBe("0");
+    vi.advanceTimersByTime(400);
+    expect(host()).toBeNull();
+  });
+
+  it("is a no-op without overlay", () => {
+    expect(() => overlayHide(true)).not.toThrow();
+  });
+});
+```
+
+- [ ] **Step 6: Verificare che fallisca**
+
+Run: `npx vitest run test/overlay-page.test.ts`
+Expected: FAIL (modulo `overlay-page` inesistente).
+
+- [ ] **Step 7: Implementare `extension/src/background/overlay-page.ts`**
+
+Le funzioni vengono serializzate da `executeScript`: niente import né variabili di modulo, tutto inline.
+
+```ts
+/** Injected via chrome.scripting.executeScript: must stay self-contained. */
+export function overlayShow(label: string, ref: string | null, click: boolean, title: string): { x: number; y: number } {
+  const HOST_ID = "cib-agent-overlay";
+  let host = document.getElementById(HOST_ID) as HTMLElement | null;
+  if (host && !host.shadowRoot) {
+    host.remove();
+    host = null;
+  }
+  if (!host) {
+    host = document.createElement("div");
+    host.id = HOST_ID;
+    host.setAttribute("aria-hidden", "true");
+    host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;opacity:1;transition:opacity .3s;";
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `
+<style>
+  :host { all: initial; }
+  .frame { position: fixed; inset: 0; box-shadow: inset 0 0 0 2px rgba(137,87,229,.85), inset 0 0 28px rgba(137,87,229,.35); }
+  .frame::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg,#6e40c9,#bf8bff,#6e40c9); }
+  .pill { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+    padding: 10px 20px 12px; border-radius: 0 0 14px 14px; background: linear-gradient(135deg,#6e40c9,#8957e5);
+    color: #fff; font: 600 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(110,64,201,.45); }
+  .pill svg { width: 18px; height: 18px; animation: bob 1.6s ease-in-out infinite; }
+  .cursor { position: fixed; left: 0; top: 0; transition: transform .45s cubic-bezier(.22,.8,.3,1); will-change: transform; }
+  .cursor svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+  .label { position: absolute; left: 18px; top: 22px; white-space: nowrap; padding: 4px 10px; border-radius: 10px;
+    background: #8957e5; color: #fff; font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .cursor.click::after { content: ""; position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%;
+    border: 2px solid #bf8bff; opacity: 0; animation: ripple .5s ease-out .45s; }
+  @keyframes ripple { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
+  @keyframes bob { 50% { transform: translateY(-2px); } }
+  @media (prefers-reduced-motion: reduce) { .cursor { transition: none; } .pill svg, .cursor.click::after { animation: none; } }
+</style>
+<div class="frame"></div>
+<div class="pill">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/>
+    <rect x="6.5" y="10" width="4.5" height="4" rx="1.6"/><rect x="13" y="10" width="4.5" height="4" rx="1.6"/>
+    <path d="M10 17.2h4"/>
+  </svg>
+  <span class="title"></span>
+</div>
+<div class="cursor">
+  <svg viewBox="0 0 24 24"><path d="M3 2l7.5 19 2.6-7.9L21 10.5z" fill="#8957e5" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+  <span class="label"></span>
+</div>`;
+    document.documentElement.append(host);
+    const start = root.querySelector<HTMLElement>(".cursor")!;
+    start.style.transform = `translate(${Math.round(window.innerWidth / 2)}px, ${Math.round(window.innerHeight / 2)}px)`;
+  }
+  clearTimeout(Number(host.dataset.hideTimer));
+  delete host.dataset.hideTimer;
+  host.style.opacity = "1";
+  const root = host.shadowRoot!;
+  root.querySelector(".title")!.textContent = title;
+  root.querySelector(".label")!.textContent = label;
+
+  let x = Math.round(window.innerWidth / 2);
+  let y = Math.round(window.innerHeight * 0.6);
+  const el = ref && /^e\d+$/.test(ref) ? document.querySelector(`[data-cib-ref="${ref}"]`) : null;
+  if (el) {
+    el.scrollIntoView?.({ block: "center", inline: "nearest" });
+    const r = el.getBoundingClientRect();
+    x = Math.round(r.left + r.width / 2);
+    y = Math.round(r.top + r.height / 2);
+  }
+  const cursor = root.querySelector<HTMLElement>(".cursor")!;
+  cursor.classList.remove("click");
+  void cursor.offsetWidth; // restart the ripple animation
+  if (click) cursor.classList.add("click");
+  cursor.style.transform = `translate(${x}px, ${y}px)`;
+  return { x, y };
+}
+
+/** Injected via chrome.scripting.executeScript: must stay self-contained. */
+export function overlayHide(immediate: boolean): void {
+  const host = document.getElementById("cib-agent-overlay") as HTMLElement | null;
+  if (!host) return;
+  if (immediate) {
+    host.remove();
+    return;
+  }
+  host.style.opacity = "0";
+  host.dataset.hideTimer = String(setTimeout(() => host.remove(), 300));
+}
+```
+
+- [ ] **Step 8: Verificare che passi**
+
+Run: `npx vitest run test/overlay-page.test.ts test/overlay-labels.test.ts`
+Expected: PASS (9 test). Se happy-dom non supporta `attachShadow` o `offsetWidth`, aggiornare happy-dom (`npm i -D happy-dom@latest`); non rimuovere lo Shadow DOM.
+
+- [ ] **Step 9: Creare `extension/src/background/overlay.ts`** (controller nel service worker)
+
+```ts
+import type { OverlayView } from "./overlay-labels";
+import { overlayHide, overlayShow } from "./overlay-page";
+
+export const OVERLAY_TITLE = "Copilot sta lavorando qui";
+const MOVE_MS = 450;
+const IDLE_HIDE_MS = 15_000;
+
+let overlayTabId: number | undefined;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+async function run(tabId: number, func: (...a: any[]) => unknown, args: unknown[]): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+}
+
+/** Show/move the in-page overlay, then wait for the cursor animation. Never throws (chrome:// pages etc.). */
+export async function showOverlay(tabId: number, view: OverlayView): Promise<void> {
+  clearTimeout(idleTimer);
+  if (overlayTabId !== undefined && overlayTabId !== tabId) await run(overlayTabId, overlayHide, [true]).catch(() => {});
+  overlayTabId = tabId;
+  try {
+    await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
+    await new Promise((r) => setTimeout(r, MOVE_MS));
+  } catch {
+    // Page not scriptable: act without overlay.
+  }
+  idleTimer = setTimeout(() => void hideOverlay(), IDLE_HIDE_MS);
+}
+
+export async function hideOverlay(immediate = false): Promise<void> {
+  clearTimeout(idleTimer);
+  const tabId = overlayTabId;
+  if (tabId === undefined) return;
+  if (!immediate) overlayTabId = undefined;
+  await run(tabId, overlayHide, [immediate]).catch(() => {});
+}
+```
+
+- [ ] **Step 10: Nascondere l'overlay durante lo screenshot** — in `extension/src/background/tool-executor.ts`
+
+Aggiungere l'import:
+```ts
+import { hideOverlay } from "./overlay";
+```
+e sostituire il `case "browser_screenshot"` con:
+```ts
+      case "browser_screenshot": {
+        const tab = await targetTab();
+        if (!tab.active) await chrome.tabs.update(tab.id!, { active: true });
+        await hideOverlay(true);
+        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+        return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
+      }
+```
+
+- [ ] **Step 11: Collegare l'overlay nel service worker** — `extension/src/background/service-worker.ts`
+
+Aggiungere gli import:
+```ts
+import { overlayView } from "./overlay-labels";
+import { hideOverlay, showOverlay } from "./overlay";
+```
+e aggiornare l'import da `./tool-executor` per includere `targetTab`:
+```ts
+import { executeTool, getPageContext, resolveToolUrl, targetTab } from "./tool-executor";
+```
+In `handleToolCall`, sostituire le righe
+```ts
+  record({ type: "tool.activity", name, status: "running" });
+  const result = await executeTool(name, args);
+```
+con
+```ts
+  record({ type: "tool.activity", name, status: "running" });
+  const view = overlayView(name, args);
+  if (view) {
+    const tab = await targetTab().catch(() => undefined);
+    if (tab?.id !== undefined) await showOverlay(tab.id, view);
+  }
+  const result = await executeTool(name, args);
+```
+In `onHubMessage`, sostituire il ramo `default:` con:
+```ts
+    case "prompt.done":
+    case "prompt.error":
+      void hideOverlay();
+      record({ type: "hub", msg });
+      break;
+    default:
+      record({ type: "hub", msg });
+```
+e nel `case "status":` aggiungere come prima riga `if (msg.copilot !== "ready") void hideOverlay();`.
+Nel listener `port.onDisconnect` di `connectHub` aggiungere `void hideOverlay();`.
+
+- [ ] **Step 12: Typecheck, test e build**
+
+Run: `npx tsc --noEmit && npx vitest run && node scripts/build.mjs`
+Expected: exit 0, tutti i test verdi.
+
+- [ ] **Step 13: Commit**
+
+```bash
+git add extension/src/background/overlay*.ts extension/src/background/tool-executor.ts extension/src/background/service-worker.ts test/overlay-*.test.ts
+git commit -m "feat(extension): in-page agent overlay with animated cursor"
+```
+
 ### Task 12: Side panel
 
 **Files:**
@@ -3003,6 +3381,7 @@ Expected (dopo `install-host`): `status idle`, `status starting`, `status ready`
 7. Aprire `chrome://settings` e chiedere di leggerla → errore "Pagina protetta".
 8. Terminale: `copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser` → elenco corretto.
 9. Chiudere il side panel, dal terminale chiedere un click → badge + notifica; riaprendo il panel la card è presente.
+10. Durante il punto 3: nella pagina compaiono bordo viola + pill "Copilot sta lavorando qui", il cursore viola si sposta sul campo Nome (etichetta "Digitazione") e poi su "Invia" ("Clic", con onda); a risposta conclusa l'overlay sparisce. `browser_screenshot` non contiene l'overlay.
 
 - [ ] **Step 5: Aggiornare lo spec se ci sono state deviazioni, poi commit**
 

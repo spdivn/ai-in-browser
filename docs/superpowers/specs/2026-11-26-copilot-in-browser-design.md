@@ -57,6 +57,9 @@ Regole fisse: bloccati sempre `chrome://`, `chrome-extension://`, `edge://`, Chr
 
 Le richieste di permesso ACP di Copilot (shell, scrittura file) sono mostrate con la stessa UI di conferma.
 
+## Overlay nella pagina
+Mentre Copilot usa i tool su una tab: bordo luminoso viola + pill in alto "Copilot sta lavorando qui" con icona Copilot, e un cursore animato che si sposta sull'elemento bersaglio con un'etichetta dell'azione ("Clic", "Digitazione", "Scorrimento giù"…). Shadow DOM, `pointer-events: none`; nascosto negli screenshot; sparisce a fine risposta o dopo 15 s di inattività.
+
 ## UI side panel
 - Chat con streaming markdown (testo sanitizzato), blocchi tool call collassabili.
 - Barra: stato (hub / copilot / sessione), selettore modalità, "Nuova sessione", directory di lavoro (default home utente).
