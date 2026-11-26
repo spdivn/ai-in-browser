@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Copilot in Browser",
+  "version": "0.1.0",
+  "description": "GitHub Copilot CLI nel side panel, con lettura e controllo delle pagine.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "nativeMessaging", "storage", "tabs", "scripting", "debugger", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "service-worker.js", "type": "module" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": { "default_title": "Copilot in Browser", "default_icon": "icon.png" },
+  "icons": { "32": "icon.png" }
+}

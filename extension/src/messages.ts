@@ -1,0 +1,25 @@
+import type { ExtToHub, HubToExt, PermissionOption } from "../../shared/protocol";
+
+export interface PageContext {
+  url: string;
+  title: string;
+  text: string;
+}
+
+export type ConfirmChoice = "allow" | "always" | "deny";
+
+export type SwToPanel =
+  | { type: "hub"; msg: HubToExt }
+  | { type: "hub.disconnected"; message: string }
+  | { type: "user.prompt"; text: string }
+  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean }
+  | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "request.resolved"; id: string }
+  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
+  | { type: "page.context.result"; context?: PageContext; error?: string };
+
+export type PanelToSw =
+  | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "prompt" | "cancel" }> }
+  | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
+  | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
+  | { type: "page.context" };

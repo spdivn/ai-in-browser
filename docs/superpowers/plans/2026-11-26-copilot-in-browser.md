@@ -2757,6 +2757,19 @@ const text = (t: string): ToolResult => ({ ok: true, content: [{ type: "text", t
 const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: false, error: r.error });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Only web pages: blocks javascript:, data:, file:, chrome: and other privileged schemes. */
+function webUrl(raw: unknown): string {
+  const url = String(raw);
+  let protocol: string;
+  try {
+    protocol = new URL(url).protocol;
+  } catch {
+    throw new Error(`URL non valido: ${url}`);
+  }
+  if (protocol !== "http:" && protocol !== "https:" && url !== "about:blank") throw new Error(`Schema URL non consentito: ${protocol} (solo http/https).`);
+  return url;
+}
+
 export async function targetTab(): Promise<chrome.tabs.Tab> {
   if (targetTabId !== undefined) {
     try {
@@ -2782,7 +2795,7 @@ function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
       chrome.tabs.onUpdated.removeListener(listener);
       resolve();
     };
-    const listener = (id: number, info: chrome.tabs.TabChangeInfo) => {
+    const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
       if (id === tabId && info.status === "complete") done();
     };
     const timer = setTimeout(done, timeoutMs);
@@ -2848,6 +2861,7 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
         return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
       }
       case "browser_navigate": {
+        if (args.url !== "back" && args.url !== "forward") webUrl(args.url);
         const tab = await targetTab();
         const loaded = waitForLoad(tab.id!);
         if (args.url === "back") await chrome.tabs.goBack(tab.id!);
@@ -2871,7 +2885,7 @@ export async function executeTool(name: string, args: Record<string, unknown>): 
       case "browser_scroll":
         return fromPage(await runInTab((await targetTab()).id!, scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
       case "browser_tab_new": {
-        const tab = await chrome.tabs.create({ url: String(args.url) });
+        const tab = await chrome.tabs.create({ url: webUrl(args.url) });
         targetTabId = tab.id;
         await waitForLoad(tab.id!);
         return text(`Nuova tab ${tab.id} aperta e selezionata.`);
@@ -2915,10 +2929,10 @@ const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void 
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 chrome.storage.local.get("perm").then((r) => {
-  if (r.perm) permState = r.perm;
+  if (r.perm) permState = r.perm as PermissionState;
 });
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.perm?.newValue) permState = changes.perm.newValue;
+  if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
 });
 
 function broadcast(m: SwToPanel): void {
