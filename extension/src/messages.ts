@@ -22,4 +22,5 @@ export type PanelToSw =
   | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
-  | { type: "page.context" };
+  | { type: "page.context" }
+  | { type: "chat.title"; title: string };

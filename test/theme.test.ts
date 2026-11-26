@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { DEFAULT_THEME, PRESETS, applyTheme, themeColors } from "../extension/src/sidepanel/theme";
+import { DEFAULT_THEME, PRESETS, applyTheme, iconColors, themeColors } from "../extension/src/sidepanel/theme";
 
 describe("theme", () => {
   it("applies a preset palette and the color scheme", () => {
@@ -28,5 +28,10 @@ describe("theme", () => {
     applyTheme(root, { ...DEFAULT_THEME, preset: "oceano" });
     expect(root.dataset.contrast).toBeUndefined();
     expect(root.style.getPropertyValue("--brand-1")).toBe(PRESETS.oceano!.from);
+  });
+
+  it("gives the toolbar icon the theme gradient, or black and yellow in high contrast", () => {
+    expect(iconColors({ ...DEFAULT_THEME, preset: "oceano" })).toEqual({ from: PRESETS.oceano!.from, to: PRESETS.oceano!.to, fg: "#fff" });
+    expect(iconColors({ ...DEFAULT_THEME, contrast: true })).toEqual({ from: "#000", to: "#000", fg: "#ffe600" });
   });
 });

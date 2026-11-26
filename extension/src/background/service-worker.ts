@@ -2,7 +2,9 @@ import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
-import { recordChat, type ChatEntry } from "../chats";
+import { recordChat, renameChat, type ChatEntry } from "../chats";
+import { applyActionIcon } from "../icon";
+import type { ThemeSettings } from "../sidepanel/theme";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
@@ -35,7 +37,17 @@ const permReady = chrome.storage.local
   .catch(() => {});
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
+  if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
+
+function paintActionIcon(theme: Partial<ThemeSettings> | undefined): void {
+  applyActionIcon(theme).catch((e) => console.warn("setIcon non riuscito", e));
+}
+// Chrome resets the icon to the manifest one on restart: repaint it every time the worker starts.
+void chrome.storage.local
+  .get("theme")
+  .then((r) => paintActionIcon(r.theme as Partial<ThemeSettings> | undefined))
+  .catch(() => {});
 
 function broadcast(m: SwToPanel): void {
   for (const p of panels) p.postMessage(m);
@@ -47,17 +59,21 @@ function record(m: SwToPanel): void {
   broadcast(m);
 }
 
-/** Lists the chat in the panel's history (serialized: get+set is not atomic). */
-function noteChat(prompt: string): void {
+/** Edits the panel's chat list (serialized: get+set is not atomic). */
+function updateChats(edit: (list: ChatEntry[], id: string) => ChatEntry[]): void {
   const id = lastSession?.sessionId;
   if (!id) return;
-  const now = Date.now();
   chatsChain = chatsChain
     .then(async () => {
       const { chats } = await chrome.storage.local.get("chats");
-      await chrome.storage.local.set({ chats: recordChat((chats as ChatEntry[] | undefined) ?? [], id, prompt, now) });
+      await chrome.storage.local.set({ chats: edit((chats as ChatEntry[] | undefined) ?? [], id) });
     })
     .catch(() => {});
+}
+
+function noteChat(prompt: string): void {
+  const now = Date.now();
+  updateChats((list, id) => recordChat(list, id, prompt, now));
 }
 
 function updateBadge(): void {
@@ -81,7 +97,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
     broadcast(message);
     updateBadge();
     if (panels.size === 0) {
-      chrome.notifications.create(id, { type: "basic", iconUrl: "icon.png", title: "Copilot in Browser", message: "Copilot chiede una conferma: apri il side panel." });
+      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: "Copilot chiede una conferma: apri il side panel." });
     }
   });
 }
@@ -254,6 +270,9 @@ chrome.runtime.onConnect.addListener((port) => {
         break;
       case "permission.reply":
         pending.get(m.id)?.resolve(m.optionId);
+        break;
+      case "chat.title":
+        updateChats((list, id) => renameChat(list, id, m.title));
         break;
       case "page.context":
         try {

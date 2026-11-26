@@ -53,3 +53,8 @@ export function applyTheme(root: HTMLElement, t: ThemeSettings): void {
   root.style.setProperty("--brand-3", to);
   root.style.setProperty("--user-fg", fg);
 }
+
+/** Colors of the toolbar icon: the theme gradient, or black and yellow in high contrast. */
+export function iconColors(t: ThemeSettings): { from: string; to: string; fg: string } {
+  return t.contrast ? { from: "#000", to: "#000", fg: "#ffe600" } : themeColors(t);
+}

@@ -228,3 +228,43 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 .msg-images img { display: block; flex: none; height: 120px; width: auto; max-width: 100%; object-fit: cover; border-radius: 10px; background: var(--surface); }
 .img-missing { font-style: italic; opacity: .9; }
 [data-contrast="high"] .thumbs img { border: 2px solid var(--fg); }
+
+/* Header: chat title + what Copilot is doing. */
+.chat-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.busy { color: var(--fg); }
+.status.busy::before { background: var(--brand-3); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-3) 25%, transparent); animation: pulse 1.2s ease-in-out infinite; }
+
+/* Switches instead of native checkboxes. */
+.field.check { justify-content: space-between; gap: 12px; color: var(--fg); cursor: pointer; }
+.field.check input[type="checkbox"] {
+  order: 2; appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; padding: 0;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); cursor: pointer; transition: background .15s, border-color .15s;
+}
+.field.check input[type="checkbox"]::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--muted); transition: transform .15s, background .15s;
+}
+.field.check input[type="checkbox"]:checked { border-color: transparent; background: var(--grad); }
+.field.check input[type="checkbox"]:checked::before { transform: translateX(14px); background: var(--user-fg); }
+.field.check input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand-3); outline-offset: 2px; }
+
+/* Selects with a theme-colored chevron. */
+.field.inline select, .model-select {
+  appearance: none; padding-right: 26px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 13px) 55%, calc(100% - 8.5px) 55%; background-size: 4.5px 4.5px; background-repeat: no-repeat;
+  transition: border-color .15s, color .15s;
+}
+.field.inline select { border-radius: 999px; padding-left: 12px; }
+.field.inline select:hover, .model-select:hover { border-color: var(--brand-3); }
+.field.inline select:focus-visible, .model-select:focus-visible { outline: 2px solid var(--brand-3); outline-offset: 2px; }
+select option { background: var(--surface); color: var(--fg); }
+
+/* Round color pickers, like the theme swatches. */
+.custom-colors input[type="color"] { appearance: none; width: 26px; height: 26px; padding: 0; border: 2px solid var(--border); border-radius: 50%; overflow: hidden; }
+.custom-colors input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.custom-colors input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+[data-contrast="high"] .field.check input[type="checkbox"] { border: 2px solid var(--fg); }
+[data-contrast="high"] .field.check input[type="checkbox"]::before { background: var(--fg); }
+[data-contrast="high"] .field.check input[type="checkbox"]:checked { background: var(--brand-1); }
+[data-contrast="high"] .field.check input[type="checkbox"]:checked::before { background: var(--user-fg); }

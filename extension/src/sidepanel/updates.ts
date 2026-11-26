@@ -3,10 +3,29 @@ import type { SessionUpdate } from "../../../shared/protocol";
 /** Starts the page text attached to a prompt; resumed chats replay it, the panel hides it. */
 export const PAGE_MARKER = "Pagina corrente del browser (già letta, non serve rileggerla):";
 
-/** The user's own words from a (replayed) prompt, without the attached page. */
+/** Starts the request for a chat title, sent with the first prompt of a chat; the panel hides it too. */
+export const TITLE_MARKER = "[Nota dell'interfaccia, non citarla:";
+export const TITLE_REQUEST = `${TITLE_MARKER} inizia la risposta con <title>titolo di 2-5 parole per questa chat, nella lingua dell'utente</title> e poi rispondi normalmente.]`;
+
+/** The user's own words from a (replayed) prompt, without the attached page or the title request. */
 export function stripPage(text: string): string {
-  const i = text.indexOf(PAGE_MARKER);
-  return (i < 0 ? text : text.slice(0, i)).trimEnd();
+  const cuts = [PAGE_MARKER, TITLE_MARKER].map((m) => text.indexOf(m)).filter((i) => i >= 0);
+  return (cuts.length ? text.slice(0, Math.min(...cuts)) : text).trimEnd();
+}
+
+const OPEN = "<title>";
+const CLOSE = "</title>";
+/** A title tag still open after this many characters is not a title. */
+const MAX_TITLE_TAG = 200;
+
+/** Splits the leading <title>…</title> off an answer; pending while it may still be streaming in. */
+export function splitTitle(text: string): { pending: boolean; title?: string; body: string } {
+  const t = text.trimStart();
+  if (t.length < OPEN.length) return OPEN.startsWith(t) ? { pending: true, body: "" } : { pending: false, body: text };
+  if (!t.startsWith(OPEN)) return { pending: false, body: text };
+  const end = t.indexOf(CLOSE);
+  if (end < 0) return t.length > MAX_TITLE_TAG ? { pending: false, body: text } : { pending: true, body: "" };
+  return { pending: false, title: t.slice(OPEN.length, end).trim(), body: t.slice(end + CLOSE.length).trimStart() };
 }
 
 export type UpdateView =

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
-import { PAGE_MARKER, describeUpdate, friendlyToolLabel } from "../extension/src/sidepanel/updates";
+import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
   const div = document.createElement("div");
@@ -46,6 +46,22 @@ describe("describeUpdate", () => {
     expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "ciao" } })).toEqual({ kind: "user-text", text: "ciao" });
     expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "AQID" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: "AQID" });
     expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: undefined });
+  });
+});
+
+describe("splitTitle", () => {
+  it("separates the generated title from the answer, also while streaming", () => {
+    expect(splitTitle("<tit")).toEqual({ pending: true, body: "" });
+    expect(splitTitle("\n<title>Storia del Col")).toEqual({ pending: true, body: "" });
+    expect(splitTitle("<title> Storia del Colosseo </title>\n\nIl Colosseo")).toEqual({ pending: false, title: "Storia del Colosseo", body: "Il Colosseo" });
+    expect(splitTitle("Risposta senza titolo")).toEqual({ pending: false, body: "Risposta senza titolo" });
+    const runaway = "<title>" + "x".repeat(300);
+    expect(splitTitle(runaway)).toEqual({ pending: false, body: runaway });
+  });
+
+  it("hides the title request in replayed prompts", () => {
+    expect(stripPage(`ciao\n${TITLE_MARKER} blah`)).toBe("ciao");
+    expect(stripPage(`ciao\n${PAGE_MARKER}\nx\n${TITLE_MARKER} y`)).toBe("ciao");
   });
 });
 
@@ -218,7 +234,8 @@ describe("side panel connection", () => {
     el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
     await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
     const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
-    expect(blocks).toEqual([{ type: "image", mimeType: "image/png", data: "Ag==" }]);
+    expect(blocks[0]).toEqual({ type: "image", mimeType: "image/png", data: "Ag==" });
+    expect(blocks.slice(1).every((b: any) => b.type === "text" && b.text.includes(TITLE_MARKER))).toBe(true);
     expect(el("thumbs").querySelectorAll("img")).toHaveLength(0);
   });
 
@@ -235,6 +252,43 @@ describe("side panel connection", () => {
     const replayed = el("messages").querySelectorAll(".msg.user")[1]!;
     expect(replayed.textContent).toContain("e questa?");
     expect(replayed.textContent).toContain("Immagine");
+  });
+
+  it("asks a new chat for a title, hides it from the answer and shows it in the header", async () => {
+    last().emit({ type: "hub", msg: { type: "session.info", sessionId: "cur" } });
+    expect(el("chat-title").textContent).toBe("Attuale");
+    el<HTMLTextAreaElement>("input").value = "cos'è il Colosseo?";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(blocks[0]).toEqual({ type: "text", text: "cos'è il Colosseo?" });
+    expect(blocks.at(-1).text).toContain(TITLE_MARKER);
+
+    last().emit({ type: "user.prompt", text: "cos'è il Colosseo?" });
+    expect(el("status").textContent).toBe("Copilot sta pensando…");
+    const chunk = (text: string) => last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+    chunk("<title>Il Col");
+    expect(el("messages").querySelector(".msg.agent")).toBeNull();
+    chunk("osseo</title>\nÈ un anfiteatro");
+    expect(el("messages").querySelector(".msg.agent")!.textContent).toBe("È un anfiteatro");
+    expect(el("chat-title").textContent).toBe("Il Colosseo");
+    expect(el("status").textContent).toBe("Sta scrivendo…");
+    expect(last().sent).toContainEqual({ type: "chat.title", title: "Il Colosseo" });
+
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    expect(el("status").textContent).toBe("Pronto");
+  });
+
+  it("does not ask again for a title once the chat has one", async () => {
+    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
+    for (const f of listeners) f({ chats: { newValue: [{ id: "cur", title: "Colosseo", updatedAt: 1, named: true }] } });
+    last().emit({ type: "hub", msg: { type: "session.info", sessionId: "cur" } });
+    expect(el("chat-title").textContent).toBe("Colosseo");
+    el<HTMLTextAreaElement>("input").value = "e il Pantheon?";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(JSON.stringify(blocks)).not.toContain(TITLE_MARKER);
   });
 
   it("lists past chats and resumes one, replaying it without the attached page", async () => {

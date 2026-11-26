@@ -3,13 +3,14 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type Permission
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
-import { PAGE_MARKER, describeUpdate, stripPage, type UpdateView } from "./updates";
-import type { ChatEntry } from "../chats";
+import { PAGE_MARKER, TITLE_REQUEST, describeUpdate, splitTitle, stripPage, type UpdateView } from "./updates";
+import { renameChat, type ChatEntry } from "../chats";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
+const chatTitleEl = $("chat-title");
 const modeEl = $<HTMLFieldSetElement>("mode");
 const cwdEl = $<HTMLInputElement>("cwd");
 const allowlistEl = $("allowlist");
@@ -62,6 +63,8 @@ let reconnectDelay = RECONNECT_MIN_MS;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let agentEl: HTMLElement | null = null;
 let agentText = "";
+/** The title found at the start of the current answer, already announced. */
+let answerTitle: string | undefined;
 /** Replayed user prompts may arrive in several chunks. */
 let userEl: HTMLElement | null = null;
 let userText = "";
@@ -180,6 +183,7 @@ async function addImages(files: Iterable<File>): Promise<void> {
 const endAgent = () => {
   agentEl = null;
   agentText = "";
+  answerTitle = undefined;
   userEl = null;
   userText = "";
 };
@@ -249,8 +253,31 @@ function saveTheme(t: ThemeSettings): void {
 
 function setBusy(b: boolean): void {
   busy = b;
-  if (!b) thinkingTextEl.textContent = THINKING;
+  if (b) setStatus(thinkingTextEl.textContent ?? THINKING, "busy");
+  else {
+    thinkingTextEl.textContent = THINKING;
+    if (ready) setStatus(STATUS_LABEL.ready, "ready");
+  }
   refreshComposer();
+}
+
+/** What Copilot is doing now: in the thinking line and under the chat title. */
+function setActivity(text: string): void {
+  thinkingTextEl.textContent = text;
+  if (busy) setStatus(text, "busy");
+}
+
+function renderHeader(): void {
+  const title = chats.find((c) => c.id === currentChat)?.title ?? "Copilot";
+  chatTitleEl.textContent = title;
+  chatTitleEl.title = title;
+}
+
+function onTitle(title: string): void {
+  if (!currentChat || !title) return;
+  chats = renameChat(chats, currentChat, title);
+  renderChats();
+  post({ type: "chat.title", title });
 }
 
 function setStatus(text: string, cls: string): void {
@@ -294,8 +321,15 @@ function renderUpdate(v: UpdateView): void {
     userEl = null;
     userText = "";
     agentText += v.text;
+    const { pending, title, body } = splitTitle(agentText);
+    if (title && title !== answerTitle) {
+      answerTitle = title;
+      onTitle(title);
+    }
+    if (pending || !body) return;
+    if (busy) setStatus("Sta scrivendo…", "busy");
     agentEl ??= add("msg agent");
-    agentEl.replaceChildren(renderMarkdown(agentText));
+    agentEl.replaceChildren(renderMarkdown(body));
     refreshComposer();
     scrollToEnd();
     return;
@@ -312,7 +346,7 @@ function renderUpdate(v: UpdateView): void {
     if (v.title) el.dataset.title = v.title;
     if (v.status) el.dataset.lastStatus = v.status;
     pill(el, el.dataset.title!, el.dataset.lastStatus);
-    thinkingTextEl.textContent = el.dataset.title!;
+    setActivity(el.dataset.title!);
   } else if (v.kind === "plan") {
     const ul = document.createElement("ul");
     ul.className = "plan";
@@ -340,6 +374,7 @@ async function startSession(resumeId?: string): Promise<void> {
 const DATE_FMT = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 function renderChats(): void {
+  renderHeader();
   chatEmptyEl.hidden = chats.length > 0;
   chatListEl.replaceChildren(
     ...chats.map((c) => {
@@ -533,7 +568,7 @@ function onMessage(m: SwToPanel): void {
     case "tool.activity":
       endAgent();
       pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
-      if (m.status === "running") thinkingTextEl.textContent = `${overlayView(m.name, {})?.label ?? "Lavoro sulla pagina"}…`;
+      if (m.status === "running") setActivity(`${overlayView(m.name, {})?.label ?? "Lavoro sulla pagina"}…`);
       refreshComposer();
       break;
     case "page.context.result":
@@ -568,6 +603,8 @@ async function submit(): Promise<void> {
         add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
       }
     }
+    // Until the model names the chat, ask it for a title (hidden from the answer by splitTitle).
+    if (!chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: TITLE_REQUEST });
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
