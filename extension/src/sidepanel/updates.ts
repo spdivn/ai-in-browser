@@ -14,7 +14,12 @@ export function describeUpdate(u: SessionUpdate): UpdateView {
       return content?.type === "text" ? { kind: "agent-text", text: content.text ?? "" } : null;
     case "tool_call":
     case "tool_call_update":
-      return { kind: "tool", id: String(u.toolCallId), title: u.title as string | undefined, status: u.status as string | undefined };
+    {
+      // Copilot's titles expose file paths and internal tool names: show a friendly phrase instead.
+      const id = String(u.toolCallId);
+      const named = u.sessionUpdate === "tool_call" || u.kind !== undefined;
+      return { kind: "tool", id, title: named ? friendlyToolLabel(id, u.kind as string | undefined) : undefined, status: u.status as string | undefined };
+    }
     case "plan":
       return { kind: "plan", entries: ((u.entries as { content: unknown; status: unknown }[]) ?? []).map((e) => ({ content: String(e.content), status: String(e.status) })) };
     case "notice":
@@ -22,4 +27,21 @@ export function describeUpdate(u: SessionUpdate): UpdateView {
     default:
       return null;
   }
+}
+
+const PHRASES: Record<string, string[]> = {
+  read: ["Leggo con attenzione…", "Do un'occhiata ai contenuti…", "Sfoglio le informazioni…", "Studio i dettagli…"],
+  search: ["Cerco gli strumenti giusti…", "Frugo tra le idee…", "Vado a caccia di indizi…"],
+  fetch: ["Recupero informazioni…", "Raccolgo i dati…"],
+  execute: ["Faccio girare gli ingranaggi…", "Elaboro…", "Ci lavoro su…"],
+  edit: ["Prendo appunti…", "Sistemo le idee…"],
+  other: ["Ci rifletto un attimo…", "Metto insieme i pezzi…", "Riordino le idee…", "Faccio due conti…", "Consulto l'oracolo…", "Scaldo i neuroni…"],
+};
+
+/** A friendly, stable-per-call phrase for a tool call; never reveals paths or tool names. */
+export function friendlyToolLabel(id: string, kind?: string): string {
+  const list = PHRASES[kind ?? ""] ?? PHRASES.other!;
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return list[h % list.length]!;
 }

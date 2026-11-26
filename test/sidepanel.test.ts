@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
-import { describeUpdate } from "../extension/src/sidepanel/updates";
+import { describeUpdate, friendlyToolLabel } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
   const div = document.createElement("div");
@@ -37,11 +37,24 @@ describe("renderMarkdown", () => {
 describe("describeUpdate", () => {
   it("maps ACP session updates", () => {
     expect(describeUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } })).toEqual({ kind: "agent-text", text: "hi" });
-    expect(describeUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read file", status: "pending" })).toEqual({ kind: "tool", id: "t1", title: "Read file", status: "pending" });
+    expect(describeUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" })).toEqual({ kind: "tool", id: "t1", title: friendlyToolLabel("t1", "read"), status: "pending" });
     expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })).toEqual({ kind: "tool", id: "t1", title: undefined, status: "completed" });
+    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "rtk proxy cat /tmp/x.txt" })).toEqual({ kind: "tool", id: "t1", title: undefined, status: undefined });
     expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
+  });
+});
+
+describe("friendlyToolLabel", () => {
+  it("never exposes paths or tool names and is stable per call", () => {
+    for (const kind of ["read", "search", "execute", "edit", "fetch", "think", "other", undefined]) {
+      for (const id of ["a", "toolu_01", "xyz-42"]) {
+        const label = friendlyToolLabel(id, kind);
+        expect(label).not.toMatch(/[/\\]|\.txt|_tool|rtk|tmp/);
+        expect(friendlyToolLabel(id, kind)).toBe(label);
+      }
+    }
   });
 });
 
@@ -120,6 +133,21 @@ describe("side panel connection", () => {
     expect(ports).toHaveLength(2);
     last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
     expect(el<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
+  it("adds a site to the allowlist from the settings panel", async () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const input = el<HTMLInputElement>("allow-input");
+    input.value = "https://Jira.Example.com/browse/X";
+    el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: { mode: "ask", allowlist: ["jira.example.com"] } }));
+    expect(input.value).toBe("");
+
+    set.mockClear();
+    input.value = "non valido";
+    el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(set).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 
   it("backs off when the service worker keeps disconnecting", () => {

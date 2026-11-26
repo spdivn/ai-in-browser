@@ -1,5 +1,5 @@
 import type { CopilotState, HubToExt, PromptBlock } from "../../../shared/protocol";
-import { DEFAULT_PERMISSIONS, type Mode, type PermissionState } from "../background/permissions";
+import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { describeUpdate, type UpdateView } from "./updates";
@@ -9,6 +9,8 @@ const statusEl = $("status");
 const modeEl = $<HTMLFieldSetElement>("mode");
 const cwdEl = $<HTMLInputElement>("cwd");
 const allowlistEl = $("allowlist");
+const allowFormEl = $<HTMLFormElement>("allow-form");
+const allowInputEl = $<HTMLInputElement>("allow-input");
 const bannerEl = $("banner");
 const chatEl = $("chat");
 const messagesEl = $("messages");
@@ -383,6 +385,19 @@ stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+allowFormEl.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const raw = allowInputEl.value.trim();
+  const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
+  if (!raw || !host || !host.includes(".") || /\s/.test(raw)) {
+    allowInputEl.setAttribute("aria-invalid", "true");
+    return;
+  }
+  allowInputEl.removeAttribute("aria-invalid");
+  allowInputEl.value = "";
+  void chrome.storage.local.set({ perm: addToAllowlist(perm, host) });
+});
+allowInputEl.oninput = () => allowInputEl.removeAttribute("aria-invalid");
 
 connect();
 
