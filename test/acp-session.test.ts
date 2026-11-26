@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import { AcpSession } from "../host/src/acp-session";
 import { LineDecoder } from "../host/src/ndjson";
 
-function fakeAgent() {
+function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean } = {}) {
+  const permId = opts.permId ?? 99;
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), kill: vi.fn() });
@@ -17,13 +18,15 @@ function fakeAgent() {
       const msg = JSON.parse(line);
       received.push(msg);
       if (msg.method === "initialize") reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
-      if (msg.method === "session/new") reply({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1" } });
+      if (msg.method === "session/new")
+        reply(opts.newError ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } } : { jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1" } });
       if (msg.method === "session/prompt") {
         promptId = msg.id;
+        if (opts.holdPrompt) continue;
         reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } } } });
-        reply({ jsonrpc: "2.0", id: 99, method: "session/request_permission", params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } });
+        reply({ jsonrpc: "2.0", id: permId, method: "session/request_permission", params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } });
       }
-      if (msg.id === 99 && msg.result) reply({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
+      if (msg.id === permId && msg.result && !msg.method) reply({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
     }
   });
   return { proc, received };
@@ -44,7 +47,7 @@ describe("AcpSession", () => {
     const stop = await s.prompt([{ type: "text", text: "hi" }]);
     expect(stop).toBe("end_turn");
     expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } }]);
-    expect(onPermission).toHaveBeenCalledWith({ title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] });
+    expect(onPermission).toHaveBeenCalledWith({ title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] }, expect.any(AbortSignal));
     expect(received.find((m) => m.id === 99).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
   });
 
@@ -66,7 +69,88 @@ describe("AcpSession", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(received.at(-1)).toEqual({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } });
     proc.emit("exit", 1);
-    expect(onExit).toHaveBeenCalledWith(1);
+    expect(onExit).toHaveBeenCalledWith(1, undefined);
+  });
+
+  it("rejects a pending prompt when the process exits, with the stderr tail", async () => {
+    const { proc } = fakeAgent({ holdPrompt: true });
+    const onExit = vi.fn();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    await s.start("/tmp");
+    const p = s.prompt([{ type: "text", text: "hi" }]);
+    proc.stderr.write("x".repeat(5000) + "fatal: boom\n");
+    await new Promise((r) => setTimeout(r, 10));
+    proc.emit("exit", 2);
+    await expect(p).rejects.toThrow(/copilot terminato \(codice 2\): x+fatal: boom$/);
+    expect(onExit).toHaveBeenCalledWith(2, expect.stringMatching(/fatal: boom$/));
+    expect(onExit.mock.calls[0][1].length).toBeLessThanOrEqual(4096);
+  });
+
+  it("stop() kills the process and does not report onExit", async () => {
+    const { proc } = fakeAgent();
+    const onExit = vi.fn();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    await s.start("/tmp");
+    s.stop();
+    expect(proc.kill).toHaveBeenCalled();
+    proc.emit("exit", null);
+    expect(onExit).not.toHaveBeenCalled();
+    await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
+  });
+
+  it("kills the process and rejects start when session/new fails", async () => {
+    const { proc } = fakeAgent({ newError: true });
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    await expect(s.start("/tmp")).rejects.toThrow("Authentication required");
+    expect(proc.kill).toHaveBeenCalled();
+  });
+
+  it("handles a permission request with id 0", async () => {
+    const { proc, received } = fakeAgent({ permId: 0 });
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => "allow", onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp");
+    await expect(s.prompt([{ type: "text", text: "hi" }])).resolves.toBe("end_turn");
+    expect(received.find((m) => m.id === 0 && !m.method).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+  });
+
+  it("answers a pending permission as cancelled on cancel()", async () => {
+    const { proc, received } = fakeAgent();
+    let signal: AbortSignal | undefined;
+    const onPermission = vi.fn((_req: unknown, sig: AbortSignal) => ((signal = sig), new Promise<string | null>(() => {})));
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp");
+    void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(onPermission).toHaveBeenCalled();
+    s.cancel();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(signal?.aborted).toBe(true);
+    expect(received.find((m) => m.id === 99 && !m.method).result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("answers a pending permission as cancelled when the process exits", async () => {
+    const { proc, received } = fakeAgent();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: () => new Promise(() => {}), onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp");
+    const p = s.prompt([{ type: "text", text: "hi" }]);
+    await new Promise((r) => setTimeout(r, 10));
+    proc.emit("error", new Error("spawn EPIPE"));
+    await expect(p).rejects.toThrow("spawn EPIPE");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(received.find((m) => m.id === 99 && !m.method).result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("uses a single shell command and taskkill on Windows", async () => {
+    const { proc } = fakeAgent();
+    (proc as any).pid = 42;
+    const killer = Object.assign(new EventEmitter(), {});
+    const spawnFn = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : proc));
+    const s = new AcpSession("C:\\Program Files\\copilot.cmd", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, spawnFn as any, "win32");
+    await s.start("C:\\");
+    expect(spawnFn).toHaveBeenCalledWith('"C:\\Program Files\\copilot.cmd" --acp --allow-tool copilot-in-browser', [], expect.objectContaining({ shell: true }));
+    s.stop();
+    expect(spawnFn).toHaveBeenLastCalledWith("taskkill", ["/pid", "42", "/T", "/F"], expect.anything());
+    expect(proc.kill).not.toHaveBeenCalled();
   });
 
   it("rejects prompt without a session", async () => {
