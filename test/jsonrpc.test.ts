@@ -21,6 +21,14 @@ describe("LineDecoder", () => {
     expect(d.push('{"a":1}\n{"b"')).toEqual(['{"a":1}']);
     expect(d.push(':2}\n\n')).toEqual(['{"b":2}']);
   });
+
+  it("decodes multi-byte UTF-8 split across chunks", () => {
+    const d = new LineDecoder();
+    const buf = Buffer.from('{"t":"è"}\n', "utf8");
+    expect(d.push(buf.subarray(0, 7))).toEqual([]);
+    const lines = d.push(buf.subarray(7));
+    expect(JSON.parse(lines[0]).t).toBe("è");
+  });
 });
 
 describe("JsonRpcPeer", () => {
@@ -63,5 +71,34 @@ describe("JsonRpcPeer", () => {
     const p = peer.request("never", {});
     peer.close(new Error("closed"));
     await expect(p).rejects.toThrow("closed");
+  });
+
+  it("rejects pending requests when output emits an error", async () => {
+    const output = new PassThrough();
+    const peer = new JsonRpcPeer(new PassThrough(), output);
+    const p = peer.request("x", {});
+    output.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await expect(p).rejects.toThrow("EPIPE");
+  });
+
+  it("survives throwing handlers and keeps processing", async () => {
+    const { peer, sent, deliver, tick } = pair();
+    const got: string[] = [];
+    peer.onNotification = (m) => {
+      got.push(m);
+      if (m === "bad") throw new Error("handler boom");
+    };
+    peer.onRequest = ((m: string) => {
+      if (m === "sync") throw new Error("sync boom");
+      return Promise.resolve("ok");
+    }) as any;
+    deliver({ jsonrpc: "2.0", method: "bad", params: {} });
+    deliver({ jsonrpc: "2.0", id: 1, method: "sync", params: {} });
+    deliver({ jsonrpc: "2.0", method: "good", params: {} });
+    deliver({ jsonrpc: "2.0", id: 2, method: "fine", params: {} });
+    await tick();
+    expect(got).toEqual(["bad", "good"]);
+    expect(sent).toContainEqual({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: "sync boom" } });
+    expect(sent).toContainEqual({ jsonrpc: "2.0", id: 2, result: "ok" });
   });
 });

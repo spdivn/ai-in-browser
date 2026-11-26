@@ -21,6 +21,7 @@ export class JsonRpcPeer {
 
   constructor(input: Readable, private output: Writable) {
     input.on("data", (chunk: Buffer) => this.handleChunk(chunk));
+    output.on("error", (e) => this.close(e));
   }
 
   request<T = unknown>(method: string, params: unknown): Promise<T> {
@@ -53,7 +54,13 @@ export class JsonRpcPeer {
         continue;
       }
       if (typeof msg.method === "string" && msg.id !== undefined) {
-        this.onRequest(msg.method, msg.params).then(
+        let pending: Promise<unknown>;
+        try {
+          pending = Promise.resolve(this.onRequest(msg.method, msg.params));
+        } catch (e) {
+          pending = Promise.reject(e);
+        }
+        pending.then(
           (result) => this.write({ jsonrpc: "2.0", id: msg.id, result }),
           (e: unknown) =>
             this.write({
@@ -63,7 +70,11 @@ export class JsonRpcPeer {
             }),
         );
       } else if (typeof msg.method === "string") {
-        this.onNotification(msg.method, msg.params);
+        try {
+          this.onNotification(msg.method, msg.params);
+        } catch {
+          // a faulty handler must not break the data listener
+        }
       } else if (msg.id !== undefined) {
         const p = this.pending.get(msg.id);
         if (!p) continue;

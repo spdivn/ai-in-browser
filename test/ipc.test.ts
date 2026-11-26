@@ -64,7 +64,7 @@ describe("IPC robustness", () => {
       await new Promise<void>((resolve) => {
         const s = createConnection(p, () => s.write(payload));
         s.resume();
-      s.on("error", () => resolve());
+        s.on("error", () => resolve());
         s.on("close", () => resolve());
       });
     }
