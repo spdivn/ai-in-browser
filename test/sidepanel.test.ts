@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
 import { describeUpdate } from "../extension/src/sidepanel/updates";
 
@@ -41,5 +42,103 @@ describe("describeUpdate", () => {
     expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
+  });
+});
+
+class FakePort {
+  sent: unknown[] = [];
+  throwOnPost = false;
+  private msgListeners: ((m: unknown) => void)[] = [];
+  private discListeners: (() => void)[] = [];
+  onMessage = { addListener: (f: (m: unknown) => void) => this.msgListeners.push(f) };
+  onDisconnect = { addListener: (f: () => void) => this.discListeners.push(f) };
+  postMessage(m: unknown): void {
+    if (this.throwOnPost) throw new Error("Attempting to use a disconnected port object");
+    this.sent.push(m);
+  }
+  emit(m: unknown): void {
+    for (const f of this.msgListeners) f(m);
+  }
+  disconnect(): void {
+    for (const f of this.discListeners) f();
+  }
+}
+
+describe("side panel connection", () => {
+  let ports: FakePort[];
+  const last = () => ports[ports.length - 1]!;
+  const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    ports = [];
+    const html = readFileSync("extension/static/sidepanel.html", "utf8");
+    document.body.innerHTML = html.slice(html.indexOf("<body>") + 6, html.indexOf("<script"));
+    vi.stubGlobal("chrome", {
+      runtime: {
+        id: "ext",
+        lastError: undefined,
+        connect: vi.fn(() => {
+          ports.push(new FakePort());
+          return last();
+        }),
+      },
+      storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
+    });
+    await import("../extension/src/sidepanel/sidepanel");
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("resets state, resolves a pending page context and reconnects after a disconnect", async () => {
+    last().emit({ type: "user.prompt", text: "ciao" });
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    last().emit({ type: "confirm", id: "c1", description: "Leggi", canAlwaysAllow: false });
+    expect(el("requests").children).toHaveLength(1);
+
+    el<HTMLInputElement>("attach").checked = true;
+    el<HTMLTextAreaElement>("input").value = "riassumi";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "page.context" }));
+    expect(el<HTMLButtonElement>("send").disabled).toBe(true);
+
+    last().disconnect();
+    await vi.waitFor(() => expect(el("messages").textContent).toContain("Impossibile allegare la pagina"));
+    expect(el("messages").textContent).not.toContain("ciao");
+    expect(el("requests").children).toHaveLength(0);
+    expect(el("status").textContent).toContain("riconnessione");
+    // Not resent to the new service worker, and the user's text is kept.
+    expect(last().sent.some((m) => (m as { type: string }).type === "hub")).toBe(false);
+    expect(el<HTMLTextAreaElement>("input").value).toBe("riassumi");
+
+    vi.advanceTimersByTime(500);
+    expect(ports).toHaveLength(2);
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    expect(el<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
+  it("backs off when the service worker keeps disconnecting", () => {
+    const delays = [500, 1000, 2000, 4000, 5000, 5000];
+    for (const [i, d] of delays.entries()) {
+      last().disconnect();
+      vi.advanceTimersByTime(d - 1);
+      expect(ports).toHaveLength(i + 1);
+      vi.advanceTimersByTime(1);
+      expect(ports).toHaveLength(i + 2);
+    }
+  });
+
+  it("reports a post on a dead port and reconnects", async () => {
+    last().throwOnPost = true;
+    el<HTMLButtonElement>("new-session").click();
+    await vi.waitFor(() => expect(el("messages").textContent).toContain("Messaggio non inviato"));
+    expect(el("status").textContent).toContain("riconnessione");
+    vi.advanceTimersByTime(500);
+    expect(ports).toHaveLength(2);
   });
 });

@@ -19,9 +19,16 @@ const stopEl = $<HTMLButtonElement>("stop");
 
 const STATUS_LABEL: Record<CopilotState, string> = { idle: "In attesa", starting: "Avvio di Copilot…", ready: "Pronto", error: "Errore", exited: "Sessione terminata" };
 
-const port = chrome.runtime.connect({ name: "sidepanel" });
-const post = (m: PanelToSw) => port.postMessage(m);
+const RECONNECT_MIN_MS = 500;
+const RECONNECT_MAX_MS = 5000;
+/** A connection that lived this long resets the reconnect backoff. */
+const STABLE_CONNECTION_MS = 5000;
 
+let port: chrome.runtime.Port;
+let portAlive = false;
+let connectedAt = 0;
+let reconnectDelay = RECONNECT_MIN_MS;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let agentEl: HTMLElement | null = null;
 let agentText = "";
 let ready = false;
@@ -181,7 +188,54 @@ function removeCard(id: string): void {
   cards.delete(id);
 }
 
-port.onMessage.addListener((m: SwToPanel) => {
+function resolvePageContext(r: { context?: PageContext; error?: string }): void {
+  const resolve = pageContextResolver;
+  pageContextResolver = null;
+  resolve?.(r);
+}
+
+function connect(): void {
+  reconnectTimer = undefined;
+  const p = chrome.runtime.connect({ name: "sidepanel" });
+  port = p;
+  portAlive = true;
+  connectedAt = Date.now();
+  p.onMessage.addListener(onMessage);
+  p.onDisconnect.addListener(() => onDisconnect(p));
+}
+
+/** The service worker went away (idle timeout, crash, update): reset and reconnect. */
+function onDisconnect(p: chrome.runtime.Port): void {
+  void chrome.runtime.lastError;
+  if (p !== port || !portAlive) return;
+  portAlive = false;
+  ready = false;
+  resolvePageContext({ error: "connessione al service worker persa" });
+  // The new service worker replays its own history and pending requests on connect.
+  clearTranscript();
+  for (const id of [...cards.keys()]) removeCard(id);
+  showBanner(null);
+  setStatus("Service worker disconnesso, riconnessione…", "error");
+  refreshComposer();
+  if (reconnectTimer) return;
+  if (Date.now() - connectedAt >= STABLE_CONNECTION_MS) reconnectDelay = RECONNECT_MIN_MS;
+  reconnectTimer = setTimeout(connect, reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+}
+
+function post(m: PanelToSw): boolean {
+  try {
+    port.postMessage(m);
+    return true;
+  } catch (e) {
+    // The port died before its onDisconnect fired: the new service worker would not know this request.
+    onDisconnect(port);
+    add("msg notice error", `Messaggio non inviato (${e instanceof Error ? e.message : String(e)}): riprova dopo la riconnessione.`);
+    return false;
+  }
+}
+
+function onMessage(m: SwToPanel): void {
   switch (m.type) {
     case "hub":
       onHub(m.msg);
@@ -222,11 +276,10 @@ port.onMessage.addListener((m: SwToPanel) => {
       add("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
       break;
     case "page.context.result":
-      pageContextResolver?.(m);
-      pageContextResolver = null;
+      resolvePageContext(m);
       break;
   }
-});
+}
 
 function requestPageContext(): Promise<{ context?: PageContext; error?: string }> {
   return new Promise((resolve) => {
@@ -250,8 +303,9 @@ async function submit(): Promise<void> {
         add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
       }
     }
-    inputEl.value = "";
-    post({ type: "hub", msg: { type: "prompt", blocks } });
+    // The service worker may have restarted while the page context was being read.
+    if (!ready) return;
+    if (post({ type: "hub", msg: { type: "prompt", blocks } })) inputEl.value = "";
   } finally {
     submitting = false;
     refreshComposer();
@@ -283,10 +337,12 @@ inputEl.addEventListener("keydown", (e) => {
     void submit();
   }
 });
-stopEl.onclick = () => post({ type: "hub", msg: { type: "cancel" } });
+stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 modeEl.onchange = () => chrome.storage.local.set({ perm: { ...perm, mode: modeEl.value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+
+connect();
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) {
