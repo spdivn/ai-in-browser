@@ -3674,25 +3674,41 @@ git commit -m "feat(extension): in-page agent overlay with animated cursor"
 
 - [ ] **Step 1: Test che fallisce**
 
+`test/sidepanel.test.ts` (ambiente happy-dom: il markdown produce nodi DOM, non stringhe HTML):
+
 ```ts
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { escapeHtml, renderMarkdown } from "../extension/src/sidepanel/markdown";
+import { renderMarkdown } from "../extension/src/sidepanel/markdown";
 import { describeUpdate } from "../extension/src/sidepanel/updates";
 
+const html = (src: string) => {
+  const div = document.createElement("div");
+  div.append(renderMarkdown(src));
+  return div;
+};
+
 describe("renderMarkdown", () => {
-  it("escapes HTML", () => {
-    expect(renderMarkdown('<img src=x onerror="a()">')).toBe("&lt;img src=x onerror=&quot;a()&quot;&gt;");
-    expect(escapeHtml("'&")).toBe("&#39;&amp;");
+  it("never turns input into markup", () => {
+    const div = html('<img src=x onerror="a()"> **<b>x</b>** `<i>`');
+    expect(div.querySelector("img, b, i")).toBeNull();
+    expect(div.textContent).toBe('<img src=x onerror="a()"> <b>x</b> <i>');
   });
 
   it("renders fences, including an unclosed fence while streaming", () => {
-    expect(renderMarkdown("a\n```js\nx<1\n```\nb")).toBe("a<br><pre><code>x&lt;1</code></pre><br>b");
-    expect(renderMarkdown("```\ncode")).toBe("<pre><code>code</code></pre>");
+    expect(html("a\n```js\nx<1\n```\nb").innerHTML).toBe("a<br><pre><code>x&lt;1</code></pre><br>b");
+    expect(html("```\ncode").innerHTML).toBe("<pre><code>code</code></pre>");
   });
 
   it("renders inline code, bold and http links only", () => {
-    expect(renderMarkdown("`x` **b** [l](https://a.it)")).toBe('<code>x</code> <strong>b</strong> <a href="https://a.it" target="_blank" rel="noopener noreferrer">l</a>');
-    expect(renderMarkdown("[l](javascript:alert(1))")).not.toContain("<a");
+    expect(html("`x` **b** [l](https://a.it)").innerHTML).toBe(
+      '<code>x</code> <strong>b</strong> <a href="https://a.it" target="_blank" rel="noopener noreferrer">l</a>',
+    );
+    for (const bad of ["[l](javascript:alert(1))", "[l](data:text/html,x)", "[l](JAVASCRIPT:x)"]) {
+      const div = html(bad);
+      expect(div.querySelector("a")).toBeNull();
+      expect(div.textContent).toBe(bad);
+    }
   });
 });
 
@@ -3715,30 +3731,71 @@ Expected: FAIL (moduli non trovati).
 
 - [ ] **Step 3: Implementare `extension/src/sidepanel/markdown.ts`**
 
+Il markdown costruisce nodi DOM: il testo non fidato finisce solo in text node (niente `innerHTML`); i link sono ammessi solo con protocollo `http:`/`https:`, altrimenti restano testo.
+
 ```ts
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+// Minimal, XSS-safe markdown: builds DOM nodes, untrusted text only ever lands in text nodes.
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)/g;
+
+function isWebUrl(raw: string): boolean {
+  try {
+    const { protocol } = new URL(raw);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
-function renderInline(text: string): string {
-  return escapeHtml(text)
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-    .replace(/\n/g, "<br>");
+function appendText(parent: Node, text: string): void {
+  text.split("\n").forEach((line, i) => {
+    if (i > 0) parent.appendChild(document.createElement("br"));
+    if (line) parent.appendChild(document.createTextNode(line));
+  });
 }
 
-/** Minimal, XSS-safe markdown: everything is escaped before formatting is applied. */
-export function renderMarkdown(src: string): string {
-  return src
-    .split("```")
-    .map((part, i) => {
-      if (i % 2 === 0) return renderInline(part);
-      const nl = part.indexOf("\n");
-      const code = (nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "");
-      return `<pre><code>${escapeHtml(code)}</code></pre>`;
-    })
-    .join("");
+function appendInline(parent: Node, text: string): void {
+  let last = 0;
+  for (const m of text.matchAll(INLINE)) {
+    const [whole, code, bold, label, href] = m;
+    if (label !== undefined && !isWebUrl(href)) continue;
+    appendText(parent, text.slice(last, m.index));
+    last = m.index + whole.length;
+    if (code !== undefined) {
+      const el = document.createElement("code");
+      el.textContent = code;
+      parent.appendChild(el);
+    } else if (bold !== undefined) {
+      const el = document.createElement("strong");
+      appendInline(el, bold);
+      parent.appendChild(el);
+    } else {
+      const a = document.createElement("a");
+      a.setAttribute("href", href);
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = label;
+      parent.appendChild(a);
+    }
+  }
+  appendText(parent, text.slice(last));
+}
+
+/** Renders text, `code`, **bold**, http(s) links and ``` fences (an unclosed fence is rendered while streaming). */
+export function renderMarkdown(src: string): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  src.split("```").forEach((part, i) => {
+    if (i % 2 === 0) {
+      appendInline(frag, part);
+      return;
+    }
+    const nl = part.indexOf("\n");
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = (nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "");
+    pre.appendChild(code);
+    frag.appendChild(pre);
+  });
+  return frag;
 }
 ```
 
@@ -3811,7 +3868,7 @@ Expected: PASS (4 test).
     <textarea id="input" rows="3" placeholder="Chiedi a Copilot… (Invio per inviare, Shift+Invio per andare a capo)"></textarea>
     <div class="row">
       <button type="button" id="stop" hidden>Stop</button>
-      <button type="submit" id="send">Invia</button>
+      <button type="submit" id="send" disabled>Invia</button>
     </div>
   </form>
   <script type="module" src="sidepanel.js"></script>
@@ -3837,18 +3894,20 @@ header { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-
 #messages { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .msg { padding: 6px 8px; border-radius: 8px; overflow-wrap: anywhere; }
 .msg.user { background: var(--user); align-self: flex-end; max-width: 90%; white-space: pre-wrap; }
+.msg.agent a { color: var(--accent); }
 .msg.agent pre { background: rgba(127,127,127,.12); padding: 6px; border-radius: 6px; overflow-x: auto; }
 .msg.notice { color: var(--muted); font-style: italic; }
 .msg.notice.error { color: var(--err); }
 .tool, .activity { color: var(--muted); font-size: 12px; }
 .plan { margin: 0; padding-left: 18px; font-size: 12px; }
 #requests { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; overflow-wrap: anywhere; }
 .card .buttons { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 #composer { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 #composer textarea { width: 100%; resize: vertical; font: inherit; }
 .row { display: flex; justify-content: flex-end; gap: 6px; }
 button { cursor: pointer; }
+button:disabled { cursor: default; }
 ```
 
 - [ ] **Step 8: Creare `extension/src/sidepanel/sidepanel.ts`**
@@ -3856,7 +3915,7 @@ button { cursor: pointer; }
 ```ts
 import type { CopilotState, HubToExt, PromptBlock } from "../../../shared/protocol";
 import { DEFAULT_PERMISSIONS, type Mode, type PermissionState } from "../background/permissions";
-import type { PageContext, PanelToSw, SwToPanel } from "../messages";
+import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { describeUpdate, type UpdateView } from "./updates";
 
@@ -3880,23 +3939,34 @@ const post = (m: PanelToSw) => port.postMessage(m);
 
 let agentEl: HTMLElement | null = null;
 let agentText = "";
+let ready = false;
 let busy = false;
+let submitting = false;
 let perm: PermissionState = DEFAULT_PERMISSIONS;
 let pageContextResolver: ((r: { context?: PageContext; error?: string }) => void) | null = null;
 const toolEls = new Map<string, HTMLElement>();
+const cards = new Map<string, HTMLElement>();
 
-function add(cls: string, html: string): HTMLElement {
-  const el = document.createElement("div");
-  el.className = cls;
-  el.innerHTML = html;
-  messagesEl.append(el);
+const settingsReady = chrome.storage.local
+  .get(["perm", "cwd"])
+  .then((r) => {
+    perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
+    modeEl.value = perm.mode;
+    cwdEl.value = (r.cwd as string | undefined) ?? "";
+    renderAllowlist();
+  })
+  .catch(() => {});
+
+function scrollToEnd(): void {
   messagesEl.scrollTop = messagesEl.scrollHeight;
-  return el;
 }
 
-function addText(cls: string, text: string): HTMLElement {
-  const el = add(cls, "");
+function add(cls: string, text = ""): HTMLElement {
+  const el = document.createElement("div");
+  el.className = cls;
   el.textContent = text;
+  messagesEl.append(el);
+  scrollToEnd();
   return el;
 }
 
@@ -3905,10 +3975,14 @@ const endAgent = () => {
   agentText = "";
 };
 
+function refreshComposer(): void {
+  sendEl.disabled = !ready || busy || submitting;
+  stopEl.hidden = !busy;
+}
+
 function setBusy(b: boolean): void {
   busy = b;
-  sendEl.disabled = b;
-  stopEl.hidden = !b;
+  refreshComposer();
 }
 
 function setStatus(text: string, cls: string): void {
@@ -3921,20 +3995,27 @@ function showBanner(text: string | null): void {
   bannerEl.textContent = text ?? "";
 }
 
+function clearTranscript(): void {
+  messagesEl.replaceChildren();
+  toolEls.clear();
+  endAgent();
+  setBusy(false);
+}
+
 function renderUpdate(v: UpdateView): void {
   if (!v) return;
   if (v.kind === "agent-text") {
     agentText += v.text;
-    agentEl ??= add("msg agent", "");
-    agentEl.innerHTML = renderMarkdown(agentText);
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    agentEl ??= add("msg agent");
+    agentEl.replaceChildren(renderMarkdown(agentText));
+    scrollToEnd();
     return;
   }
   endAgent();
   if (v.kind === "tool") {
     let el = toolEls.get(v.id);
     if (!el) {
-      el = addText("tool", "");
+      el = add("tool");
       toolEls.set(v.id, el);
       el.dataset.title = v.title ?? "Tool";
     }
@@ -3948,18 +4029,14 @@ function renderUpdate(v: UpdateView): void {
       li.textContent = `${e.status === "completed" ? "✔" : e.status === "in_progress" ? "▶" : "○"} ${e.content}`;
       ul.append(li);
     }
-    add("msg", "").append(ul);
+    add("msg").append(ul);
   } else {
-    addText("msg notice", v.text);
+    add("msg notice", v.text);
   }
 }
 
-function startSession(): void {
-  messagesEl.replaceChildren();
-  requestsEl.replaceChildren();
-  toolEls.clear();
-  endAgent();
-  setBusy(false);
+async function startSession(): Promise<void> {
+  await settingsReady;
   post({ type: "hub", msg: { type: "session.start", cwd: cwdEl.value } });
 }
 
@@ -3968,8 +4045,12 @@ function onHub(msg: HubToExt): void {
     case "status":
       showBanner(null);
       setStatus(STATUS_LABEL[msg.copilot] + (msg.message ? `: ${msg.message}` : ""), msg.copilot);
-      if (msg.copilot === "idle") startSession();
-      if (msg.copilot !== "ready") setBusy(false);
+      ready = msg.copilot === "ready";
+      // The service worker drops its history on session.start: mirror that in every open panel.
+      if (msg.copilot === "starting") clearTranscript();
+      if (msg.copilot === "idle") void startSession();
+      if (!ready) setBusy(false);
+      refreshComposer();
       break;
     case "session.update":
       renderUpdate(describeUpdate(msg.update));
@@ -3977,20 +4058,20 @@ function onHub(msg: HubToExt): void {
     case "prompt.done":
       endAgent();
       setBusy(false);
-      if (msg.stopReason !== "end_turn") addText("msg notice", `Interrotto (${msg.stopReason}).`);
+      if (msg.stopReason !== "end_turn") add("msg notice", `Interrotto (${msg.stopReason}).`);
       break;
     case "prompt.error":
       endAgent();
       setBusy(false);
-      addText("msg notice error", `Errore: ${msg.message}`);
+      add("msg notice error", `Errore: ${msg.message}`);
       break;
   }
 }
 
 function addCard(id: string, description: string, buttons: { label: string; onClick: () => void }[]): void {
+  if (cards.has(id)) return;
   const card = document.createElement("div");
   card.className = "card";
-  card.dataset.req = id;
   const p = document.createElement("div");
   p.textContent = description;
   const row = document.createElement("div");
@@ -4000,13 +4081,19 @@ function addCard(id: string, description: string, buttons: { label: string; onCl
     btn.type = "button";
     btn.textContent = b.label;
     btn.onclick = () => {
-      card.remove();
+      removeCard(id);
       b.onClick();
     };
     row.append(btn);
   }
   card.append(p, row);
+  cards.set(id, card);
   requestsEl.append(card);
+}
+
+function removeCard(id: string): void {
+  cards.get(id)?.remove();
+  cards.delete(id);
 }
 
 port.onMessage.addListener((m: SwToPanel) => {
@@ -4015,6 +4102,8 @@ port.onMessage.addListener((m: SwToPanel) => {
       onHub(m.msg);
       break;
     case "hub.disconnected":
+      // Pending cards are removed by the request.resolved messages the service worker sends first.
+      ready = false;
       setStatus("Host non connesso", "error");
       setBusy(false);
       showBanner(
@@ -4023,11 +4112,11 @@ port.onMessage.addListener((m: SwToPanel) => {
       break;
     case "user.prompt":
       endAgent();
-      addText("msg user", m.text);
+      add("msg user", m.text);
       setBusy(true);
       break;
     case "confirm": {
-      const reply = (choice: "allow" | "always" | "deny") => post({ type: "confirm.reply", id: m.id, choice });
+      const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
       const buttons = [{ label: "Consenti", onClick: () => reply("allow") }];
       if (m.canAlwaysAllow) buttons.push({ label: "Consenti sempre per questo sito", onClick: () => reply("always") });
       buttons.push({ label: "Nega", onClick: () => reply("deny") });
@@ -4041,11 +4130,11 @@ port.onMessage.addListener((m: SwToPanel) => {
       ]);
       break;
     case "request.resolved":
-      requestsEl.querySelector(`[data-req="${m.id}"]`)?.remove();
+      removeCard(m.id);
       break;
     case "tool.activity":
       endAgent();
-      addText("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
+      add("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
       break;
     case "page.context.result":
       pageContextResolver?.(m);
@@ -4063,18 +4152,25 @@ function requestPageContext(): Promise<{ context?: PageContext; error?: string }
 
 async function submit(): Promise<void> {
   const text = inputEl.value.trim();
-  if (!text || busy) return;
-  const blocks: PromptBlock[] = [{ type: "text", text }];
-  if (attachEl.checked) {
-    const r = await requestPageContext();
-    if (r.context) {
-      blocks.push({ type: "resource", resource: { uri: r.context.url, mimeType: "text/plain", text: `# ${r.context.title}\n\n${r.context.text}` } });
-    } else {
-      addText("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
+  if (!text || !ready || busy || submitting) return;
+  submitting = true;
+  refreshComposer();
+  try {
+    const blocks: PromptBlock[] = [{ type: "text", text }];
+    if (attachEl.checked) {
+      const r = await requestPageContext();
+      if (r.context) {
+        blocks.push({ type: "resource", resource: { uri: r.context.url, mimeType: "text/plain", text: `# ${r.context.title}\n\n${r.context.text}` } });
+      } else {
+        add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
+      }
     }
+    inputEl.value = "";
+    post({ type: "hub", msg: { type: "prompt", blocks } });
+  } finally {
+    submitting = false;
+    refreshComposer();
   }
-  inputEl.value = "";
-  post({ type: "hub", msg: { type: "prompt", blocks } });
 }
 
 function renderAllowlist(): void {
@@ -4097,32 +4193,29 @@ $("composer").addEventListener("submit", (e) => {
   void submit();
 });
 inputEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     void submit();
   }
 });
 stopEl.onclick = () => post({ type: "hub", msg: { type: "cancel" } });
-$("new-session").onclick = startSession;
+$("new-session").onclick = () => void startSession();
 modeEl.onchange = () => chrome.storage.local.set({ perm: { ...perm, mode: modeEl.value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
 
-chrome.storage.local.get(["perm", "cwd"]).then((r) => {
-  perm = r.perm ?? DEFAULT_PERMISSIONS;
-  modeEl.value = perm.mode;
-  cwdEl.value = r.cwd ?? "";
-  renderAllowlist();
-});
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) {
-    perm = changes.perm.newValue;
+    perm = changes.perm.newValue as PermissionState;
     modeEl.value = perm.mode;
     renderAllowlist();
   }
 });
 ```
 
-Nota: `cwd` viene letto da storage in modo asincrono; se lo stato `idle` arriva prima, la prima sessione parte nella home (comportamento accettabile; "Nuova sessione" usa il valore corrente).
+Note sul protocollo con il service worker:
+- Il SW azzera la cronologia a ogni `session.start` (e ignora un `session.start` duplicato mentre è `starting`): ogni pannello svuota la trascrizione quando riceve lo stato `starting`, così tutti i pannelli aperti restano allineati.
+- Le card di conferma/permesso sono rimosse solo da `request.resolved` (o dal click locale): alla disconnessione dell'host il SW risolve ogni richiesta pendente inviando `request.resolved` prima di `hub.disconnected`; `permission.cancelled` è gestito dal SW e arriva al pannello come `request.resolved`. "Nuova sessione" non svuota le card, che restano finché il SW non le risolve.
+- La sessione automatica sullo stato `idle` attende la lettura di `cwd` da storage. "Invia" è attivo solo con Copilot `ready`, nessun prompt in corso e nessun allegato in preparazione.
 
 - [ ] **Step 9: Typecheck, test e build**
 
