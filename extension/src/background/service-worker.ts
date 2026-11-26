@@ -2,7 +2,7 @@ import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
-import { hideOverlay, showOverlay } from "./overlay";
+import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
 import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
@@ -134,6 +134,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     const view = overlayView(name, args);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = await executeTool(name, args, target.tabId);
+    armIdle();
     record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
     return result;
   });

@@ -3191,9 +3191,9 @@ git add -A && git commit -m "feat(ext): manifest, tool executor and service work
 Indicatore visivo nella pagina mentre Copilot agisce (come Claude in Chrome):
 - bordo luminoso viola attorno al viewport + pill in alto al centro con l'icona Copilot e il testo **"Copilot sta lavorando qui"**;
 - un **cursore animato** che si sposta (transizione ~450 ms) sull'elemento bersaglio prima dell'azione, con un'etichetta ("Clic", "Digitazione", "Scorrimento giù", …) e un'onda al clic;
-- l'overlay sparisce a fine risposta (`prompt.done` / `prompt.error`) o dopo 15 s senza tool (uso da terminale); è nascosto durante gli screenshot.
+- l'overlay sparisce a fine risposta (`prompt.done` / `prompt.error`) o dopo 15 s senza tool (uso da terminale; il timer riparte a fine di ogni tool); è nascosto durante gli screenshot (anche sulla tab catturata) e la cattura attende un frame fresco. Lato pagina c'è un TTL di 20 s rinnovato a ogni `overlayShow`: se il service worker si riavvia o l'estensione viene ricaricata, l'overlay orfano sparisce da solo.
 
-L'overlay vive in uno Shadow DOM (stili isolati), `pointer-events: none`, z-index massimo, agganciato a `document.documentElement` (fuori da `body`, quindi non finisce in `getPageText`/`readPage`). Rispetta `prefers-reduced-motion`.
+L'overlay vive in uno Shadow DOM (stili isolati) dentro un custom element `<cib-agent-overlay>`, con `pointer-events: none`, `position: fixed`, `inset: 0`, z-index massimo e `display: block` impostati `!important` (e `:host, * { pointer-events: none !important; }` nello shadow), il cursore punta all'elemento tramite la mappa `__cibRefs` (stesso controllo di `clickRef`), agganciato a `document.documentElement` (fuori da `body`, quindi non finisce in `getPageText`/`readPage`). Rispetta `prefers-reduced-motion` (niente attesa di 450 ms in quel caso).
 
 **Files:**
 - Create: `extension/src/background/overlay-labels.ts`, `extension/src/background/overlay-page.ts`, `extension/src/background/overlay.ts`
@@ -3297,11 +3297,15 @@ import { findElements, getPageText, readPage } from "../extension/src/background
 const host = () => document.getElementById("cib-agent-overlay");
 const shadow = () => host()!.shadowRoot!;
 
+type RefWindow = { __cibRefs?: Map<string, Element> };
+
 beforeEach(() => {
   document.body.innerHTML = '<button data-cib-ref="e1">Invia</button>';
+  (window as unknown as RefWindow).__cibRefs = new Map([["e1", document.querySelector("button")!]]);
 });
 afterEach(() => {
   host()?.remove();
+  delete (window as unknown as RefWindow).__cibRefs;
   vi.useRealTimers();
 });
 
@@ -3316,11 +3320,44 @@ describe("overlayShow", () => {
     expect(document.body.textContent).not.toContain("Copilot");
   });
 
+  it("uses a custom-element host with !important click-through styles", () => {
+    overlayShow("Clic", null, false, "t");
+    const h = host()!;
+    expect(h.localName).toBe("cib-agent-overlay");
+    expect(h.style.getPropertyValue("pointer-events")).toBe("none");
+    expect(h.style.getPropertyPriority("pointer-events")).toBe("important");
+    expect(h.style.getPropertyPriority("z-index")).toBe("important");
+    expect(shadow().querySelector("style")!.textContent).toContain(":host, * { pointer-events: none !important; }");
+  });
+
+  it("fades out and removes itself after the TTL when not refreshed", () => {
+    vi.useFakeTimers();
+    overlayShow("Clic", null, false, "t");
+    vi.advanceTimersByTime(15_000);
+    overlayShow("Clic", null, false, "t"); // refresh resets the TTL
+    vi.advanceTimersByTime(19_000);
+    expect(host()).not.toBeNull();
+    vi.advanceTimersByTime(1_000);
+    expect(host()!.style.opacity).toBe("0");
+    vi.advanceTimersByTime(400);
+    expect(host()).toBeNull();
+  });
+
+  it("reports prefers-reduced-motion", () => {
+    const orig = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce") })) as unknown as typeof window.matchMedia;
+    try {
+      expect(overlayShow("Clic", null, false, "t").reducedMotion).toBe(true);
+    } finally {
+      window.matchMedia = orig;
+    }
+  });
+
   it("moves the cursor to the centre of the referenced element", () => {
     const btn = document.querySelector("button")!;
     btn.getBoundingClientRect = () => ({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON() {} }) as DOMRect;
     const pos = overlayShow("Clic", "e1", true, "t");
-    expect(pos).toEqual({ x: 120, y: 210 });
+    expect(pos).toMatchObject({ x: 120, y: 210 });
     const cursor = shadow().querySelector<HTMLElement>(".cursor")!;
     expect(cursor.style.transform).toBe("translate(120px, 210px)");
     expect(cursor.classList.contains("click")).toBe(true);
@@ -3328,8 +3365,19 @@ describe("overlayShow", () => {
 
   it("falls back to the viewport centre for missing refs", () => {
     const pos = overlayShow("Scorrimento giù", "e99", false, "t");
-    expect(pos).toEqual({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
+    expect(pos).toMatchObject({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
     expect(shadow().querySelector(".cursor")!.classList.contains("click")).toBe(false);
+  });
+
+  it("ignores stale refs (re-tagged or detached elements)", () => {
+    const btn = document.querySelector("button")!;
+    btn.getBoundingClientRect = () => ({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON() {} }) as DOMRect;
+    btn.setAttribute("data-cib-ref", "e7");
+    const centre = { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) };
+    expect(overlayShow("Clic", "e1", true, "t")).toMatchObject(centre);
+    btn.setAttribute("data-cib-ref", "e1");
+    btn.remove();
+    expect(overlayShow("Clic", "e1", true, "t")).toMatchObject(centre);
   });
 });
 
@@ -3344,10 +3392,11 @@ describe("page reading with the overlay shown", () => {
 });
 
 describe("overlayHide", () => {
-  it("removes immediately when asked", () => {
+  it("removes immediately and resolves true after a fresh frame", async () => {
     overlayShow("Clic", null, false, "t");
-    overlayHide(true);
+    const p = overlayHide(true);
     expect(host()).toBeNull();
+    await expect(p).resolves.toBe(true);
   });
 
   it("fades out then removes", () => {
@@ -3359,8 +3408,8 @@ describe("overlayHide", () => {
     expect(host()).toBeNull();
   });
 
-  it("is a no-op without overlay", () => {
-    expect(() => overlayHide(true)).not.toThrow();
+  it("is a no-op without overlay", async () => {
+    await expect(overlayHide(true)).resolves.toBe(false);
   });
 });
 ```
@@ -3376,22 +3425,39 @@ Le funzioni vengono serializzate da `executeScript`: niente import né variabili
 
 ```ts
 /** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayShow(label: string, ref: string | null, click: boolean, title: string): { x: number; y: number } {
+export function overlayShow(
+  label: string,
+  ref: string | null,
+  click: boolean,
+  title: string,
+): { x: number; y: number; reducedMotion: boolean } {
   const HOST_ID = "cib-agent-overlay";
+  const TAG = "cib-agent-overlay";
+  const TTL_MS = 20_000;
   let host = document.getElementById(HOST_ID) as HTMLElement | null;
-  if (host && !host.shadowRoot) {
+  if (host && (!host.shadowRoot || host.localName !== TAG)) {
     host.remove();
     host = null;
   }
   if (!host) {
-    host = document.createElement("div");
+    host = document.createElement(TAG);
     host.id = HOST_ID;
     host.setAttribute("aria-hidden", "true");
-    host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;opacity:1;transition:opacity .3s;";
+    const important: [string, string][] = [
+      ["all", "initial"],
+      ["display", "block"],
+      ["position", "fixed"],
+      ["inset", "0"],
+      ["pointer-events", "none"],
+      ["z-index", "2147483647"],
+      ["opacity", "1"],
+      ["transition", "opacity .3s"],
+    ];
+    for (const [prop, value] of important) host.style.setProperty(prop, value, "important");
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
 <style>
-  :host { all: initial; }
+  :host, * { pointer-events: none !important; }
   .frame { position: fixed; inset: 0; box-shadow: inset 0 0 0 2px rgba(137,87,229,.85), inset 0 0 28px rgba(137,87,229,.35); }
   .frame::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg,#6e40c9,#bf8bff,#6e40c9); }
   .pill { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
@@ -3425,17 +3491,27 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
     const start = root.querySelector<HTMLElement>(".cursor")!;
     start.style.transform = `translate(${Math.round(window.innerWidth / 2)}px, ${Math.round(window.innerHeight / 2)}px)`;
   }
-  clearTimeout(Number(host.dataset.hideTimer));
-  delete host.dataset.hideTimer;
-  host.style.opacity = "1";
+  const h = host;
+  clearTimeout(Number(h.dataset.hideTimer));
+  delete h.dataset.hideTimer;
+  h.style.setProperty("opacity", "1", "important");
+  // Self-destruct if the service worker stops driving it (SW restart, extension reload).
+  clearTimeout(Number(h.dataset.ttlTimer));
+  h.dataset.ttlTimer = String(
+    setTimeout(() => {
+      h.style.setProperty("opacity", "0", "important");
+      h.dataset.hideTimer = String(setTimeout(() => h.remove(), 300));
+    }, TTL_MS),
+  );
   const root = host.shadowRoot!;
   root.querySelector(".title")!.textContent = title;
   root.querySelector(".label")!.textContent = label;
 
   let x = Math.round(window.innerWidth / 2);
   let y = Math.round(window.innerHeight * 0.6);
-  const el = ref && /^e\d+$/.test(ref) ? document.querySelector(`[data-cib-ref="${ref}"]`) : null;
-  if (el) {
+  const refs = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs;
+  const el = ref ? refs?.get(ref) : undefined;
+  if (el && el.isConnected && el.getAttribute("data-cib-ref") === ref) {
     el.scrollIntoView?.({ block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
     x = Math.round(r.left + r.width / 2);
@@ -3446,26 +3522,38 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
   void cursor.offsetWidth; // restart the ripple animation
   if (click) cursor.classList.add("click");
   cursor.style.transform = `translate(${x}px, ${y}px)`;
-  return { x, y };
+  const reducedMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return { x, y, reducedMotion };
 }
 
-/** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayHide(immediate: boolean): void {
+/**
+ * Injected via chrome.scripting.executeScript: must stay self-contained.
+ * Resolves true if an overlay was removed; on immediate removal it resolves only after a fresh frame
+ * has been painted (double rAF, with a timeout fallback when rAF is throttled) so screenshots are clean.
+ */
+export function overlayHide(immediate: boolean): Promise<boolean> {
   const host = document.getElementById("cib-agent-overlay") as HTMLElement | null;
-  if (!host) return;
-  if (immediate) {
-    host.remove();
-    return;
+  if (!host) return Promise.resolve(false);
+  clearTimeout(Number(host.dataset.ttlTimer));
+  if (!immediate) {
+    host.style.setProperty("opacity", "0", "important");
+    host.dataset.hideTimer = String(setTimeout(() => host.remove(), 300));
+    return Promise.resolve(true);
   }
-  host.style.opacity = "0";
-  host.dataset.hideTimer = String(setTimeout(() => host.remove(), 300));
+  clearTimeout(Number(host.dataset.hideTimer));
+  host.remove();
+  return new Promise((resolve) => {
+    const done = () => resolve(true);
+    setTimeout(done, 100);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(done));
+  });
 }
 ```
 
 - [ ] **Step 8: Verificare che passi**
 
 Run: `npx vitest run test/overlay-page.test.ts test/overlay-labels.test.ts`
-Expected: PASS (10 test). Se happy-dom non supporta `attachShadow` o `offsetWidth`, aggiornare happy-dom (`npm i -D happy-dom@latest`); non rimuovere lo Shadow DOM.
+Expected: PASS (14 test). Se happy-dom non supporta `attachShadow` o `offsetWidth`, aggiornare happy-dom (`npm i -D happy-dom@latest`); non rimuovere lo Shadow DOM.
 
 - [ ] **Step 9: Creare `extension/src/background/overlay.ts`** (controller nel service worker)
 
@@ -3480,8 +3568,9 @@ const IDLE_HIDE_MS = 15_000;
 let overlayTabId: number | undefined;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-async function run(tabId: number, func: (...a: any[]) => unknown, args: unknown[]): Promise<void> {
-  await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+async function run<T>(tabId: number, func: (...a: any[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  return res?.result as Awaited<T> | undefined;
 }
 
 /** Show/move the in-page overlay, then wait for the cursor animation. Never throws (chrome:// pages etc.). */
@@ -3490,20 +3579,29 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   if (overlayTabId !== undefined && overlayTabId !== tabId) await run(overlayTabId, overlayHide, [true]).catch(() => {});
   overlayTabId = tabId;
   try {
-    await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
-    await new Promise((r) => setTimeout(r, MOVE_MS));
+    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
+    if (shown && !shown.reducedMotion) await new Promise((r) => setTimeout(r, MOVE_MS));
   } catch {
     // Page not scriptable: act without overlay.
   }
+}
+
+/** (Re)start the idle timer that fades the overlay out; call after each tool finishes. */
+export function armIdle(): void {
+  clearTimeout(idleTimer);
   idleTimer = setTimeout(() => void hideOverlay(), IDLE_HIDE_MS);
 }
 
-export async function hideOverlay(immediate = false): Promise<void> {
+/**
+ * Hide the overlay on the tracked tab and, if given, on tabId too.
+ * Resolves true if something was removed (for immediate hides, after a fresh frame was painted).
+ */
+export async function hideOverlay(immediate = false, tabId?: number): Promise<boolean> {
   clearTimeout(idleTimer);
-  const tabId = overlayTabId;
-  if (tabId === undefined) return;
+  const tabs = new Set([overlayTabId, tabId].filter((t): t is number => t !== undefined));
   if (!immediate) overlayTabId = undefined;
-  await run(tabId, overlayHide, [immediate]).catch(() => {});
+  const removed = await Promise.all([...tabs].map((t) => run(t, overlayHide, [immediate]).catch(() => false)));
+  return removed.some(Boolean);
 }
 ```
 
@@ -3513,11 +3611,11 @@ Aggiungere l'import:
 ```ts
 import { hideOverlay } from "./overlay";
 ```
-e nel `case "browser_screenshot"` (che usa `captureTab`: JPEG q80, attesa 150 ms dopo l'attivazione, errori di quota mappati) rimuovere l'overlay prima della cattura:
+e nel `case "browser_screenshot"` (che usa `captureTab`: JPEG q80, attesa 150 ms dopo l'attivazione, errori di quota mappati) rimuovere l'overlay (sulla tab tracciata e su quella catturata) prima della cattura; `overlayHide(true)` risolve solo dopo un frame fresco (doppio `requestAnimationFrame`, fallback 100 ms):
 ```ts
       case "browser_screenshot": {
         const id = await tid();
-        await hideOverlay(true);
+        await hideOverlay(true, id);
         const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
@@ -3527,7 +3625,7 @@ e nel `case "browser_screenshot"` (che usa `captureTab`: JPEG q80, attesa 150 ms
 
 Aggiungere gli import:
 ```ts
-import { hideOverlay, showOverlay } from "./overlay";
+import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 ```
 In `handleToolCall`, dentro `serialized(...)` (quindi sulla tab fissata `target.tabId`, dopo il controllo `pageChanged`), sostituire
@@ -3541,6 +3639,7 @@ con
     const view = overlayView(name, args);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = await executeTool(name, args, target.tabId);
+    armIdle();
 ```
 In `onHubMessage`, sostituire il ramo `default:` con:
 ```ts

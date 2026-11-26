@@ -8,8 +8,9 @@ const IDLE_HIDE_MS = 15_000;
 let overlayTabId: number | undefined;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-async function run(tabId: number, func: (...a: any[]) => unknown, args: unknown[]): Promise<void> {
-  await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+async function run<T>(tabId: number, func: (...a: any[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  return res?.result as Awaited<T> | undefined;
 }
 
 /** Show/move the in-page overlay, then wait for the cursor animation. Never throws (chrome:// pages etc.). */
@@ -18,18 +19,27 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   if (overlayTabId !== undefined && overlayTabId !== tabId) await run(overlayTabId, overlayHide, [true]).catch(() => {});
   overlayTabId = tabId;
   try {
-    await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
-    await new Promise((r) => setTimeout(r, MOVE_MS));
+    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
+    if (shown && !shown.reducedMotion) await new Promise((r) => setTimeout(r, MOVE_MS));
   } catch {
     // Page not scriptable: act without overlay.
   }
+}
+
+/** (Re)start the idle timer that fades the overlay out; call after each tool finishes. */
+export function armIdle(): void {
+  clearTimeout(idleTimer);
   idleTimer = setTimeout(() => void hideOverlay(), IDLE_HIDE_MS);
 }
 
-export async function hideOverlay(immediate = false): Promise<void> {
+/**
+ * Hide the overlay on the tracked tab and, if given, on tabId too.
+ * Resolves true if something was removed (for immediate hides, after a fresh frame was painted).
+ */
+export async function hideOverlay(immediate = false, tabId?: number): Promise<boolean> {
   clearTimeout(idleTimer);
-  const tabId = overlayTabId;
-  if (tabId === undefined) return;
+  const tabs = new Set([overlayTabId, tabId].filter((t): t is number => t !== undefined));
   if (!immediate) overlayTabId = undefined;
-  await run(tabId, overlayHide, [immediate]).catch(() => {});
+  const removed = await Promise.all([...tabs].map((t) => run(t, overlayHide, [immediate]).catch(() => false)));
+  return removed.some(Boolean);
 }

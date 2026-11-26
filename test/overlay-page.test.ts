@@ -6,11 +6,15 @@ import { findElements, getPageText, readPage } from "../extension/src/background
 const host = () => document.getElementById("cib-agent-overlay");
 const shadow = () => host()!.shadowRoot!;
 
+type RefWindow = { __cibRefs?: Map<string, Element> };
+
 beforeEach(() => {
   document.body.innerHTML = '<button data-cib-ref="e1">Invia</button>';
+  (window as unknown as RefWindow).__cibRefs = new Map([["e1", document.querySelector("button")!]]);
 });
 afterEach(() => {
   host()?.remove();
+  delete (window as unknown as RefWindow).__cibRefs;
   vi.useRealTimers();
 });
 
@@ -25,11 +29,44 @@ describe("overlayShow", () => {
     expect(document.body.textContent).not.toContain("Copilot");
   });
 
+  it("uses a custom-element host with !important click-through styles", () => {
+    overlayShow("Clic", null, false, "t");
+    const h = host()!;
+    expect(h.localName).toBe("cib-agent-overlay");
+    expect(h.style.getPropertyValue("pointer-events")).toBe("none");
+    expect(h.style.getPropertyPriority("pointer-events")).toBe("important");
+    expect(h.style.getPropertyPriority("z-index")).toBe("important");
+    expect(shadow().querySelector("style")!.textContent).toContain(":host, * { pointer-events: none !important; }");
+  });
+
+  it("fades out and removes itself after the TTL when not refreshed", () => {
+    vi.useFakeTimers();
+    overlayShow("Clic", null, false, "t");
+    vi.advanceTimersByTime(15_000);
+    overlayShow("Clic", null, false, "t"); // refresh resets the TTL
+    vi.advanceTimersByTime(19_000);
+    expect(host()).not.toBeNull();
+    vi.advanceTimersByTime(1_000);
+    expect(host()!.style.opacity).toBe("0");
+    vi.advanceTimersByTime(400);
+    expect(host()).toBeNull();
+  });
+
+  it("reports prefers-reduced-motion", () => {
+    const orig = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce") })) as unknown as typeof window.matchMedia;
+    try {
+      expect(overlayShow("Clic", null, false, "t").reducedMotion).toBe(true);
+    } finally {
+      window.matchMedia = orig;
+    }
+  });
+
   it("moves the cursor to the centre of the referenced element", () => {
     const btn = document.querySelector("button")!;
     btn.getBoundingClientRect = () => ({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON() {} }) as DOMRect;
     const pos = overlayShow("Clic", "e1", true, "t");
-    expect(pos).toEqual({ x: 120, y: 210 });
+    expect(pos).toMatchObject({ x: 120, y: 210 });
     const cursor = shadow().querySelector<HTMLElement>(".cursor")!;
     expect(cursor.style.transform).toBe("translate(120px, 210px)");
     expect(cursor.classList.contains("click")).toBe(true);
@@ -37,8 +74,19 @@ describe("overlayShow", () => {
 
   it("falls back to the viewport centre for missing refs", () => {
     const pos = overlayShow("Scorrimento giù", "e99", false, "t");
-    expect(pos).toEqual({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
+    expect(pos).toMatchObject({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
     expect(shadow().querySelector(".cursor")!.classList.contains("click")).toBe(false);
+  });
+
+  it("ignores stale refs (re-tagged or detached elements)", () => {
+    const btn = document.querySelector("button")!;
+    btn.getBoundingClientRect = () => ({ left: 100, top: 200, width: 40, height: 20, right: 140, bottom: 220, x: 100, y: 200, toJSON() {} }) as DOMRect;
+    btn.setAttribute("data-cib-ref", "e7");
+    const centre = { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) };
+    expect(overlayShow("Clic", "e1", true, "t")).toMatchObject(centre);
+    btn.setAttribute("data-cib-ref", "e1");
+    btn.remove();
+    expect(overlayShow("Clic", "e1", true, "t")).toMatchObject(centre);
   });
 });
 
@@ -53,10 +101,11 @@ describe("page reading with the overlay shown", () => {
 });
 
 describe("overlayHide", () => {
-  it("removes immediately when asked", () => {
+  it("removes immediately and resolves true after a fresh frame", async () => {
     overlayShow("Clic", null, false, "t");
-    overlayHide(true);
+    const p = overlayHide(true);
     expect(host()).toBeNull();
+    await expect(p).resolves.toBe(true);
   });
 
   it("fades out then removes", () => {
@@ -68,7 +117,7 @@ describe("overlayHide", () => {
     expect(host()).toBeNull();
   });
 
-  it("is a no-op without overlay", () => {
-    expect(() => overlayHide(true)).not.toThrow();
+  it("is a no-op without overlay", async () => {
+    await expect(overlayHide(true)).resolves.toBe(false);
   });
 });

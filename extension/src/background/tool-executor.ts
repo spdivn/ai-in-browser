@@ -149,7 +149,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
         return text(await runInTab(await tid(), findElements, [String(args.query)]));
       case "browser_screenshot": {
         const id = await tid();
-        await hideOverlay(true);
+        await hideOverlay(true, id);
         const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }

@@ -1,20 +1,37 @@
 /** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayShow(label: string, ref: string | null, click: boolean, title: string): { x: number; y: number } {
+export function overlayShow(
+  label: string,
+  ref: string | null,
+  click: boolean,
+  title: string,
+): { x: number; y: number; reducedMotion: boolean } {
   const HOST_ID = "cib-agent-overlay";
+  const TAG = "cib-agent-overlay";
+  const TTL_MS = 20_000;
   let host = document.getElementById(HOST_ID) as HTMLElement | null;
-  if (host && !host.shadowRoot) {
+  if (host && (!host.shadowRoot || host.localName !== TAG)) {
     host.remove();
     host = null;
   }
   if (!host) {
-    host = document.createElement("div");
+    host = document.createElement(TAG);
     host.id = HOST_ID;
     host.setAttribute("aria-hidden", "true");
-    host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;opacity:1;transition:opacity .3s;";
+    const important: [string, string][] = [
+      ["all", "initial"],
+      ["display", "block"],
+      ["position", "fixed"],
+      ["inset", "0"],
+      ["pointer-events", "none"],
+      ["z-index", "2147483647"],
+      ["opacity", "1"],
+      ["transition", "opacity .3s"],
+    ];
+    for (const [prop, value] of important) host.style.setProperty(prop, value, "important");
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
 <style>
-  :host { all: initial; }
+  :host, * { pointer-events: none !important; }
   .frame { position: fixed; inset: 0; box-shadow: inset 0 0 0 2px rgba(137,87,229,.85), inset 0 0 28px rgba(137,87,229,.35); }
   .frame::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg,#6e40c9,#bf8bff,#6e40c9); }
   .pill { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
@@ -48,17 +65,27 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
     const start = root.querySelector<HTMLElement>(".cursor")!;
     start.style.transform = `translate(${Math.round(window.innerWidth / 2)}px, ${Math.round(window.innerHeight / 2)}px)`;
   }
-  clearTimeout(Number(host.dataset.hideTimer));
-  delete host.dataset.hideTimer;
-  host.style.opacity = "1";
+  const h = host;
+  clearTimeout(Number(h.dataset.hideTimer));
+  delete h.dataset.hideTimer;
+  h.style.setProperty("opacity", "1", "important");
+  // Self-destruct if the service worker stops driving it (SW restart, extension reload).
+  clearTimeout(Number(h.dataset.ttlTimer));
+  h.dataset.ttlTimer = String(
+    setTimeout(() => {
+      h.style.setProperty("opacity", "0", "important");
+      h.dataset.hideTimer = String(setTimeout(() => h.remove(), 300));
+    }, TTL_MS),
+  );
   const root = host.shadowRoot!;
   root.querySelector(".title")!.textContent = title;
   root.querySelector(".label")!.textContent = label;
 
   let x = Math.round(window.innerWidth / 2);
   let y = Math.round(window.innerHeight * 0.6);
-  const el = ref && /^e\d+$/.test(ref) ? document.querySelector(`[data-cib-ref="${ref}"]`) : null;
-  if (el) {
+  const refs = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs;
+  const el = ref ? refs?.get(ref) : undefined;
+  if (el && el.isConnected && el.getAttribute("data-cib-ref") === ref) {
     el.scrollIntoView?.({ block: "center", inline: "nearest" });
     const r = el.getBoundingClientRect();
     x = Math.round(r.left + r.width / 2);
@@ -69,17 +96,29 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
   void cursor.offsetWidth; // restart the ripple animation
   if (click) cursor.classList.add("click");
   cursor.style.transform = `translate(${x}px, ${y}px)`;
-  return { x, y };
+  const reducedMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return { x, y, reducedMotion };
 }
 
-/** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayHide(immediate: boolean): void {
+/**
+ * Injected via chrome.scripting.executeScript: must stay self-contained.
+ * Resolves true if an overlay was removed; on immediate removal it resolves only after a fresh frame
+ * has been painted (double rAF, with a timeout fallback when rAF is throttled) so screenshots are clean.
+ */
+export function overlayHide(immediate: boolean): Promise<boolean> {
   const host = document.getElementById("cib-agent-overlay") as HTMLElement | null;
-  if (!host) return;
-  if (immediate) {
-    host.remove();
-    return;
+  if (!host) return Promise.resolve(false);
+  clearTimeout(Number(host.dataset.ttlTimer));
+  if (!immediate) {
+    host.style.setProperty("opacity", "0", "important");
+    host.dataset.hideTimer = String(setTimeout(() => host.remove(), 300));
+    return Promise.resolve(true);
   }
-  host.style.opacity = "0";
-  host.dataset.hideTimer = String(setTimeout(() => host.remove(), 300));
+  clearTimeout(Number(host.dataset.hideTimer));
+  host.remove();
+  return new Promise((resolve) => {
+    const done = () => resolve(true);
+    setTimeout(done, 100);
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(done));
+  });
 }
