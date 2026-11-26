@@ -142,8 +142,32 @@ export async function getPageContext(): Promise<PageContext> {
   return runInTab(tab.id!, getPageText);
 }
 
+/** Screenshot without activating the tab (CDP renders background tabs too). Undefined if unavailable. */
+async function captureInBackground(tabId: number, timeoutMs = 4000): Promise<string | undefined> {
+  const target = { tabId };
+  try {
+    await chrome.debugger.attach(target, "1.3");
+  } catch {
+    return undefined; // e.g. DevTools already attached
+  }
+  try {
+    const shot = chrome.debugger.sendCommand(target, "Page.captureScreenshot", { format: "jpeg", quality: 80 }) as Promise<{ data?: string } | undefined>;
+    const timeout = sleep(timeoutMs).then(() => undefined);
+    const res = await Promise.race([shot, timeout]).catch(() => undefined);
+    return res?.data ? `data:image/jpeg;base64,${res.data}` : undefined;
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
 async function captureTab(tabId: number): Promise<string> {
   const tab = await chrome.tabs.get(tabId);
+  if (!tab.active) {
+    const bg = await captureInBackground(tabId);
+    if (bg) return bg;
+  }
+  // Fallback: briefly activate the tab, then restore the one the user was on.
+  const [previous] = tab.active ? [] : await chrome.tabs.query({ active: true, windowId: tab.windowId });
   if (!tab.active) {
     await chrome.tabs.update(tabId, { active: true });
     await sleep(150);
@@ -154,6 +178,8 @@ async function captureTab(tabId: number): Promise<string> {
     const msg = e instanceof Error ? e.message : String(e);
     if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg)) throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.");
     throw new Error(`Screenshot non riuscito: ${msg}`);
+  } finally {
+    if (previous?.id !== undefined) await chrome.tabs.update(previous.id, { active: true }).catch(() => {});
   }
 }
 
@@ -168,11 +194,11 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
         return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${t.title}\t${t.url}`).join("\n"));
       }
       case "browser_tab_select": {
-        const tab = await chrome.tabs.update(Number(args.tabId), { active: true });
+        // Target only: the tab is not brought to the front, so the user keeps their current tab.
+        const tab = await chrome.tabs.get(Number(args.tabId));
         if (!tab?.id) return { ok: false, error: "Tab non trovata." };
-        await chrome.windows.update(tab.windowId, { focused: true });
         targetTabId = tab.id;
-        return text(`Tab ${tab.id} selezionata: ${tab.title}`);
+        return text(`Tab ${tab.id} selezionata (in background): ${tab.title}`);
       }
       case "browser_get_page_text": {
         const p = await runInTab<PageContext>(await tid(), getPageText);
@@ -213,10 +239,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
       case "browser_scroll":
         return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
       case "browser_tab_new": {
-        const tab = await chrome.tabs.create({ url: webUrl(args.url) });
+        const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });
         targetTabId = tab.id;
         await waitForLoad(tab.id!, true);
-        return text(`Nuova tab ${tab.id} aperta e selezionata.`);
+        return text(`Nuova tab ${tab.id} aperta in background e selezionata come target.`);
       }
       case "browser_tab_close": {
         const id = Number(args.tabId);

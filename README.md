@@ -82,7 +82,7 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 | Tool | Kind | What it does |
 |---|---|---|
 | `browser_tabs_list` | read | lists tabs (id, title, URL); `*` marks the target tab |
-| `browser_tab_select` | read | brings a tab to the front and makes it the target |
+| `browser_tab_select` | read | makes a tab the target without bringing it to the front |
 | `browser_get_page_text` | read | title, URL and visible text (max 20,000 characters) |
 | `browser_read_page` | read | simplified accessibility tree with `[e12]` refs for interactive elements (passwords masked) |
 | `browser_find` | read | finds elements by visible text or CSS selector, returns their refs |
@@ -92,12 +92,14 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 | `browser_type` | action | sets the value of an input/textarea or picks a `<select>` option; in `contenteditable` editors (Teams, CKEditor, ProseMirror…) it types as trusted input and checks the text actually landed |
 | `browser_press_key` | action | presses a key (Enter, Tab, Escape, Backspace, arrows, PageUp/Down, Home, End) as trusted input |
 | `browser_scroll` | action | scrolls up/down or brings a ref into view |
-| `browser_tab_new` | action | opens a tab with a URL and makes it the target |
+| `browser_tab_new` | action | opens a background tab with a URL and makes it the target |
 | `browser_tab_close` | action | closes a tab by id |
 
 While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui" (Copilot is working here) pill with the action label appear; actions on an element (click, typing) also show an animated cursor on it, while reading, scrolling and navigation only show the label. The overlay disappears when the answer ends or after 15 s of inactivity.
 
 `browser_press_key` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
+
+The agent works on tabs in the background: `browser_tab_new` and `browser_tab_select` never change the tab you are looking at. `browser_screenshot` on a background tab also uses `chrome.debugger` (`Page.captureScreenshot`); only if that fails does it briefly activate the tab and then switch back to the one you were on.
 
 ### From the terminal
 With the browser open and the extension active, `copilot` sees the `browser_*` tools through `~/.copilot/mcp-config.json`:
