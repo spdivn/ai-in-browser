@@ -2,6 +2,8 @@ import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
+import { hideOverlay, showOverlay } from "./overlay";
+import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
 import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
 
@@ -129,6 +131,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       return { ok: false, error };
     }
     record({ type: "tool.activity", name, status: "running" });
+    const view = overlayView(name, args);
+    if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = await executeTool(name, args, target.tabId);
     record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
     return result;
@@ -153,8 +157,14 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       pending.get(`p${msg.requestId}`)?.resolve(null);
       break;
     case "status":
+      if (msg.copilot !== "ready") void hideOverlay();
       lastStatus = msg;
       broadcast({ type: "hub", msg });
+      break;
+    case "prompt.done":
+    case "prompt.error":
+      void hideOverlay();
+      record({ type: "hub", msg });
       break;
     default:
       record({ type: "hub", msg });
@@ -170,6 +180,7 @@ function connectHub(): void {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
     lastStatus = undefined;
+    void hideOverlay();
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
     for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
     broadcast({ type: "hub.disconnected", message: lastDisconnect });

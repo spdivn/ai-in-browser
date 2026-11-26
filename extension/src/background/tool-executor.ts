@@ -1,5 +1,6 @@
 import type { ToolResult } from "../../../shared/protocol";
 import type { PageContext } from "../messages";
+import { hideOverlay } from "./overlay";
 import { clickRef, findElements, getPageText, readPage, scrollPage, typeRef, type PageResult } from "./page-scripts";
 
 let targetTabId: number | undefined;
@@ -147,7 +148,9 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
       case "browser_find":
         return text(await runInTab(await tid(), findElements, [String(args.query)]));
       case "browser_screenshot": {
-        const dataUrl = await captureTab(await tid());
+        const id = await tid();
+        await hideOverlay(true);
+        const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
       case "browser_navigate": {
