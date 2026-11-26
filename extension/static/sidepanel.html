@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Copilot</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <span id="status" class="status">Connessione…</span>
+    <select id="mode" title="Permessi sulle pagine">
+      <option value="readonly">Sola lettura</option>
+      <option value="ask">Chiedi</option>
+      <option value="auto">Automatico</option>
+    </select>
+    <button id="new-session" type="button">Nuova sessione</button>
+  </header>
+  <details id="settings">
+    <summary>Impostazioni</summary>
+    <label>Cartella di lavoro <input id="cwd" placeholder="(home utente)"></label>
+    <div>Siti consentiti (modalità Automatico):</div>
+    <ul id="allowlist"></ul>
+  </details>
+  <div id="banner" hidden></div>
+  <main id="messages"></main>
+  <div id="requests"></div>
+  <form id="composer">
+    <label class="attach"><input type="checkbox" id="attach"> Allega pagina corrente</label>
+    <textarea id="input" rows="3" placeholder="Chiedi a Copilot… (Invio per inviare, Shift+Invio per andare a capo)"></textarea>
+    <div class="row">
+      <button type="button" id="stop" hidden>Stop</button>
+      <button type="submit" id="send" disabled>Invia</button>
+    </div>
+  </form>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
