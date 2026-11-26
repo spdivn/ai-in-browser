@@ -5,6 +5,8 @@ export interface ThemeSettings {
   /** A PRESETS key, or "custom". */
   preset: string;
   custom: { from: string; to: string };
+  /** WCAG high contrast: pure black/white, thick borders, no gradients. */
+  contrast?: boolean;
 }
 
 export const PRESETS: Record<string, { name: string; from: string; to: string }> = {
@@ -39,8 +41,14 @@ export function themeColors(t: ThemeSettings): { from: string; to: string; fg: s
 }
 
 export function applyTheme(root: HTMLElement, t: ThemeSettings): void {
-  const { from, to, fg } = themeColors(t);
   root.dataset.scheme = t.scheme;
+  if (t.contrast) {
+    root.dataset.contrast = "high";
+    for (const v of ["--brand-1", "--brand-3", "--user-fg"]) root.style.removeProperty(v);
+    return;
+  }
+  delete root.dataset.contrast;
+  const { from, to, fg } = themeColors(t);
   root.style.setProperty("--brand-1", from);
   root.style.setProperty("--brand-3", to);
   root.style.setProperty("--user-fg", fg);

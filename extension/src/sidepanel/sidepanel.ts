@@ -25,6 +25,7 @@ const historyEl = $("history");
 const chatListEl = $("chat-list");
 const chatEmptyEl = $("chat-empty");
 const schemeEl = $<HTMLSelectElement>("scheme");
+const contrastEl = $<HTMLInputElement>("contrast");
 const themesEl = $<HTMLFieldSetElement>("themes");
 const customColorsEl = $("custom-colors");
 const colorFromEl = $<HTMLInputElement>("color-from");
@@ -157,8 +158,10 @@ function setTheme(t: ThemeSettings): void {
   theme = t;
   applyTheme(document.documentElement, t);
   schemeEl.value = t.scheme;
+  contrastEl.checked = !!t.contrast;
   for (const r of themesEl.querySelectorAll<HTMLInputElement>("input")) r.checked = r.value === t.preset;
-  customColorsEl.hidden = t.preset !== "custom";
+  themesEl.hidden = !!t.contrast;
+  customColorsEl.hidden = !!t.contrast || t.preset !== "custom";
   colorFromEl.value = t.custom.from;
   colorToEl.value = t.custom.to;
 }
@@ -529,6 +532,7 @@ modelEl.onchange = () => {
 renderSwatches();
 setTheme(theme);
 schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
+contrastEl.onchange = () => saveTheme({ ...theme, contrast: contrastEl.checked });
 themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputElement).value });
 customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });

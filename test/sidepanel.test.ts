@@ -245,6 +245,13 @@ describe("side panel connection", () => {
     el<HTMLSelectElement>("scheme").value = "light";
     el("scheme").dispatchEvent(new Event("change"));
     expect(document.documentElement.dataset.scheme).toBe("light");
+
+    el<HTMLInputElement>("contrast").checked = true;
+    el("contrast").dispatchEvent(new Event("change"));
+    expect(document.documentElement.dataset.contrast).toBe("high");
+    expect(el("themes").hidden).toBe(true);
+    expect(custom.hidden).toBe(true);
+    expect(set).toHaveBeenLastCalledWith({ theme: expect.objectContaining({ contrast: true, scheme: "light" }) });
   });
 
   it("backs off when the service worker keeps disconnecting", () => {

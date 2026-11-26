@@ -179,6 +179,7 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 .field.inline { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
 .field.inline select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--fg); font: inherit; }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; padding: 0; border: 0; }
+.swatches[hidden] { display: none; }
 .swatches label { position: relative; cursor: pointer; }
 .swatches input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .swatches span { display: block; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--border); }
@@ -188,3 +189,29 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 .custom-colors[hidden] { display: none; }
 .custom-colors label { display: flex; align-items: center; gap: 6px; }
 .custom-colors input { width: 32px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
+
+/* WCAG high contrast: pure black/white, one strong accent, thick borders, no gradients or shadows. */
+:root[data-contrast="high"] {
+  --brand-1: light-dark(#0000b3, #ffe600); --brand-3: var(--brand-1); --brand-2: var(--brand-1);
+  --grad: var(--brand-1); --accent: var(--brand-1);
+  --bg: light-dark(#fff, #000); --surface: var(--bg); --surface-2: var(--bg); --code-bg: var(--bg);
+  --fg: light-dark(#000, #fff); --muted: var(--fg); --border: var(--fg);
+  --user-bg: var(--brand-1); --user-fg: light-dark(#fff, #000);
+  --ok: light-dark(#005c1a, #7dff9a); --warn: light-dark(#5c3d00, #ffd24d); --err: light-dark(#a3000b, #ff9b9b);
+  --shadow: none;
+}
+[data-contrast="high"] body { font-size: 15px; }
+[data-contrast="high"] :is(.msg.agent, .msg.agent pre, .composer, .card, .card button, .chip, .tool, .activity, .segmented, .toggle,
+  .model-select, .field input, .field select, .allow-form input, .allow-form button, #settings, #history, .banner, .custom-colors input) {
+  border: 2px solid var(--fg); box-shadow: none;
+}
+[data-contrast="high"] .msg.user { border: 2px solid var(--fg); box-shadow: none; }
+[data-contrast="high"] .segmented input:checked + span, [data-contrast="high"] .toggle:has(input:checked) { background: var(--brand-1); color: var(--user-fg); box-shadow: none; }
+[data-contrast="high"] :focus-visible, [data-contrast="high"] .segmented input:focus-visible + span { outline: 3px solid var(--brand-1); outline-offset: 3px; }
+[data-contrast="high"] .composer:focus-within { border-color: var(--brand-1); box-shadow: 0 0 0 3px var(--brand-1); }
+[data-contrast="high"] a { color: var(--brand-1); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+[data-contrast="high"] .welcome h1 { background: none; color: var(--fg); -webkit-text-fill-color: currentColor; }
+[data-contrast="high"] :is(.chip, .round-btn):disabled { opacity: 1; border-style: dashed; }
+[data-contrast="high"] .round-btn:disabled { background: var(--bg); color: var(--fg); border: 2px dashed var(--fg); }
+[data-contrast="high"] #settings::backdrop, [data-contrast="high"] #history::backdrop { background: rgb(0 0 0 / .5); }
+[data-contrast="high"] ::placeholder { color: var(--fg); opacity: .8; font-style: italic; }

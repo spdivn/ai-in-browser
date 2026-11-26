@@ -17,4 +17,16 @@ describe("theme", () => {
     expect(themeColors({ ...DEFAULT_THEME, preset: "nope" })).toEqual({ from: PRESETS.viola!.from, to: PRESETS.viola!.to, fg: "#fff" });
     expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "red", to: "x" } }).from).toBe(PRESETS.viola!.from);
   });
+
+  it("high contrast mode drops the theme colors so the CSS can use pure black/white", () => {
+    const root = document.createElement("div");
+    applyTheme(root, { ...DEFAULT_THEME, preset: "oceano" });
+    applyTheme(root, { ...DEFAULT_THEME, preset: "oceano", contrast: true });
+    expect(root.dataset.contrast).toBe("high");
+    expect(root.style.getPropertyValue("--brand-1")).toBe("");
+    expect(root.style.getPropertyValue("--user-fg")).toBe("");
+    applyTheme(root, { ...DEFAULT_THEME, preset: "oceano" });
+    expect(root.dataset.contrast).toBeUndefined();
+    expect(root.style.getPropertyValue("--brand-1")).toBe(PRESETS.oceano!.from);
+  });
 });
