@@ -27,7 +27,7 @@ export const TOOLS: ToolSpec[] = [
   { name: "browser_screenshot", kind: "read", description: "PNG screenshot of the visible area of the target tab.", params: {} },
   { name: "browser_navigate", kind: "action", description: "Navigate the target tab to a URL, or go 'back' / 'forward'.", params: { url: { type: "string", description: "Absolute URL, 'back' or 'forward'" } } },
   { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
-  { name: "browser_type", kind: "action", description: "Replace the value of an input/textarea/select/contenteditable element by ref.", params: { ref, text: { type: "string", description: "Text to set" } } },
+  { name: "browser_type", kind: "action", description: "Replace the value of a text input/textarea/contenteditable element by ref, or choose a <select> option by value or visible text. Use browser_click for checkboxes, radios and buttons.", params: { ref, text: { type: "string", description: "Text to set" } } },
   { name: "browser_press_key", kind: "action", description: "Press a keyboard key in the target tab (trusted input).", params: { key: { type: "string", description: "Key name", enum: KEYS } } },
   { name: "browser_scroll", kind: "action", description: "Scroll the page up/down, or scroll an element (ref) into view.", params: { direction: { type: "string", description: "up or down", enum: ["up", "down"], optional: true }, ref: { ...ref, optional: true } } },
   { name: "browser_tab_new", kind: "action", description: "Open a new tab with a URL and make it the target.", params: { url: { type: "string", description: "Absolute URL" } } },
