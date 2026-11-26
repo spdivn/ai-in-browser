@@ -6,6 +6,9 @@ import { LineDecoder, encodeLine } from "./ndjson";
 
 export type ToolHandler = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 
+const AUTH_TIMEOUT_MS = 5000;
+const MAX_PREAUTH_BYTES = 64 * 1024;
+
 function tokenMatches(given: unknown, expected: string): boolean {
   if (typeof given !== "string") return false;
   const a = Buffer.from(given);
@@ -13,18 +16,44 @@ function tokenMatches(given: unknown, expected: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function lstatOrUndefined(p: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(p);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
 export async function startIpcServer(opts: { path: string; token: string; onToolCall: ToolHandler }): Promise<net.Server> {
   const isPipe = process.platform === "win32";
-  if (!isPipe) fs.rmSync(opts.path, { force: true });
+  if (!isPipe) {
+    const existing = lstatOrUndefined(opts.path);
+    if (existing && !existing.isSocket()) {
+      throw new Error(`Refusing to replace ${opts.path}: it exists and is not a unix socket.`);
+    }
+  }
 
   const server = net.createServer((sock) => {
     let authed = false;
+    let rejected = false;
+    let preAuthBytes = 0;
     const decoder = new LineDecoder();
     const send = (m: IpcServerMsg) => {
-      if (!sock.destroyed) sock.write(encodeLine(m));
+      if (!sock.destroyed && sock.writable) sock.write(encodeLine(m));
     };
+    const onAuthTimeout = () => sock.destroy();
+    sock.setTimeout(AUTH_TIMEOUT_MS, onAuthTimeout);
     sock.on("error", () => {});
     sock.on("data", (chunk) => {
+      if (rejected || sock.destroyed) return;
+      if (!authed) {
+        preAuthBytes += chunk.length;
+        if (preAuthBytes > MAX_PREAUTH_BYTES) {
+          sock.destroy();
+          return;
+        }
+      }
       for (const line of decoder.push(chunk)) {
         let msg: IpcClientMsg;
         try {
@@ -40,9 +69,12 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
         if (!authed) {
           if (msg.type === "auth" && tokenMatches(msg.token, opts.token)) {
             authed = true;
+            sock.setTimeout(0);
+            sock.off("timeout", onAuthTimeout);
             send({ type: "auth.ok" });
             continue;
           }
+          rejected = true;
           send({ type: "auth.error", message: "invalid token" });
           sock.end();
           return;
@@ -50,8 +82,8 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
         if (msg.type === "tool.call" && typeof msg.id === "number" && typeof msg.name === "string") {
           const { id, name } = msg;
           const args = typeof msg.args === "object" && msg.args !== null && !Array.isArray(msg.args) ? msg.args : {};
-          opts
-            .onToolCall(name, args)
+          Promise.resolve()
+            .then(() => opts.onToolCall(name, args))
             .catch((e: unknown): ToolResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
             .then((result) => send({ type: "tool.result", id, result }));
         }
@@ -59,13 +91,46 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
+  if (isPipe) {
+    await listen(server, opts.path);
+    return server;
+  }
+
+  // Bind on a private temp path, then atomically rename into place. libuv unlinks the
+  // bound path on close, so binding the temp name keeps it from deleting a newer hub's socket.
+  const tmpPath = `${opts.path}.${process.pid}`;
+  fs.rmSync(tmpPath, { force: true });
+  await listen(server, tmpPath);
+  let ours: fs.Stats;
+  try {
+    fs.chmodSync(tmpPath, 0o600);
+    // Newest hub takes over (e.g. multiple Chrome profiles): a live socket is replaced too.
+    fs.renameSync(tmpPath, opts.path);
+    ours = fs.lstatSync(opts.path);
+  } catch (e) {
+    server.close();
+    throw e;
+  }
+
+  const close = server.close.bind(server);
+  server.close = (cb?: (err?: Error) => void) => {
+    try {
+      const now = lstatOrUndefined(opts.path);
+      if (now && now.ino === ours.ino && now.dev === ours.dev) fs.unlinkSync(opts.path);
+    } catch {
+      /* best effort */
+    }
+    return close(cb);
+  };
+  return server;
+}
+
+function listen(server: net.Server, path: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(opts.path, () => {
+    server.listen(path, () => {
       server.off("error", reject);
       resolve();
     });
   });
-  if (!isPipe) fs.chmodSync(opts.path, 0o600);
-  return server;
 }

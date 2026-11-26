@@ -4,9 +4,13 @@ import { LineDecoder, encodeLine } from "./ndjson";
 
 export const NOT_CONNECTED = "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva.";
 const CALL_TIMEOUT_MS = 120_000;
+const CONNECTION_LOST = "Connessione al browser persa.";
 
 export class HubClient {
   private sock?: net.Socket;
+  private connecting?: Promise<net.Socket>;
+  private connectingSock?: net.Socket;
+  private closed = false;
   private nextId = 1;
   private pending = new Map<number, (r: ToolResult) => void>();
 
@@ -19,6 +23,7 @@ export class HubClient {
     } catch (e) {
       return { ok: false, error: `${NOT_CONNECTED} (${e instanceof Error ? e.message : String(e)})` };
     }
+    if (sock.destroyed || !sock.writable) return { ok: false, error: CONNECTION_LOST };
     const id = this.nextId++;
     return new Promise<ToolResult>((resolve) => {
       const timer = setTimeout(() => {
@@ -34,17 +39,33 @@ export class HubClient {
   }
 
   close(): void {
+    this.closed = true;
+    this.connectingSock?.destroy();
     this.sock?.destroy();
   }
 
   private connect(): Promise<net.Socket> {
+    if (this.closed) return Promise.reject(new Error("client closed"));
     if (this.sock && !this.sock.destroyed) return Promise.resolve(this.sock);
+    this.connecting ??= this.doConnect().finally(() => {
+      this.connecting = undefined;
+    });
+    return this.connecting;
+  }
+
+  private doConnect(): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
       const sock = net.createConnection(this.path);
+      this.connectingSock = sock;
       const decoder = new LineDecoder();
       let authed = false;
+      const fail = (e: Error) => {
+        if (this.connectingSock === sock) this.connectingSock = undefined;
+        sock.destroy();
+        reject(e);
+      };
       sock.on("error", (e) => {
-        if (!authed) reject(e);
+        if (!authed) fail(e);
       });
       sock.on("connect", () => sock.write(encodeLine({ type: "auth", token: this.token })));
       sock.on("data", (chunk) => {
@@ -57,11 +78,13 @@ export class HubClient {
           }
           if (typeof msg !== "object" || msg === null) continue;
           if (msg.type === "auth.ok") {
+            if (this.connectingSock === sock) this.connectingSock = undefined;
+            if (this.closed) return fail(new Error("client closed"));
             authed = true;
             this.sock = sock;
             resolve(sock);
           } else if (msg.type === "auth.error") {
-            reject(new Error(msg.message));
+            return fail(new Error(msg.message));
           } else if (msg.type === "tool.result") {
             this.pending.get(msg.id)?.(msg.result);
             this.pending.delete(msg.id);
@@ -69,10 +92,11 @@ export class HubClient {
         }
       });
       sock.on("close", () => {
+        if (this.connectingSock === sock) this.connectingSock = undefined;
+        if (!authed) return reject(new Error("connection closed"));
         if (this.sock === sock) this.sock = undefined;
-        for (const r of this.pending.values()) r({ ok: false, error: "Connessione al browser persa." });
+        for (const r of this.pending.values()) r({ ok: false, error: CONNECTION_LOST });
         this.pending.clear();
-        if (!authed) reject(new Error("connection closed"));
       });
     });
   }

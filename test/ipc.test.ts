@@ -1,16 +1,86 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type net from "node:net";
+import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ToolResult } from "../shared/protocol";
 import { HubClient, NOT_CONNECTED } from "../host/src/ipc-client";
-import { startIpcServer } from "../host/src/ipc-server";
+import { startIpcServer, type ToolHandler } from "../host/src/ipc-server";
 import { socketPath } from "../host/src/paths";
 
-let server: net.Server | undefined;
-const tmpSock = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cib-")), "hub.sock");
+type Tracked = { server: net.Server; conns: Set<net.Socket>; total: () => number };
 
-afterEach(() => server?.close());
+const servers: Tracked[] = [];
+const dirs: string[] = [];
+const clients: HubClient[] = [];
+
+const tmpSock = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cib-"));
+  dirs.push(dir);
+  return path.join(dir, "hub.sock");
+};
+
+const ok: ToolHandler = async () => ({ ok: true, content: [] });
+
+async function start(p: string, onToolCall: ToolHandler = ok, token = "t"): Promise<Tracked> {
+  const server = await startIpcServer({ path: p, token, onToolCall });
+  const conns = new Set<net.Socket>();
+  let total = 0;
+  server.on("connection", (s) => {
+    total++;
+    conns.add(s);
+    s.on("close", () => conns.delete(s));
+  });
+  const t = { server, conns, total: () => total };
+  servers.push(t);
+  return t;
+}
+
+async function stop(t: Tracked): Promise<void> {
+  for (const s of t.conns) s.destroy();
+  if (t.server.listening) await new Promise<void>((r) => t.server.close(() => r()));
+}
+
+const client = (p: string, token = "t") => {
+  const c = new HubClient(p, token);
+  clients.push(c);
+  return c;
+};
+
+const until = async (cond: () => boolean, ms = 2000) => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("condition not met");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+/** Raw authenticated connection that collects server lines. */
+async function rawAuthed(p: string, token = "t") {
+  const s = net.createConnection(p);
+  const lines: unknown[] = [];
+  let buf = "";
+  let closed = false;
+  s.on("data", (c) => {
+    buf += c.toString();
+    const parts = buf.split("\n");
+    buf = parts.pop() ?? "";
+    for (const l of parts) if (l) lines.push(JSON.parse(l));
+  });
+  s.on("error", () => {});
+  s.on("close", () => (closed = true));
+  await new Promise<void>((r) => s.once("connect", () => r()));
+  s.write(JSON.stringify({ type: "auth", token }) + "\n");
+  await until(() => lines.length > 0);
+  expect(lines[0]).toEqual({ type: "auth.ok" });
+  return { s, lines, isClosed: () => closed };
+}
+
+afterEach(async () => {
+  for (const c of clients.splice(0)) c.close();
+  for (const t of servers.splice(0)) await stop(t);
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
 
 describe("socketPath", () => {
   it("uses a named pipe on Windows and a file elsewhere", () => {
@@ -22,64 +92,129 @@ describe("socketPath", () => {
 describe("IPC", () => {
   it("forwards tool calls after token auth", async () => {
     const p = tmpSock();
-    server = await startIpcServer({
-      path: p,
-      token: "secret",
-      onToolCall: async (name, args) => ({ ok: true, content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }] }),
-    });
-    const client = new HubClient(p, "secret");
-    const r = await client.call("browser_tabs_list", { a: 1 });
+    await start(p, async (name, args) => ({ ok: true, content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }] }), "secret");
+    const r = await client(p, "secret").call("browser_tabs_list", { a: 1 });
     expect(r).toEqual({ ok: true, content: [{ type: "text", text: 'browser_tabs_list:{"a":1}' }] });
-    client.close();
   });
 
   it("rejects a wrong token", async () => {
     const p = tmpSock();
-    server = await startIpcServer({ path: p, token: "secret", onToolCall: async () => ({ ok: true, content: [] }) });
-    const r = await new HubClient(p, "wrong").call("browser_tabs_list", {});
+    await start(p, ok, "secret");
+    const r = await client(p, "wrong").call("browser_tabs_list", {});
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toContain("invalid token");
   });
 
   it("reports not connected when no hub is listening", async () => {
-    const r = await new HubClient(tmpSock(), "secret").call("browser_tabs_list", {});
+    const r = await client(tmpSock()).call("browser_tabs_list", {});
     expect(r).toEqual({ ok: false, error: expect.stringContaining(NOT_CONNECTED) });
   });
 
-  it("converts handler exceptions into tool errors", async () => {
+  it("converts handler exceptions into tool errors, including sync throws", async () => {
     const p = tmpSock();
-    server = await startIpcServer({ path: p, token: "t", onToolCall: async () => { throw new Error("kaboom"); } });
-    const client = new HubClient(p, "t");
-    expect(await client.call("x", {})).toEqual({ ok: false, error: "kaboom" });
-    client.close();
+    await start(p, async () => {
+      throw new Error("kaboom");
+    });
+    expect(await client(p).call("x", {})).toEqual({ ok: false, error: "kaboom" });
+
+    const p2 = tmpSock();
+    await start(p2, (() => {
+      throw new Error("sync kaboom");
+    }) as ToolHandler);
+    expect(await client(p2).call("x", {})).toEqual({ ok: false, error: "sync kaboom" });
+  });
+
+  it("shares one connection between parallel calls and close() releases it", async () => {
+    const p = tmpSock();
+    const t = await start(p);
+    const c = client(p);
+    const rs = await Promise.all([c.call("a", {}), c.call("b", {}), c.call("c", {})]);
+    expect(rs.every((r) => r.ok)).toBe(true);
+    expect(t.total()).toBe(1);
+    c.close();
+    await until(() => t.conns.size === 0);
+  });
+
+  it("rejects pending calls when the hub closes the socket", async () => {
+    const p = tmpSock();
+    const t = await start(p, () => new Promise<ToolResult>(() => {}));
+    const pending = client(p).call("hang", {});
+    await until(() => t.conns.size === 1);
+    await stop(t);
+    expect(await pending).toEqual({ ok: false, error: "Connessione al browser persa." });
+  });
+
+  it("reconnects after the hub restarts", async () => {
+    const p = tmpSock();
+    const c = client(p);
+    const t1 = await start(p);
+    expect((await c.call("x", {})).ok).toBe(true);
+    await stop(t1);
+    // Let the client observe the disconnect, as it would during a real restart.
+    await new Promise((r) => setTimeout(r, 50));
+    await start(p);
+    expect((await c.call("x", {})).ok).toBe(true);
+  });
+});
+
+describe("IPC socket file", () => {
+  it("refuses to replace a non-socket file", async () => {
+    const p = tmpSock();
+    fs.writeFileSync(p, "keep me");
+    await expect(startIpcServer({ path: p, token: "t", onToolCall: ok })).rejects.toThrow(/not a unix socket/);
+    expect(fs.readFileSync(p, "utf8")).toBe("keep me");
+  });
+
+  it("newest hub takes over and the old hub's close leaves its socket alone", async () => {
+    const p = tmpSock();
+    const old = await start(p);
+    await start(p);
+    await stop(old);
+    expect(fs.lstatSync(p).isSocket()).toBe(true);
+    expect((await client(p).call("x", {})).ok).toBe(true);
+  });
+
+  it("removes its own socket file on close", async () => {
+    const p = tmpSock();
+    await stop(await start(p));
+    expect(fs.existsSync(p)).toBe(false);
   });
 });
 
 describe("IPC robustness", () => {
-  it("survives malformed messages and keeps serving", async () => {
-    const { createConnection } = await import("node:net");
+  it("ignores an invalid tool.call and keeps the connection usable", async () => {
     const p = tmpSock();
-    server = await startIpcServer({ path: p, token: "t", onToolCall: async () => ({ ok: true, content: [] }) });
+    await start(p);
+    const { s, lines, isClosed } = await rawAuthed(p);
+    s.write(JSON.stringify({ type: "tool.call", id: "x", name: 1 }) + "\n");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(isClosed()).toBe(false);
+    expect(lines).toHaveLength(1);
+    s.write(JSON.stringify({ type: "tool.call", id: 7, name: "ok", args: {} }) + "\n");
+    await until(() => lines.length === 2);
+    expect(lines[1]).toEqual({ type: "tool.result", id: 7, result: { ok: true, content: [] } });
+    s.destroy();
+  });
+
+  it("drops connections sending non-object JSON and keeps serving others", async () => {
+    const p = tmpSock();
+    await start(p);
     for (const payload of ["null\n", "42\n", "not json\n"]) {
-      await new Promise<void>((resolve) => {
-        const s = createConnection(p, () => s.write(payload));
-        s.resume();
-        s.on("error", () => resolve());
-        s.on("close", () => resolve());
-      });
+      const s = net.createConnection(p, () => s.write(payload));
+      s.on("error", () => {});
+      await new Promise((r) => s.on("close", r));
     }
-    await new Promise<void>((resolve) => {
-      const s = createConnection(p, () => {
-        s.write(JSON.stringify({ type: "auth", token: "t" }) + "\n");
-        s.write("null\n");
-        s.write(JSON.stringify({ type: "tool.call", id: "x", name: 1 }) + "\n");
-      });
-      s.resume();
-      s.on("error", () => resolve());
-      s.on("close", () => resolve());
-    });
-    const client = new HubClient(p, "t");
-    expect(await client.call("x", {})).toEqual({ ok: true, content: [] });
-    client.close();
+    const { s, isClosed } = await rawAuthed(p);
+    s.write("42\n");
+    await until(isClosed);
+    expect((await client(p).call("x", {})).ok).toBe(true);
+  });
+
+  it("drops unauthenticated connections that buffer too much", async () => {
+    const p = tmpSock();
+    await start(p);
+    const s = net.createConnection(p, () => s.write("x".repeat(70 * 1024)));
+    s.on("error", () => {});
+    await new Promise((r) => s.on("close", r));
   });
 });
