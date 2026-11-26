@@ -2,6 +2,7 @@ import type { CopilotState, HubToExt, PromptBlock } from "../../../shared/protoc
 import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
+import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, type UpdateView } from "./updates";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -15,6 +16,9 @@ const bannerEl = $("banner");
 const chatEl = $("chat");
 const messagesEl = $("messages");
 const thinkingEl = $("thinking");
+const thinkingTextEl = $("thinking-text");
+const debugEl = $<HTMLInputElement>("debug");
+const THINKING = "Copilot sta pensando…";
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
 const attachEl = $<HTMLInputElement>("attach");
@@ -52,11 +56,12 @@ const toolEls = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd"])
+  .get(["perm", "cwd", "debug"])
   .then((r) => {
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
     setMode(perm.mode);
     cwdEl.value = (r.cwd as string | undefined) ?? "";
+    setDebug(r.debug === true);
     renderAllowlist();
   })
   .catch(() => {});
@@ -101,8 +106,14 @@ function pill(el: HTMLElement, label: string, status?: string): void {
   el.replaceChildren(dot, text);
 }
 
+function setDebug(on: boolean): void {
+  debugEl.checked = on;
+  document.body.classList.toggle("debug", on);
+}
+
 function setBusy(b: boolean): void {
   busy = b;
+  if (!b) thinkingTextEl.textContent = THINKING;
   refreshComposer();
 }
 
@@ -146,6 +157,7 @@ function renderUpdate(v: UpdateView): void {
     if (v.title) el.dataset.title = v.title;
     if (v.status) el.dataset.lastStatus = v.status;
     pill(el, el.dataset.title!, el.dataset.lastStatus);
+    thinkingTextEl.textContent = el.dataset.title!;
   } else if (v.kind === "plan") {
     const ul = document.createElement("ul");
     ul.className = "plan";
@@ -308,6 +320,7 @@ function onMessage(m: SwToPanel): void {
     case "tool.activity":
       endAgent();
       pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
+      if (m.status === "running") thinkingTextEl.textContent = `${overlayView(m.name, {})?.label ?? "Lavoro sulla pagina"}…`;
       refreshComposer();
       break;
     case "page.context.result":
@@ -385,6 +398,7 @@ stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 allowFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
   const raw = allowInputEl.value.trim();
@@ -402,6 +416,7 @@ allowInputEl.oninput = () => allowInputEl.removeAttribute("aria-invalid");
 connect();
 
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.debug) setDebug(changes.debug.newValue === true);
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;
     setMode(perm.mode);

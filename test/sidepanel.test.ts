@@ -150,6 +150,21 @@ describe("side panel connection", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 
+  it("hides tool steps unless debug mode is on, showing a friendly thinking line instead", async () => {
+    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
+    last().emit({ type: "user.prompt", text: "ciao" });
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "tool_call", toolCallId: "t9", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" } } });
+    expect(document.body.classList.contains("debug")).toBe(false);
+    expect(el("thinking").hidden).toBe(false);
+    expect(el("thinking").textContent).toContain(friendlyToolLabel("t9", "read"));
+
+    el<HTMLInputElement>("debug").checked = true;
+    el("debug").dispatchEvent(new Event("change"));
+    expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ debug: true });
+    for (const f of listeners) f({ debug: { newValue: true } });
+    expect(document.body.classList.contains("debug")).toBe(true);
+  });
+
   it("backs off when the service worker keeps disconnecting", () => {
     const delays = [500, 1000, 2000, 4000, 5000, 5000];
     for (const [i, d] of delays.entries()) {

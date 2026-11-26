@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import fs from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clickRef, findElements, getPageText, readPage, scrollPage, typeRef } from "../extension/src/background/page-scripts";
+import { clickRef, editableText, findElements, getPageText, readPage, scrollPage, selectEditable, typeRef } from "../extension/src/background/page-scripts";
 
 beforeEach(() => {
   const html = fs.readFileSync("test/fixtures/form.html", "utf8");
@@ -101,6 +101,17 @@ describe("actions", () => {
     expect(out).not.toContain('"no"');
     expect(typeRef(refOf(out, "vecchio"), "nuovo").ok).toBe(true);
     expect(document.getElementById("ed")!.textContent).toBe("nuovo");
+  });
+
+  it("focuses and selects a contenteditable for trusted typing, and reads it back", () => {
+    document.body.insertAdjacentHTML("beforeend", '<div id="ed" contenteditable="true"><p>vecchio testo</p></div>');
+    const out = readPage();
+    const ref = refOf(out, "vecchio");
+    expect(selectEditable(ref)).toEqual({ ok: true, text: "editable" });
+    expect(document.activeElement).toBe(document.getElementById("ed"));
+    expect(window.getSelection()!.toString()).toBe("vecchio testo");
+    expect(editableText(ref)).toEqual({ ok: true, text: "vecchio testo" });
+    expect(selectEditable(refOf(out, "Nome")).ok).toBe(false);
   });
 
   it("clicks elements by ref", () => {

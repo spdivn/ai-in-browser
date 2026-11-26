@@ -51,6 +51,7 @@
       <button type="submit">Aggiungi</button>
     </form>
     <ul id="allowlist" class="allowlist"></ul>
+    <label class="field check"><input id="debug" type="checkbox"> Modalità debug: mostra i passaggi tecnici</label>
   </div>
 
   <div id="banner" class="banner" hidden></div>
@@ -67,7 +68,7 @@
       </div>
     </section>
     <div id="messages" class="messages" aria-live="polite"></div>
-    <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> Copilot sta pensando…</div>
+    <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> <small id="thinking-text">Copilot sta pensando…</small></div>
   </main>
 
   <div id="requests" class="requests"></div>

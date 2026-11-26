@@ -112,6 +112,9 @@ button:disabled { cursor: default; }
 /* Thinking indicator */
 .thinking { display: flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 12px; color: var(--muted); }
 .thinking[hidden] { display: none; }
+.thinking small { font-size: inherit; margin-left: 4px; }
+body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
+.field.check { flex-direction: row; align-items: center; gap: 8px; }
 .thinking span { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-2); animation: bounce 1.2s infinite ease-in-out; }
 .thinking span:nth-child(2) { animation-delay: .15s; }
 .thinking span:nth-child(3) { animation-delay: .3s; margin-right: 6px; }

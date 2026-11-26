@@ -239,6 +239,29 @@ export function typeRef(ref: string, value: string): PageResult {
   return { ok: false, error: `L'elemento ${ref} non è un campo di testo.` };
 }
 
+/** Focuses a contenteditable and selects its content so trusted input (CDP) replaces it; not ok for other elements. */
+export function selectEditable(ref: string): PageResult {
+  const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref || !(el instanceof HTMLElement)) return { ok: false, error: "ref" };
+  const attr = el.getAttribute("contenteditable");
+  const editable = typeof el.isContentEditable === "boolean" ? el.isContentEditable : attr !== null && attr.toLowerCase() !== "false";
+  if (!editable) return { ok: false, error: "not editable" };
+  el.scrollIntoView?.({ block: "center" });
+  el.focus();
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  return { ok: true, text: "editable" };
+}
+
+export function editableText(ref: string): PageResult {
+  const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
+  if (!el || !el.isConnected) return { ok: false, error: "ref" };
+  return { ok: true, text: (el as HTMLElement).innerText ?? el.textContent ?? "" };
+}
+
 export function scrollPage(direction: string, ref?: string | null): PageResult {
   if (ref) {
     const refs = (window as unknown as RefWindow).__cibRefs;

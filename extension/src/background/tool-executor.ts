@@ -1,7 +1,7 @@
 import type { ToolResult } from "../../../shared/protocol";
 import type { PageContext } from "../messages";
 import { hideOverlay } from "./overlay";
-import { clickRef, findElements, getPageText, readPage, scrollPage, typeRef, type PageResult } from "./page-scripts";
+import { clickRef, editableText, findElements, getPageText, readPage, scrollPage, selectEditable, typeRef, type PageResult } from "./page-scripts";
 
 let targetTabId: number | undefined;
 
@@ -81,6 +81,41 @@ async function pressKey(tabId: number, key: string): Promise<void> {
   } finally {
     await chrome.debugger.detach(target).catch(() => {});
   }
+}
+
+/** Types like a real keyboard (trusted input): rich editors (Teams, CKEditor, ProseMirror…) ignore synthetic DOM edits. */
+async function insertTrusted(tabId: number, value: string): Promise<boolean> {
+  const target = { tabId };
+  try {
+    await chrome.debugger.attach(target, "1.3");
+  } catch {
+    return false; // e.g. DevTools already attached
+  }
+  try {
+    await chrome.debugger.sendCommand(target, "Input.insertText", { text: value });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
+const norm = (s: string) => s.replace(/\s+/g, " ").trim();
+
+async function typeInto(tabId: number, ref: string, value: string): Promise<ToolResult> {
+  const sel = await runInTab(tabId, selectEditable, [ref]);
+  if (!sel.ok) return fromPage(await runInTab(tabId, typeRef, [ref, value]));
+  const accepted = async () => {
+    await sleep(150);
+    const r = await runInTab(tabId, editableText, [ref]);
+    return r.ok && norm(r.text).includes(norm(value).slice(0, 60));
+  };
+  await sleep(50); // let the editor sync its selection model
+  if ((await insertTrusted(tabId, value)) && (await accepted())) return text(`Testo inserito in ${ref}.`);
+  const r = await runInTab(tabId, typeRef, [ref, value]);
+  if (r.ok && !(await accepted())) return { ok: false, error: `Il campo ${ref} non ha accettato il testo: prova browser_click sul campo e poi di nuovo browser_type.` };
+  return fromPage(r);
 }
 
 export interface ToolTarget {
@@ -170,7 +205,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
         return fromPage(r);
       }
       case "browser_type":
-        return fromPage(await runInTab(await tid(), typeRef, [String(args.ref), String(args.text)]));
+        return await typeInto(await tid(), String(args.ref), String(args.text));
       case "browser_press_key":
         await pressKey(await tid(), String(args.key));
         await sleep(300);

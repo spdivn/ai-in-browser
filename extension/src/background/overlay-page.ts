@@ -38,6 +38,7 @@ export function overlayShow(
     padding: 10px 20px 12px; border-radius: 0 0 14px 14px; background: linear-gradient(135deg,#6e40c9,#8957e5);
     color: #fff; font: 600 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(110,64,201,.45); }
   .pill svg { width: 18px; height: 18px; animation: bob 1.6s ease-in-out infinite; }
+  .cursor[hidden] { display: none; }
   .cursor { position: fixed; left: 0; top: 0; transition: transform .45s cubic-bezier(.22,.8,.3,1); will-change: transform; }
   .cursor svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
   .label { position: absolute; left: 18px; top: 22px; white-space: nowrap; padding: 4px 10px; border-radius: 10px;
@@ -78,7 +79,8 @@ export function overlayShow(
     }, TTL_MS),
   );
   const root = host.shadowRoot!;
-  root.querySelector(".title")!.textContent = title;
+  // Without a target element the action goes in the top pill: a lone cursor would look like a click.
+  root.querySelector(".title")!.textContent = ref ? title : `${title} · ${label}`;
   root.querySelector(".label")!.textContent = label;
 
   let x = Math.round(window.innerWidth / 2);
@@ -92,6 +94,7 @@ export function overlayShow(
     y = Math.round(r.top + r.height / 2);
   }
   const cursor = root.querySelector<HTMLElement>(".cursor")!;
+  cursor.hidden = !ref;
   cursor.classList.remove("click");
   void cursor.offsetWidth; // restart the ripple animation
   if (click) cursor.classList.add("click");

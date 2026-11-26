@@ -24,8 +24,7 @@ describe("overlayShow", () => {
     overlayShow("Digitazione", null, false, "Copilot sta lavorando qui");
     expect(document.querySelectorAll("#cib-agent-overlay")).toHaveLength(1);
     expect(host()!.parentElement).toBe(document.documentElement);
-    expect(shadow().querySelector(".title")!.textContent).toBe("Copilot sta lavorando qui");
-    expect(shadow().querySelector(".label")!.textContent).toBe("Digitazione");
+    expect(shadow().querySelector(".title")!.textContent).toBe("Copilot sta lavorando qui · Digitazione");
     expect(document.body.textContent).not.toContain("Copilot");
   });
 
@@ -60,6 +59,17 @@ describe("overlayShow", () => {
     } finally {
       window.matchMedia = orig;
     }
+  });
+
+  it("shows the cursor only for actions on an element", () => {
+    overlayShow("Lettura della pagina", null, false, "t");
+    const cursor = shadow().querySelector<HTMLElement>(".cursor")!;
+    expect(cursor.hidden).toBe(true);
+    expect(shadow().querySelector(".title")!.textContent).toBe("t · Lettura della pagina");
+    overlayShow("Clic", "e1", true, "t");
+    expect(cursor.hidden).toBe(false);
+    expect(shadow().querySelector(".label")!.textContent).toBe("Clic");
+    expect(shadow().querySelector(".title")!.textContent).toBe("t");
   });
 
   it("moves the cursor to the centre of the referenced element", () => {
