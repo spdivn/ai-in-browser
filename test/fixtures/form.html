@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><title>Fixture form</title></head>
+<body>
+  <h1>Contatti</h1>
+  <form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Inviato: ' + document.getElementById('name').value;">
+    <label for="name">Nome</label>
+    <input id="name" name="name" placeholder="Il tuo nome">
+    <label>Messaggio <textarea name="msg"></textarea></label>
+    <label><input type="checkbox" name="news" checked> Newsletter</label>
+    <input type="password" name="pw" value="segreto">
+    <select name="tipo"><option value="a">A</option><option value="b">B</option></select>
+    <button type="submit">Invia</button>
+  </form>
+  <p id="out"></p>
+  <a href="https://example.com/">Esempio</a>
+  <button hidden>Nascosto</button>
+</body>
+</html>

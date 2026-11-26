@@ -2503,7 +2503,7 @@ export function scrollPage(direction: string, ref?: string): PageResult {
 - [ ] **Step 5: Verificare che passi**
 
 Run: `npx vitest run test/page-scripts.test.ts`
-Expected: PASS (11 test). Se happy-dom non supporta una API (es. `getComputedStyle` su elementi `hidden`), correggere l'implementazione mantenendo il comportamento in Chrome, non indebolire il test.
+Expected: PASS (10 test). Se happy-dom non supporta una API (es. `getComputedStyle` su elementi `hidden`), correggere l'implementazione mantenendo il comportamento in Chrome, non indebolire il test.
 
 - [ ] **Step 6: Commit**
 
