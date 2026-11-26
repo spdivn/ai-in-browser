@@ -32,7 +32,7 @@ browser-mcp (server MCP stdio) ── usato da `copilot --acp` e da `copilot` ne
 | `extension/` side panel | Chat, card di conferma, selettore modalità, stato connessione | service worker (runtime messaging) |
 | `host/hub` | Gestisce processo `copilot --acp`; traduce ACP ↔ messaggi estensione; server IPC per browser-mcp | Node ≥ 20, `copilot` nel PATH |
 | `host/browser-mcp` | Server MCP stdio; inoltra tool call all'hub via IPC | `@modelcontextprotocol/sdk` |
-| `host/install` | Registra manifest Native Messaging (Linux/mac: file JSON; Windows: registry) e voce `copilot-in-browser` in `~/.copilot/mcp-config.json`; scrive token in `~/.copilot-in-browser/` | Node |
+| `host/install` | Registra manifest Native Messaging (Linux/mac: file JSON nelle cartelle dei browser presenti, incluso Chromium snap; Windows: registry HKCU) e voce `copilot-in-browser` in `$COPILOT_HOME/mcp-config.json` (default `~/.copilot`); scrive token, `config.json` (percorso di `copilot`) e il launcher `hub.sh`/`hub.bat` (fissa il percorso assoluto di `node`) in `~/.copilot-in-browser/`. Flatpak non supportato | Node |
 | `shared/` | Tipi e schemi del protocollo estensione↔hub | — |
 
 ### IPC
@@ -61,7 +61,7 @@ Le richieste di permesso ACP di Copilot (shell, scrittura file) sono mostrate co
 Mentre Copilot usa i tool su una tab: bordo luminoso viola + pill in alto "Copilot sta lavorando qui" con icona Copilot, e un cursore animato che si sposta sull'elemento bersaglio con un'etichetta dell'azione ("Clic", "Digitazione", "Scorrimento giù"…). Shadow DOM, `pointer-events: none`; nascosto negli screenshot; sparisce a fine risposta o dopo 15 s di inattività.
 
 ## UI side panel
-- Chat con streaming markdown (testo sanitizzato), blocchi tool call collassabili.
+- Chat con streaming markdown (testo sanitizzato), una riga di stato per ogni tool call.
 - Barra: stato (hub / copilot / sessione), selettore modalità, "Nuova sessione", directory di lavoro (default home utente).
 - Toggle "Allega pagina corrente": aggiunge URL, titolo e testo della pagina al prompt.
 
@@ -74,6 +74,7 @@ Mentre Copilot usa i tool su una tab: bordo luminoso viola + pill in alto "Copil
 
 ## Testing
 - Vitest (unit): codec Native Messaging, protocollo IPC + autenticazione token, motore permessi (modalità × dominio × tipo tool), mapping ACP ↔ messaggi UI, generazione manifest install per i tre OS.
+- Smoke test dell'host (`npm run smoke`): installer in una HOME isolata (`.smoke/home`), `browser-mcp` senza hub, hub avviato tramite launcher con finta estensione; `--prompt` aggiunge un prompt reale a `copilot --acp`.
 - Test manuale e2e documentato nel README con pagina fixture `test/fixtures/form.html`.
 
 ## Stack

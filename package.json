@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "install-host": "node scripts/build.mjs && node dist/host/install.js",
+    "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
