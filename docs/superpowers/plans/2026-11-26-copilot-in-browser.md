@@ -3678,7 +3678,8 @@ git commit -m "feat(extension): in-page agent overlay with animated cursor"
 
 ```ts
 // @vitest-environment happy-dom
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
 import { describeUpdate } from "../extension/src/sidepanel/updates";
 
@@ -3720,6 +3721,104 @@ describe("describeUpdate", () => {
     expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
+  });
+});
+
+class FakePort {
+  sent: unknown[] = [];
+  throwOnPost = false;
+  private msgListeners: ((m: unknown) => void)[] = [];
+  private discListeners: (() => void)[] = [];
+  onMessage = { addListener: (f: (m: unknown) => void) => this.msgListeners.push(f) };
+  onDisconnect = { addListener: (f: () => void) => this.discListeners.push(f) };
+  postMessage(m: unknown): void {
+    if (this.throwOnPost) throw new Error("Attempting to use a disconnected port object");
+    this.sent.push(m);
+  }
+  emit(m: unknown): void {
+    for (const f of this.msgListeners) f(m);
+  }
+  disconnect(): void {
+    for (const f of this.discListeners) f();
+  }
+}
+
+describe("side panel connection", () => {
+  let ports: FakePort[];
+  const last = () => ports[ports.length - 1]!;
+  const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    ports = [];
+    const html = readFileSync("extension/static/sidepanel.html", "utf8");
+    document.body.innerHTML = html.slice(html.indexOf("<body>") + 6, html.indexOf("<script"));
+    vi.stubGlobal("chrome", {
+      runtime: {
+        id: "ext",
+        lastError: undefined,
+        connect: vi.fn(() => {
+          ports.push(new FakePort());
+          return last();
+        }),
+      },
+      storage: { local: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) }, onChanged: { addListener: vi.fn() } },
+    });
+    await import("../extension/src/sidepanel/sidepanel");
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("resets state, resolves a pending page context and reconnects after a disconnect", async () => {
+    last().emit({ type: "user.prompt", text: "ciao" });
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    last().emit({ type: "confirm", id: "c1", description: "Leggi", canAlwaysAllow: false });
+    expect(el("requests").children).toHaveLength(1);
+
+    el<HTMLInputElement>("attach").checked = true;
+    el<HTMLTextAreaElement>("input").value = "riassumi";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "page.context" }));
+    expect(el<HTMLButtonElement>("send").disabled).toBe(true);
+
+    last().disconnect();
+    await vi.waitFor(() => expect(el("messages").textContent).toContain("Impossibile allegare la pagina"));
+    expect(el("messages").textContent).not.toContain("ciao");
+    expect(el("requests").children).toHaveLength(0);
+    expect(el("status").textContent).toContain("riconnessione");
+    // Not resent to the new service worker, and the user's text is kept.
+    expect(last().sent.some((m) => (m as { type: string }).type === "hub")).toBe(false);
+    expect(el<HTMLTextAreaElement>("input").value).toBe("riassumi");
+
+    vi.advanceTimersByTime(500);
+    expect(ports).toHaveLength(2);
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    expect(el<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
+  it("backs off when the service worker keeps disconnecting", () => {
+    const delays = [500, 1000, 2000, 4000, 5000, 5000];
+    for (const [i, d] of delays.entries()) {
+      last().disconnect();
+      vi.advanceTimersByTime(d - 1);
+      expect(ports).toHaveLength(i + 1);
+      vi.advanceTimersByTime(1);
+      expect(ports).toHaveLength(i + 2);
+    }
+  });
+
+  it("reports a post on a dead port and reconnects", async () => {
+    last().throwOnPost = true;
+    el<HTMLButtonElement>("new-session").click();
+    await vi.waitFor(() => expect(el("messages").textContent).toContain("Messaggio non inviato"));
+    expect(el("status").textContent).toContain("riconnessione");
+    vi.advanceTimersByTime(500);
+    expect(ports).toHaveLength(2);
   });
 });
 ```
@@ -3934,9 +4033,16 @@ const stopEl = $<HTMLButtonElement>("stop");
 
 const STATUS_LABEL: Record<CopilotState, string> = { idle: "In attesa", starting: "Avvio di Copilot…", ready: "Pronto", error: "Errore", exited: "Sessione terminata" };
 
-const port = chrome.runtime.connect({ name: "sidepanel" });
-const post = (m: PanelToSw) => port.postMessage(m);
+const RECONNECT_MIN_MS = 500;
+const RECONNECT_MAX_MS = 5000;
+/** A connection that lived this long resets the reconnect backoff. */
+const STABLE_CONNECTION_MS = 5000;
 
+let port: chrome.runtime.Port;
+let portAlive = false;
+let connectedAt = 0;
+let reconnectDelay = RECONNECT_MIN_MS;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 let agentEl: HTMLElement | null = null;
 let agentText = "";
 let ready = false;
@@ -4096,7 +4202,54 @@ function removeCard(id: string): void {
   cards.delete(id);
 }
 
-port.onMessage.addListener((m: SwToPanel) => {
+function resolvePageContext(r: { context?: PageContext; error?: string }): void {
+  const resolve = pageContextResolver;
+  pageContextResolver = null;
+  resolve?.(r);
+}
+
+function connect(): void {
+  reconnectTimer = undefined;
+  const p = chrome.runtime.connect({ name: "sidepanel" });
+  port = p;
+  portAlive = true;
+  connectedAt = Date.now();
+  p.onMessage.addListener(onMessage);
+  p.onDisconnect.addListener(() => onDisconnect(p));
+}
+
+/** The service worker went away (idle timeout, crash, update): reset and reconnect. */
+function onDisconnect(p: chrome.runtime.Port): void {
+  void chrome.runtime.lastError;
+  if (p !== port || !portAlive) return;
+  portAlive = false;
+  ready = false;
+  resolvePageContext({ error: "connessione al service worker persa" });
+  // The new service worker replays its own history and pending requests on connect.
+  clearTranscript();
+  for (const id of [...cards.keys()]) removeCard(id);
+  showBanner(null);
+  setStatus("Service worker disconnesso, riconnessione…", "error");
+  refreshComposer();
+  if (reconnectTimer) return;
+  if (Date.now() - connectedAt >= STABLE_CONNECTION_MS) reconnectDelay = RECONNECT_MIN_MS;
+  reconnectTimer = setTimeout(connect, reconnectDelay);
+  reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+}
+
+function post(m: PanelToSw): boolean {
+  try {
+    port.postMessage(m);
+    return true;
+  } catch (e) {
+    // The port died before its onDisconnect fired: the new service worker would not know this request.
+    onDisconnect(port);
+    add("msg notice error", `Messaggio non inviato (${e instanceof Error ? e.message : String(e)}): riprova dopo la riconnessione.`);
+    return false;
+  }
+}
+
+function onMessage(m: SwToPanel): void {
   switch (m.type) {
     case "hub":
       onHub(m.msg);
@@ -4137,11 +4290,10 @@ port.onMessage.addListener((m: SwToPanel) => {
       add("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
       break;
     case "page.context.result":
-      pageContextResolver?.(m);
-      pageContextResolver = null;
+      resolvePageContext(m);
       break;
   }
-});
+}
 
 function requestPageContext(): Promise<{ context?: PageContext; error?: string }> {
   return new Promise((resolve) => {
@@ -4165,8 +4317,9 @@ async function submit(): Promise<void> {
         add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
       }
     }
-    inputEl.value = "";
-    post({ type: "hub", msg: { type: "prompt", blocks } });
+    // The service worker may have restarted while the page context was being read.
+    if (!ready) return;
+    if (post({ type: "hub", msg: { type: "prompt", blocks } })) inputEl.value = "";
   } finally {
     submitting = false;
     refreshComposer();
@@ -4198,10 +4351,12 @@ inputEl.addEventListener("keydown", (e) => {
     void submit();
   }
 });
-stopEl.onclick = () => post({ type: "hub", msg: { type: "cancel" } });
+stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 modeEl.onchange = () => chrome.storage.local.set({ perm: { ...perm, mode: modeEl.value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+
+connect();
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.perm?.newValue) {
@@ -4216,6 +4371,7 @@ Note sul protocollo con il service worker:
 - Il SW azzera la cronologia a ogni `session.start` (e ignora un `session.start` duplicato mentre è `starting`): ogni pannello svuota la trascrizione quando riceve lo stato `starting`, così tutti i pannelli aperti restano allineati.
 - Le card di conferma/permesso sono rimosse solo da `request.resolved` (o dal click locale): alla disconnessione dell'host il SW risolve ogni richiesta pendente inviando `request.resolved` prima di `hub.disconnected`; `permission.cancelled` è gestito dal SW e arriva al pannello come `request.resolved`. "Nuova sessione" non svuota le card, che restano finché il SW non le risolve.
 - La sessione automatica sullo stato `idle` attende la lettura di `cwd` da storage. "Invia" è attivo solo con Copilot `ready`, nessun prompt in corso e nessun allegato in preparazione.
+- Se il service worker termina (idle dopo la disconnessione dell'host, crash, aggiornamento) la porta del pannello si chiude: il pannello risolve con errore l'eventuale richiesta di contesto pagina in corso (così `submitting` torna falso e il prompt non viene inviato), svuota trascrizione e card (il nuovo SW non ha cronologia e reinvia le richieste pendenti) e si riconnette con backoff 500 ms → 5 s (azzerato se la connessione è durata almeno 5 s). Il nuovo SW avvia un nuovo hub che invia `idle`, quindi la sessione automatica riparte una sola volta. `post()` su una porta morta non lancia: segnala l'errore nella trascrizione e avvia la riconnessione.
 
 - [ ] **Step 9: Typecheck, test e build**
 
