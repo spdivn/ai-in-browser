@@ -17,12 +17,12 @@ Uso personale/team: estensione caricata "unpacked", installazione con script loc
 ```
 Chrome: Side Panel (UI) + Service Worker (esecuzione tool, permessi)
    │ Native Messaging (stdio, JSON con prefisso lunghezza)
-Hub (Node, avviato da Chrome via connectNative)
-   ├─ spawn `copilot --acp`  (ACP JSON-RPC su stdio) — sessione chat del side panel
+Hub (Node, avviato dal service worker via connectNative all'avvio di Chrome; vive quanto Chrome)
+   ├─ spawn `copilot --acp --allow-tool copilot-in-browser`  (ACP JSON-RPC su stdio) — sessione chat del side panel
    └─ server IPC locale (unix socket / named pipe Windows), autenticato con token
           ▲
-browser-mcp (server MCP stdio) ── usato da `copilot --acp` (via --additional-mcp-config)
-                                  e da `copilot` nel terminale (via ~/.copilot/mcp-config.json)
+browser-mcp (server MCP stdio) ── usato da `copilot --acp` e da `copilot` nel terminale
+                                  (entrambi via ~/.copilot/mcp-config.json, server `copilot-in-browser`)
 ```
 
 ### Componenti
@@ -32,7 +32,7 @@ browser-mcp (server MCP stdio) ── usato da `copilot --acp` (via --additional
 | `extension/` side panel | Chat, card di conferma, selettore modalità, stato connessione | service worker (runtime messaging) |
 | `host/hub` | Gestisce processo `copilot --acp`; traduce ACP ↔ messaggi estensione; server IPC per browser-mcp | Node ≥ 20, `copilot` nel PATH |
 | `host/browser-mcp` | Server MCP stdio; inoltra tool call all'hub via IPC | `@modelcontextprotocol/sdk` |
-| `host/install` | Registra manifest Native Messaging (Linux/mac: file JSON; Windows: registry) e voce `browser` in `~/.copilot/mcp-config.json`; scrive token in `~/.copilot-in-browser/` | Node |
+| `host/install` | Registra manifest Native Messaging (Linux/mac: file JSON; Windows: registry) e voce `copilot-in-browser` in `~/.copilot/mcp-config.json`; scrive token in `~/.copilot-in-browser/` | Node |
 | `shared/` | Tipi e schemi del protocollo estensione↔hub | — |
 
 ### IPC
@@ -50,10 +50,10 @@ Esecuzione via `chrome.scripting.executeScript`; `chrome.debugger` solo dove ser
 ## Permessi
 Modalità globale selezionabile nel side panel, salvata in `chrome.storage.local`:
 - **Sola lettura**: tool di azione rifiutati con errore testuale per il modello.
-- **Chiedi** (default): ogni azione mostra una card ("Click su 'Invia' in example.com" — Consenti / Consenti sempre per questo sito / Nega). Timeout 60 s ⇒ negato.
-- **Automatico**: azioni senza conferma sui domini in allowlist; sugli altri si comporta come *Chiedi*. "Consenti sempre per questo sito" aggiunge il dominio all'allowlist.
+- **Chiedi** (default): ogni azione mostra una card ("Click su 'Invia' in example.com" — Consenti / Nega). Timeout 60 s ⇒ negato.
+- **Automatico**: azioni senza conferma sui domini in allowlist (inclusi i sottodomini); sugli altri mostra la card con in più "Consenti sempre per questo sito", che aggiunge il dominio all'allowlist.
 
-Regole fisse: bloccati sempre `chrome://`, `chrome-extension://`, Chrome Web Store. Le richieste dal terminale usano lo stesso motore; se il side panel è chiuso: badge sull'icona + notifica di sistema, la card appare all'apertura.
+Regole fisse: bloccati sempre `chrome://`, `chrome-extension://`, `edge://`, Chrome Web Store. Le richieste dal terminale usano lo stesso motore; se il side panel è chiuso: badge sull'icona + notifica di sistema, la card appare all'apertura.
 
 Le richieste di permesso ACP di Copilot (shell, scrittura file) sono mostrate con la stessa UI di conferma.
 
@@ -65,7 +65,7 @@ Le richieste di permesso ACP di Copilot (shell, scrittura file) sono mostrate co
 ## Gestione errori
 - Hub non installato (`connectNative` fallisce): schermata con istruzioni `npm run install-host`.
 - `copilot` assente o non autenticato: messaggio con `copilot login`.
-- browser-mcp senza hub attivo: errore tool "Browser non connesso: apri il side panel di Copilot in Chrome".
+- browser-mcp senza hub attivo: errore tool "Browser non connesso: apri Chrome con l'estensione attiva".
 - Tab chiusa/navigata durante un tool o `ref` non valido: errore descrittivo, il modello rifà `read_page`.
 - Crash di `copilot --acp`: stato "sessione terminata" e pulsante riavvia.
 
@@ -74,4 +74,4 @@ Le richieste di permesso ACP di Copilot (shell, scrittura file) sono mostrate co
 - Test manuale e2e documentato nel README con pagina fixture `test/fixtures/form.html`.
 
 ## Stack
-TypeScript ovunque; estensione bundlata con Vite; host in Node (nessuna dipendenza nativa).
+TypeScript ovunque; host ed estensione bundlati con esbuild; host in Node (nessuna dipendenza nativa).

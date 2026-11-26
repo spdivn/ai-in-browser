@@ -1,0 +1,3011 @@
+# Copilot in Browser Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Estensione Chromium MV3 con side panel che chatta con GitHub Copilot CLI (via ACP) e permette a Copilot (side panel o terminale) di leggere/controllare le tab tramite un server MCP.
+
+**Architecture:** Il service worker apre una porta Native Messaging verso un "hub" Node. L'hub avvia `copilot --acp` (JSON-RPC su stdio) e ascolta su un socket locale autenticato da token. Il server MCP `browser-mcp` (registrato in `~/.copilot/mcp-config.json`) inoltra le chiamate tool all'hub → service worker, che applica i permessi ed esegue i tool con `chrome.scripting`/`chrome.debugger`.
+
+**Tech Stack:** TypeScript, esbuild (bundle host + estensione), Vitest + happy-dom, `@modelcontextprotocol/sdk`, `zod`, Node ≥ 20, Chrome ≥ 116.
+
+**Fatti verificati (Copilot CLI 1.0.116):** `copilot --acp` risponde a `initialize` (protocolVersion 1) e `session/new {cwd, mcpServers: []}`, emette notifiche `session/update`. `~/.copilot/mcp-config.json` usa `{ "mcpServers": { "<nome>": { "type": "local", "command", "args", "tools": ["*"] } } }`.
+
+---
+
+## Struttura file
+
+```
+copilot-in-browser/
+  package.json  tsconfig.json  vitest.config.ts  .gitignore  README.md
+  scripts/build.mjs                    # esbuild: host + estensione
+  shared/constants.ts                  # HOST_NAME, MCP_SERVER_NAME
+  shared/protocol.ts                   # messaggi ext↔hub e IPC
+  shared/tools.ts                      # metadati tool browser_* (nome, kind, parametri)
+  host/src/native-codec.ts             # frame Native Messaging (uint32 LE + JSON)
+  host/src/ndjson.ts                   # JSON delimitato da newline
+  host/src/jsonrpc.ts                  # peer JSON-RPC 2.0 su stream
+  host/src/paths.ts                    # percorsi ~/.copilot-in-browser, socket
+  host/src/ipc-server.ts               # lato hub del socket
+  host/src/ipc-client.ts               # lato browser-mcp del socket
+  host/src/acp-session.ts              # processo `copilot --acp`
+  host/src/hub-core.ts                 # logica hub testabile
+  host/src/hub.ts                      # entry hub (stdio Native Messaging)
+  host/src/mcp-helpers.ts              # ToolSpec→zod, ToolResult→MCP
+  host/src/browser-mcp.ts              # entry server MCP stdio
+  host/src/install-lib.ts              # funzioni pure installer
+  host/src/install.ts                  # entry installer
+  extension/static/manifest.json  sidepanel.html  sidepanel.css  icon.png
+  extension/src/messages.ts            # messaggi service worker ↔ side panel
+  extension/src/background/permissions.ts
+  extension/src/background/page-scripts.ts   # funzioni iniettate nelle pagine
+  extension/src/background/tool-executor.ts
+  extension/src/background/service-worker.ts
+  extension/src/sidepanel/markdown.ts
+  extension/src/sidepanel/updates.ts
+  extension/src/sidepanel/sidepanel.ts
+  test/*.test.ts  test/fixtures/form.html
+```
+
+---
+
+### Task 1: Scaffold progetto e tipi condivisi
+
+**Files:**
+- Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `.gitignore`, `scripts/build.mjs`, `shared/constants.ts`, `shared/protocol.ts`, `shared/tools.ts`
+
+- [ ] **Step 1: Creare `package.json`**
+
+```json
+{
+  "name": "copilot-in-browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "install-host": "node scripts/build.mjs && node dist/host/install.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}
+```
+
+- [ ] **Step 2: Installare dipendenze**
+
+Run: `npm i @modelcontextprotocol/sdk zod@^3.25 && npm i -D typescript esbuild vitest happy-dom @types/chrome @types/node`
+Expected: install senza errori.
+
+- [ ] **Step 3: Creare `tsconfig.json`, `vitest.config.ts`, `.gitignore`**
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "chrome"]
+  },
+  "include": ["shared", "host/src", "extension/src", "test"]
+}
+```
+
+```ts
+// vitest.config.ts
+import { defineConfig } from "vitest/config";
+export default defineConfig({ test: { include: ["test/**/*.test.ts"], environment: "node" } });
+```
+
+```
+# .gitignore
+node_modules/
+dist/
+```
+
+- [ ] **Step 4: Creare `scripts/build.mjs`**
+
+```js
+import { build } from "esbuild";
+import { cp, rm } from "node:fs/promises";
+
+await rm("dist", { recursive: true, force: true });
+
+await build({
+  entryPoints: {
+    hub: "host/src/hub.ts",
+    "browser-mcp": "host/src/browser-mcp.ts",
+    install: "host/src/install.ts",
+  },
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node20",
+  outdir: "dist/host",
+  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+});
+
+await build({
+  entryPoints: {
+    "service-worker": "extension/src/background/service-worker.ts",
+    sidepanel: "extension/src/sidepanel/sidepanel.ts",
+  },
+  bundle: true,
+  format: "esm",
+  target: "chrome116",
+  outdir: "dist/extension",
+});
+
+await cp("extension/static", "dist/extension", { recursive: true });
+console.log("Build completata: dist/host, dist/extension");
+```
+
+- [ ] **Step 5: Creare `shared/constants.ts`**
+
+```ts
+export const HOST_NAME = "com.github.copilot_in_browser";
+export const MCP_SERVER_NAME = "copilot-in-browser";
+```
+
+- [ ] **Step 6: Creare `shared/protocol.ts`**
+
+```ts
+export type ToolContent =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+export type ToolResult = { ok: true; content: ToolContent[] } | { ok: false; error: string };
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export type PromptBlock =
+  | { type: "text"; text: string }
+  | { type: "resource"; resource: { uri: string; mimeType: string; text: string } };
+
+export interface SessionUpdate {
+  sessionUpdate: string;
+  [key: string]: unknown;
+}
+
+export type CopilotState = "idle" | "starting" | "ready" | "error" | "exited";
+
+export type ExtToHub =
+  | { type: "session.start"; cwd?: string }
+  | { type: "prompt"; blocks: PromptBlock[] }
+  | { type: "cancel" }
+  | { type: "permission.reply"; requestId: number; optionId: string | null }
+  | { type: "tool.result"; callId: string; result: ToolResult };
+
+export type HubToExt =
+  | { type: "status"; copilot: CopilotState; message?: string }
+  | { type: "session.update"; update: SessionUpdate }
+  | { type: "prompt.done"; stopReason: string }
+  | { type: "prompt.error"; message: string }
+  | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
+
+export type IpcClientMsg =
+  | { type: "auth"; token: string }
+  | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };
+
+export type IpcServerMsg =
+  | { type: "auth.ok" }
+  | { type: "auth.error"; message: string }
+  | { type: "tool.result"; id: number; result: ToolResult };
+```
+
+- [ ] **Step 7: Creare `shared/tools.ts`**
+
+```ts
+export type ToolKind = "read" | "action";
+
+export interface ParamSpec {
+  type: "string" | "number";
+  description: string;
+  optional?: boolean;
+  enum?: string[];
+}
+
+export interface ToolSpec {
+  name: string;
+  description: string;
+  kind: ToolKind;
+  params: Record<string, ParamSpec>;
+}
+
+export const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
+
+const ref: ParamSpec = { type: "string", description: "Element ref like e12 from browser_read_page or browser_find" };
+
+export const TOOLS: ToolSpec[] = [
+  { name: "browser_tabs_list", kind: "read", description: "List open browser tabs (id, title, url). The current target tab is marked with *.", params: {} },
+  { name: "browser_tab_select", kind: "read", description: "Focus a tab and make it the target of subsequent browser_* tools.", params: { tabId: { type: "number", description: "Tab id from browser_tabs_list" } } },
+  { name: "browser_get_page_text", kind: "read", description: "Return title, URL and visible text of the target tab (max 20000 chars).", params: {} },
+  { name: "browser_read_page", kind: "read", description: "Return a simplified accessibility tree of the target tab. Interactive elements have refs like [e12] usable with browser_click/browser_type/browser_scroll. Refs are invalidated by the next browser_read_page.", params: {} },
+  { name: "browser_find", kind: "read", description: "Find elements by visible text or CSS selector in the target tab; returns refs.", params: { query: { type: "string", description: "Visible text or CSS selector" } } },
+  { name: "browser_screenshot", kind: "read", description: "PNG screenshot of the visible area of the target tab.", params: {} },
+  { name: "browser_navigate", kind: "action", description: "Navigate the target tab to a URL, or go 'back' / 'forward'.", params: { url: { type: "string", description: "Absolute URL, 'back' or 'forward'" } } },
+  { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
+  { name: "browser_type", kind: "action", description: "Replace the value of an input/textarea/select/contenteditable element by ref.", params: { ref, text: { type: "string", description: "Text to set" } } },
+  { name: "browser_press_key", kind: "action", description: "Press a keyboard key in the target tab (trusted input).", params: { key: { type: "string", description: "Key name", enum: KEYS } } },
+  { name: "browser_scroll", kind: "action", description: "Scroll the page up/down, or scroll an element (ref) into view.", params: { direction: { type: "string", description: "up or down", enum: ["up", "down"], optional: true }, ref: { ...ref, optional: true } } },
+  { name: "browser_tab_new", kind: "action", description: "Open a new tab with a URL and make it the target.", params: { url: { type: "string", description: "Absolute URL" } } },
+  { name: "browser_tab_close", kind: "action", description: "Close a tab by id.", params: { tabId: { type: "number", description: "Tab id" } } },
+];
+
+export function toolByName(name: string): ToolSpec | undefined {
+  return TOOLS.find((t) => t.name === name);
+}
+```
+
+- [ ] **Step 8: Verificare typecheck**
+
+Run: `npx tsc --noEmit`
+Expected: nessun output (exit 0).
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add -A && git commit -m "chore: scaffold project and shared protocol"
+```
+
+---
+
+### Task 2: Codec Native Messaging
+
+**Files:**
+- Create: `host/src/native-codec.ts`
+- Test: `test/native-codec.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { NativeDecoder, encodeNative } from "../host/src/native-codec";
+
+describe("native codec", () => {
+  it("encodes with uint32 little-endian length prefix", () => {
+    const frame = encodeNative({ a: "è" });
+    const body = Buffer.from(JSON.stringify({ a: "è" }), "utf8");
+    expect(frame.readUInt32LE(0)).toBe(body.length);
+    expect(frame.subarray(4).equals(body)).toBe(true);
+  });
+
+  it("decodes frames split across chunks and multiple frames per chunk", () => {
+    const all = Buffer.concat([encodeNative({ n: 1 }), encodeNative({ n: 2 })]);
+    const dec = new NativeDecoder();
+    expect(dec.push(all.subarray(0, 3))).toEqual([]);
+    expect(dec.push(all.subarray(3, 10))).toEqual([]);
+    expect(dec.push(all.subarray(10))).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/native-codec.test.ts`
+Expected: FAIL (modulo `native-codec` non trovato).
+
+- [ ] **Step 3: Implementazione**
+
+```ts
+export function encodeNative(msg: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(msg), "utf8");
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(body.length, 0);
+  return Buffer.concat([header, body]);
+}
+
+export class NativeDecoder {
+  private buf = Buffer.alloc(0);
+
+  push(chunk: Buffer): unknown[] {
+    this.buf = Buffer.concat([this.buf, chunk]);
+    const out: unknown[] = [];
+    while (this.buf.length >= 4) {
+      const len = this.buf.readUInt32LE(0);
+      if (this.buf.length < 4 + len) break;
+      out.push(JSON.parse(this.buf.subarray(4, 4 + len).toString("utf8")));
+      this.buf = this.buf.subarray(4 + len);
+    }
+    return out;
+  }
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/native-codec.test.ts`
+Expected: PASS (2 test).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): native messaging codec"
+```
+
+---
+
+### Task 3: NDJSON e peer JSON-RPC
+
+**Files:**
+- Create: `host/src/ndjson.ts`, `host/src/jsonrpc.ts`
+- Test: `test/jsonrpc.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { PassThrough } from "node:stream";
+import { describe, expect, it } from "vitest";
+import { JsonRpcPeer, RpcError } from "../host/src/jsonrpc";
+import { LineDecoder } from "../host/src/ndjson";
+
+function pair() {
+  const toPeer = new PassThrough();
+  const fromPeer = new PassThrough();
+  const peer = new JsonRpcPeer(toPeer, fromPeer);
+  const sent: any[] = [];
+  const dec = new LineDecoder();
+  fromPeer.on("data", (c) => dec.push(c).forEach((l) => sent.push(JSON.parse(l))));
+  const deliver = (m: object) => toPeer.write(JSON.stringify(m) + "\n");
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  return { peer, sent, deliver, tick };
+}
+
+describe("LineDecoder", () => {
+  it("splits lines across chunks and skips blanks", () => {
+    const d = new LineDecoder();
+    expect(d.push('{"a":1}\n{"b"')).toEqual(['{"a":1}']);
+    expect(d.push(':2}\n\n')).toEqual(['{"b":2}']);
+  });
+});
+
+describe("JsonRpcPeer", () => {
+  it("sends requests and resolves responses", async () => {
+    const { peer, sent, deliver, tick } = pair();
+    const p = peer.request("ping", { x: 1 });
+    await tick();
+    expect(sent[0]).toEqual({ jsonrpc: "2.0", id: 1, method: "ping", params: { x: 1 } });
+    deliver({ jsonrpc: "2.0", id: 1, result: "pong" });
+    await expect(p).resolves.toBe("pong");
+  });
+
+  it("rejects on error responses", async () => {
+    const { peer, deliver } = pair();
+    const p = peer.request("x", {});
+    deliver({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } });
+    await expect(p).rejects.toThrow("boom");
+  });
+
+  it("answers incoming requests and reports method-not-found", async () => {
+    const { peer, sent, deliver, tick } = pair();
+    peer.onRequest = async (method) => {
+      if (method === "add") return 3;
+      throw new RpcError(-32601, "nope");
+    };
+    deliver({ jsonrpc: "2.0", id: 7, method: "add", params: {} });
+    deliver({ jsonrpc: "2.0", id: 8, method: "other", params: {} });
+    await tick();
+    expect(sent).toContainEqual({ jsonrpc: "2.0", id: 7, result: 3 });
+    expect(sent).toContainEqual({ jsonrpc: "2.0", id: 8, error: { code: -32601, message: "nope" } });
+  });
+
+  it("dispatches notifications and rejects pending on close", async () => {
+    const { peer, deliver, tick } = pair();
+    const got: unknown[] = [];
+    peer.onNotification = (m, p) => got.push([m, p]);
+    deliver({ jsonrpc: "2.0", method: "note", params: { a: 1 } });
+    await tick();
+    expect(got).toEqual([["note", { a: 1 }]]);
+    const p = peer.request("never", {});
+    peer.close(new Error("closed"));
+    await expect(p).rejects.toThrow("closed");
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/jsonrpc.test.ts`
+Expected: FAIL (moduli non trovati).
+
+- [ ] **Step 3: Implementare `host/src/ndjson.ts`**
+
+```ts
+export class LineDecoder {
+  private buf = "";
+
+  push(chunk: Buffer | string): string[] {
+    this.buf += chunk.toString();
+    const lines = this.buf.split("\n");
+    this.buf = lines.pop() ?? "";
+    return lines.filter((l) => l.trim().length > 0);
+  }
+}
+
+export function encodeLine(msg: unknown): string {
+  return JSON.stringify(msg) + "\n";
+}
+```
+
+- [ ] **Step 4: Implementare `host/src/jsonrpc.ts`**
+
+```ts
+import type { Readable, Writable } from "node:stream";
+import { LineDecoder, encodeLine } from "./ndjson";
+
+export class RpcError extends Error {
+  constructor(public code: number, message: string) {
+    super(message);
+  }
+}
+
+type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
+
+export class JsonRpcPeer {
+  onRequest: (method: string, params: unknown) => Promise<unknown> = async (method) => {
+    throw new RpcError(-32601, `Method not found: ${method}`);
+  };
+  onNotification: (method: string, params: unknown) => void = () => {};
+
+  private nextId = 1;
+  private pending = new Map<number, Pending>();
+  private decoder = new LineDecoder();
+
+  constructor(input: Readable, private output: Writable) {
+    input.on("data", (chunk: Buffer) => this.handleChunk(chunk));
+  }
+
+  request<T = unknown>(method: string, params: unknown): Promise<T> {
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.write({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  notify(method: string, params: unknown): void {
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+
+  close(err: Error): void {
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
+  }
+
+  private write(msg: unknown): void {
+    if (this.output.writable) this.output.write(encodeLine(msg));
+  }
+
+  private handleChunk(chunk: Buffer): void {
+    for (const line of this.decoder.push(chunk)) {
+      let msg: any;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (typeof msg.method === "string" && msg.id !== undefined) {
+        this.onRequest(msg.method, msg.params).then(
+          (result) => this.write({ jsonrpc: "2.0", id: msg.id, result }),
+          (e: unknown) =>
+            this.write({
+              jsonrpc: "2.0",
+              id: msg.id,
+              error: { code: e instanceof RpcError ? e.code : -32603, message: e instanceof Error ? e.message : String(e) },
+            }),
+        );
+      } else if (typeof msg.method === "string") {
+        this.onNotification(msg.method, msg.params);
+      } else if (msg.id !== undefined) {
+        const p = this.pending.get(msg.id);
+        if (!p) continue;
+        this.pending.delete(msg.id);
+        if (msg.error) p.reject(new RpcError(msg.error.code, msg.error.message));
+        else p.resolve(msg.result);
+      }
+    }
+  }
+}
+```
+
+- [ ] **Step 5: Verificare che passi**
+
+Run: `npx vitest run test/jsonrpc.test.ts`
+Expected: PASS (5 test).
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): ndjson and JSON-RPC peer"
+```
+
+---
+### Task 4: Percorsi e IPC locale autenticato
+
+**Files:**
+- Create: `host/src/paths.ts`, `host/src/ipc-server.ts`, `host/src/ipc-client.ts`
+- Test: `test/ipc.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type net from "node:net";
+import { afterEach, describe, expect, it } from "vitest";
+import { HubClient, NOT_CONNECTED } from "../host/src/ipc-client";
+import { startIpcServer } from "../host/src/ipc-server";
+import { socketPath } from "../host/src/paths";
+
+let server: net.Server | undefined;
+const tmpSock = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "cib-")), "hub.sock");
+
+afterEach(() => server?.close());
+
+describe("socketPath", () => {
+  it("uses a named pipe on Windows and a file elsewhere", () => {
+    expect(socketPath("win32", "C:\\Users\\a", "a")).toBe("\\\\.\\pipe\\copilot-in-browser-a");
+    expect(socketPath("linux", "/home/a", "a")).toBe("/home/a/.copilot-in-browser/hub.sock");
+  });
+});
+
+describe("IPC", () => {
+  it("forwards tool calls after token auth", async () => {
+    const p = tmpSock();
+    server = await startIpcServer({
+      path: p,
+      token: "secret",
+      onToolCall: async (name, args) => ({ ok: true, content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }] }),
+    });
+    const client = new HubClient(p, "secret");
+    const r = await client.call("browser_tabs_list", { a: 1 });
+    expect(r).toEqual({ ok: true, content: [{ type: "text", text: 'browser_tabs_list:{"a":1}' }] });
+    client.close();
+  });
+
+  it("rejects a wrong token", async () => {
+    const p = tmpSock();
+    server = await startIpcServer({ path: p, token: "secret", onToolCall: async () => ({ ok: true, content: [] }) });
+    const r = await new HubClient(p, "wrong").call("browser_tabs_list", {});
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toContain("invalid token");
+  });
+
+  it("reports not connected when no hub is listening", async () => {
+    const r = await new HubClient(tmpSock(), "secret").call("browser_tabs_list", {});
+    expect(r).toEqual({ ok: false, error: expect.stringContaining(NOT_CONNECTED) });
+  });
+
+  it("converts handler exceptions into tool errors", async () => {
+    const p = tmpSock();
+    server = await startIpcServer({ path: p, token: "t", onToolCall: async () => { throw new Error("kaboom"); } });
+    const client = new HubClient(p, "t");
+    expect(await client.call("x", {})).toEqual({ ok: false, error: "kaboom" });
+    client.close();
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/ipc.test.ts`
+Expected: FAIL (moduli non trovati).
+
+- [ ] **Step 3: Implementare `host/src/paths.ts`**
+
+```ts
+import os from "node:os";
+import path from "node:path";
+
+export function appDir(home = os.homedir()): string {
+  return path.join(home, ".copilot-in-browser");
+}
+
+export function socketPath(platform: NodeJS.Platform = process.platform, home = os.homedir(), user = os.userInfo().username): string {
+  if (platform === "win32") return `\\\\.\\pipe\\copilot-in-browser-${user}`;
+  return path.posix.join(home, ".copilot-in-browser", "hub.sock");
+}
+
+export const tokenPath = (home = os.homedir()) => path.join(appDir(home), "token");
+export const configPath = (home = os.homedir()) => path.join(appDir(home), "config.json");
+export const logPath = (home = os.homedir()) => path.join(appDir(home), "hub.log");
+```
+
+- [ ] **Step 4: Implementare `host/src/ipc-server.ts`**
+
+```ts
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import type { IpcClientMsg, IpcServerMsg, ToolResult } from "../../shared/protocol";
+import { LineDecoder, encodeLine } from "./ndjson";
+
+export type ToolHandler = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+
+function tokenMatches(given: unknown, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export async function startIpcServer(opts: { path: string; token: string; onToolCall: ToolHandler }): Promise<net.Server> {
+  const isPipe = process.platform === "win32";
+  if (!isPipe) fs.rmSync(opts.path, { force: true });
+
+  const server = net.createServer((sock) => {
+    let authed = false;
+    const decoder = new LineDecoder();
+    const send = (m: IpcServerMsg) => {
+      if (!sock.destroyed) sock.write(encodeLine(m));
+    };
+    sock.on("error", () => {});
+    sock.on("data", (chunk) => {
+      for (const line of decoder.push(chunk)) {
+        let msg: IpcClientMsg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          sock.destroy();
+          return;
+        }
+        if (!authed) {
+          if (msg.type === "auth" && tokenMatches(msg.token, opts.token)) {
+            authed = true;
+            send({ type: "auth.ok" });
+            continue;
+          }
+          send({ type: "auth.error", message: "invalid token" });
+          sock.end();
+          return;
+        }
+        if (msg.type === "tool.call") {
+          const { id, name, args } = msg;
+          opts
+            .onToolCall(name, args ?? {})
+            .catch((e: unknown): ToolResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+            .then((result) => send({ type: "tool.result", id, result }));
+        }
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(opts.path, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  if (!isPipe) fs.chmodSync(opts.path, 0o600);
+  return server;
+}
+```
+
+- [ ] **Step 5: Implementare `host/src/ipc-client.ts`**
+
+```ts
+import net from "node:net";
+import type { IpcServerMsg, ToolResult } from "../../shared/protocol";
+import { LineDecoder, encodeLine } from "./ndjson";
+
+export const NOT_CONNECTED = "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva.";
+const CALL_TIMEOUT_MS = 120_000;
+
+export class HubClient {
+  private sock?: net.Socket;
+  private nextId = 1;
+  private pending = new Map<number, (r: ToolResult) => void>();
+
+  constructor(private path: string, private token: string) {}
+
+  async call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    let sock: net.Socket;
+    try {
+      sock = await this.connect();
+    } catch (e) {
+      return { ok: false, error: `${NOT_CONNECTED} (${e instanceof Error ? e.message : String(e)})` };
+    }
+    const id = this.nextId++;
+    return new Promise<ToolResult>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, error: "Timeout: il browser non ha risposto." });
+      }, CALL_TIMEOUT_MS);
+      this.pending.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      sock.write(encodeLine({ type: "tool.call", id, name, args }));
+    });
+  }
+
+  close(): void {
+    this.sock?.destroy();
+  }
+
+  private connect(): Promise<net.Socket> {
+    if (this.sock && !this.sock.destroyed) return Promise.resolve(this.sock);
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection(this.path);
+      const decoder = new LineDecoder();
+      let authed = false;
+      sock.on("error", (e) => {
+        if (!authed) reject(e);
+      });
+      sock.on("connect", () => sock.write(encodeLine({ type: "auth", token: this.token })));
+      sock.on("data", (chunk) => {
+        for (const line of decoder.push(chunk)) {
+          const msg = JSON.parse(line) as IpcServerMsg;
+          if (msg.type === "auth.ok") {
+            authed = true;
+            this.sock = sock;
+            resolve(sock);
+          } else if (msg.type === "auth.error") {
+            reject(new Error(msg.message));
+          } else if (msg.type === "tool.result") {
+            this.pending.get(msg.id)?.(msg.result);
+            this.pending.delete(msg.id);
+          }
+        }
+      });
+      sock.on("close", () => {
+        if (this.sock === sock) this.sock = undefined;
+        for (const r of this.pending.values()) r({ ok: false, error: "Connessione al browser persa." });
+        this.pending.clear();
+        if (!authed) reject(new Error("connection closed"));
+      });
+    });
+  }
+}
+```
+
+- [ ] **Step 6: Verificare che passi**
+
+Run: `npx vitest run test/ipc.test.ts`
+Expected: PASS (5 test).
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): token-authenticated local IPC"
+```
+
+---
+
+### Task 5: Sessione ACP (`copilot --acp`)
+
+**Files:**
+- Create: `host/src/acp-session.ts`
+- Test: `test/acp-session.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { describe, expect, it, vi } from "vitest";
+import { AcpSession } from "../host/src/acp-session";
+import { LineDecoder } from "../host/src/ndjson";
+
+function fakeAgent() {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), kill: vi.fn() });
+  const received: any[] = [];
+  const dec = new LineDecoder();
+  let promptId: number | undefined;
+  const reply = (m: object) => stdout.write(JSON.stringify(m) + "\n");
+  stdin.on("data", (c) => {
+    for (const line of dec.push(c)) {
+      const msg = JSON.parse(line);
+      received.push(msg);
+      if (msg.method === "initialize") reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+      if (msg.method === "session/new") reply({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1" } });
+      if (msg.method === "session/prompt") {
+        promptId = msg.id;
+        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } } } });
+        reply({ jsonrpc: "2.0", id: 99, method: "session/request_permission", params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } });
+      }
+      if (msg.id === 99 && msg.result) reply({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
+    }
+  });
+  return { proc, received };
+}
+
+describe("AcpSession", () => {
+  it("initializes, creates a session, streams updates and relays permissions", async () => {
+    const { proc, received } = fakeAgent();
+    const spawnFn = vi.fn(() => proc);
+    const updates: unknown[] = [];
+    const onPermission = vi.fn(async () => "allow");
+    const s = new AcpSession("/bin/copilot", { onUpdate: (u) => updates.push(u), onPermission, onExit: vi.fn() }, spawnFn as any);
+
+    await s.start("/tmp");
+    expect(spawnFn).toHaveBeenCalledWith("/bin/copilot", ["--acp", "--allow-tool", "copilot-in-browser"], expect.objectContaining({ cwd: "/tmp" }));
+    expect(received.find((m) => m.method === "session/new").params).toEqual({ cwd: "/tmp", mcpServers: [] });
+
+    const stop = await s.prompt([{ type: "text", text: "hi" }]);
+    expect(stop).toBe("end_turn");
+    expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } }]);
+    expect(onPermission).toHaveBeenCalledWith({ title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] });
+    expect(received.find((m) => m.id === 99).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+  });
+
+  it("returns cancelled outcome when permission is refused", async () => {
+    const { proc, received } = fakeAgent();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp");
+    void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
+    await new Promise((r) => setTimeout(r, 20));
+    expect(received.find((m) => m.id === 99).result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("sends session/cancel and reports unexpected exit", async () => {
+    const { proc, received } = fakeAgent();
+    const onExit = vi.fn();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    await s.start("/tmp");
+    s.cancel();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(received.at(-1)).toEqual({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } });
+    proc.emit("exit", 1);
+    expect(onExit).toHaveBeenCalledWith(1);
+  });
+
+  it("rejects prompt without a session", async () => {
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} });
+    await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/acp-session.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 3: Implementazione**
+
+```ts
+import { spawn, type SpawnOptions } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
+import { MCP_SERVER_NAME } from "../../shared/constants";
+import type { PermissionOption, PromptBlock, SessionUpdate } from "../../shared/protocol";
+import { JsonRpcPeer, RpcError } from "./jsonrpc";
+
+export interface AcpEvents {
+  onUpdate(update: SessionUpdate): void;
+  onPermission(req: { title: string; options: PermissionOption[] }): Promise<string | null>;
+  onExit(code: number | null): void;
+}
+
+export interface ChildLike {
+  stdin: Writable | null;
+  stdout: Readable | null;
+  on(event: "exit", cb: (code: number | null) => void): unknown;
+  on(event: "error", cb: (err: Error) => void): unknown;
+  kill(): unknown;
+}
+
+export type SpawnLike = (cmd: string, args: string[], opts: SpawnOptions) => ChildLike;
+
+export class AcpSession {
+  private proc?: ChildLike;
+  private peer?: JsonRpcPeer;
+  private sessionId?: string;
+
+  constructor(
+    private copilotPath: string,
+    private events: AcpEvents,
+    private spawnFn: SpawnLike = spawn as unknown as SpawnLike,
+  ) {}
+
+  async start(cwd: string): Promise<void> {
+    this.stop();
+    const isWin = process.platform === "win32";
+    const cmd = isWin ? `"${this.copilotPath}"` : this.copilotPath;
+    // Our browser tools enforce their own permissions, so Copilot must not ask again for them.
+    const proc = this.spawnFn(cmd, ["--acp", "--allow-tool", MCP_SERVER_NAME], { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env, shell: isWin });
+    this.proc = proc;
+    const peer = new JsonRpcPeer(proc.stdout!, proc.stdin!);
+    this.peer = peer;
+
+    peer.onNotification = (method, params: any) => {
+      if (method === "session/update" && params?.sessionId === this.sessionId) this.events.onUpdate(params.update);
+    };
+    peer.onRequest = async (method, params: any) => {
+      if (method === "session/request_permission") {
+        const optionId = await this.events.onPermission({
+          title: params?.toolCall?.title ?? "Richiesta di permesso",
+          options: params?.options ?? [],
+        });
+        return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };
+      }
+      throw new RpcError(-32601, `Method not supported: ${method}`);
+    };
+    proc.on("error", (err) => peer.close(err));
+    proc.on("exit", (code) => {
+      peer.close(new Error(`copilot terminato (codice ${code})`));
+      if (this.proc === proc) {
+        this.proc = undefined;
+        this.sessionId = undefined;
+        this.events.onExit(code);
+      }
+    });
+
+    await peer.request("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    });
+    const res = await peer.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [] });
+    this.sessionId = res.sessionId;
+  }
+
+  async prompt(blocks: PromptBlock[]): Promise<string> {
+    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    const res = await this.peer.request<{ stopReason: string }>("session/prompt", { sessionId: this.sessionId, prompt: blocks });
+    return res.stopReason;
+  }
+
+  cancel(): void {
+    if (this.peer && this.sessionId) this.peer.notify("session/cancel", { sessionId: this.sessionId });
+  }
+
+  stop(): void {
+    const p = this.proc;
+    this.proc = undefined;
+    this.sessionId = undefined;
+    p?.kill();
+  }
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/acp-session.test.ts`
+Expected: PASS (4 test).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): ACP session wrapper for copilot --acp"
+```
+
+---
+
+### Task 6: Hub (logica + entry Native Messaging)
+
+**Files:**
+- Create: `host/src/hub-core.ts`, `host/src/hub.ts`
+- Test: `test/hub-core.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+import type { AcpEvents } from "../host/src/acp-session";
+import { Hub, type SessionLike } from "../host/src/hub-core";
+import type { HubToExt } from "../shared/protocol";
+
+function setup(overrides: Partial<SessionLike> = {}) {
+  const sent: HubToExt[] = [];
+  let events!: AcpEvents;
+  const session: SessionLike = {
+    start: vi.fn(async () => {}),
+    prompt: vi.fn(async () => "end_turn"),
+    cancel: vi.fn(),
+    stop: vi.fn(),
+    ...overrides,
+  };
+  const hub = new Hub((m) => sent.push(m), (e) => ((events = e), session), "/home/u");
+  return { hub, sent, session, events: () => events };
+}
+
+describe("Hub", () => {
+  it("starts a session in the default cwd and reports status", async () => {
+    const { hub, sent, session } = setup();
+    await hub.handle({ type: "session.start", cwd: "  " });
+    expect(session.start).toHaveBeenCalledWith("/home/u");
+    expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
+  });
+
+  it("explains a missing copilot binary", async () => {
+    const { hub, sent } = setup({ start: vi.fn(async () => { throw new Error("spawn copilot ENOENT"); }) });
+    await hub.handle({ type: "session.start" });
+    expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("non trovato") });
+  });
+
+  it("explains missing authentication", async () => {
+    const { hub, sent } = setup({ start: vi.fn(async () => { throw new Error("Authentication required"); }) });
+    await hub.handle({ type: "session.start" });
+    expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("copilot login") });
+  });
+
+  it("reports prompt completion and errors", async () => {
+    const { hub, sent, session } = setup();
+    await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "hi" }] });
+    expect(sent.at(-1)).toEqual({ type: "prompt.done", stopReason: "end_turn" });
+    (session.prompt as any).mockRejectedValueOnce(new Error("bad"));
+    await hub.handle({ type: "prompt", blocks: [] });
+    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "bad" });
+  });
+
+  it("round-trips tool calls through the extension", async () => {
+    const { hub, sent } = setup();
+    const p = hub.callTool("browser_click", { ref: "e1" });
+    const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
+    expect(call).toMatchObject({ type: "tool.call", name: "browser_click", args: { ref: "e1" } });
+    await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
+    await expect(p).resolves.toEqual({ ok: true, content: [] });
+  });
+
+  it("round-trips ACP permission requests", async () => {
+    const { hub, sent, events } = setup();
+    const p = events().onPermission({ title: "Run ls", options: [] });
+    const req = sent.at(-1) as Extract<HubToExt, { type: "permission.request" }>;
+    expect(req).toMatchObject({ type: "permission.request", title: "Run ls" });
+    await hub.handle({ type: "permission.reply", requestId: req.requestId, optionId: "allow" });
+    await expect(p).resolves.toBe("allow");
+  });
+
+  it("fails pending tool calls on shutdown", async () => {
+    const { hub, session } = setup();
+    const p = hub.callTool("browser_tabs_list", {});
+    hub.shutdown();
+    await expect(p).resolves.toEqual({ ok: false, error: "Hub terminato" });
+    expect(session.stop).toHaveBeenCalled();
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/hub-core.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 3: Implementare `host/src/hub-core.ts`**
+
+```ts
+import type { ExtToHub, HubToExt, PromptBlock, ToolResult } from "../../shared/protocol";
+import type { AcpEvents } from "./acp-session";
+
+export interface SessionLike {
+  start(cwd: string): Promise<void>;
+  prompt(blocks: PromptBlock[]): Promise<string>;
+  cancel(): void;
+  stop(): void;
+}
+
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function describeStartError(e: unknown): string {
+  const m = errMsg(e);
+  if (/ENOENT/.test(m)) return "Copilot CLI non trovato. Reinstalla l'host con `npm run install-host`.";
+  if (/auth|login|unauthori/i.test(m)) return "Copilot non autenticato: esegui `copilot login` nel terminale.";
+  return m;
+}
+
+export class Hub {
+  private session: SessionLike;
+  private pendingTools = new Map<string, (r: ToolResult) => void>();
+  private pendingPerms = new Map<number, (optionId: string | null) => void>();
+  private seq = 0;
+
+  constructor(
+    private send: (m: HubToExt) => void,
+    makeSession: (events: AcpEvents) => SessionLike,
+    private defaultCwd: string,
+  ) {
+    this.session = makeSession({
+      onUpdate: (update) => this.send({ type: "session.update", update }),
+      onPermission: ({ title, options }) =>
+        new Promise((resolve) => {
+          const requestId = ++this.seq;
+          this.pendingPerms.set(requestId, resolve);
+          this.send({ type: "permission.request", requestId, title, options });
+        }),
+      onExit: (code) => this.send({ type: "status", copilot: "exited", message: `copilot terminato (codice ${code})` }),
+    });
+  }
+
+  async handle(msg: ExtToHub): Promise<void> {
+    switch (msg.type) {
+      case "session.start":
+        this.send({ type: "status", copilot: "starting" });
+        try {
+          await this.session.start(msg.cwd?.trim() || this.defaultCwd);
+          this.send({ type: "status", copilot: "ready" });
+        } catch (e) {
+          this.send({ type: "status", copilot: "error", message: describeStartError(e) });
+        }
+        break;
+      case "prompt":
+        try {
+          this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
+        } catch (e) {
+          this.send({ type: "prompt.error", message: errMsg(e) });
+        }
+        break;
+      case "cancel":
+        this.session.cancel();
+        break;
+      case "permission.reply":
+        this.pendingPerms.get(msg.requestId)?.(msg.optionId);
+        this.pendingPerms.delete(msg.requestId);
+        break;
+      case "tool.result":
+        this.pendingTools.get(msg.callId)?.(msg.result);
+        this.pendingTools.delete(msg.callId);
+        break;
+    }
+  }
+
+  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const callId = `t${++this.seq}`;
+    return new Promise((resolve) => {
+      this.pendingTools.set(callId, resolve);
+      this.send({ type: "tool.call", callId, name, args });
+    });
+  }
+
+  shutdown(): void {
+    this.session.stop();
+    for (const r of this.pendingTools.values()) r({ ok: false, error: "Hub terminato" });
+    for (const r of this.pendingPerms.values()) r(null);
+    this.pendingTools.clear();
+    this.pendingPerms.clear();
+  }
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/hub-core.test.ts`
+Expected: PASS (7 test).
+
+- [ ] **Step 5: Implementare entry `host/src/hub.ts`** (stdout è riservato al protocollo Native Messaging: mai `console.log`)
+
+```ts
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { ExtToHub, HubToExt } from "../../shared/protocol";
+import { AcpSession } from "./acp-session";
+import { Hub } from "./hub-core";
+import { startIpcServer } from "./ipc-server";
+import { NativeDecoder, encodeNative } from "./native-codec";
+import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
+
+// Chrome rejects host→browser messages larger than 1 MB.
+const MAX_NATIVE_MESSAGE = 1_000_000;
+
+function log(...parts: unknown[]): void {
+  try {
+    fs.appendFileSync(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
+  } catch {
+    /* logging must never crash the host */
+  }
+}
+
+function send(msg: HubToExt): void {
+  let frame = encodeNative(msg);
+  if (frame.length > MAX_NATIVE_MESSAGE) {
+    frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: "Aggiornamento troppo grande per il browser: omesso." } });
+  }
+  process.stdout.write(frame);
+}
+
+async function main(): Promise<void> {
+  fs.mkdirSync(appDir(), { recursive: true });
+  // Chrome starts hosts with a minimal PATH; copilot may be a node script.
+  process.env.PATH = [path.dirname(process.execPath), process.env.PATH ?? ""].join(path.delimiter);
+
+  let copilotPath = "copilot";
+  let token = "";
+  try {
+    copilotPath = JSON.parse(fs.readFileSync(configPath(), "utf8")).copilotPath ?? copilotPath;
+    token = fs.readFileSync(tokenPath(), "utf8").trim();
+  } catch (e) {
+    log("config error", e);
+  }
+
+  const hub = new Hub(send, (events) => new AcpSession(copilotPath, events), os.homedir());
+
+  if (token) {
+    try {
+      await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => hub.callTool(n, a) });
+    } catch (e) {
+      log("ipc error", e);
+    }
+  }
+
+  const decoder = new NativeDecoder();
+  process.stdin.on("data", (chunk: Buffer) => {
+    for (const msg of decoder.push(chunk)) hub.handle(msg as ExtToHub).catch((e) => log("handle error", e));
+  });
+  process.stdin.on("end", () => {
+    hub.shutdown();
+    process.exit(0);
+  });
+
+  send({ type: "status", copilot: "idle" });
+  log("hub started");
+}
+
+main().catch((e) => {
+  log("fatal", e);
+  process.exit(1);
+});
+```
+
+- [ ] **Step 6: Typecheck**
+
+Run: `npx tsc --noEmit`
+Expected: exit 0.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): hub core and native messaging entry"
+```
+
+---
+### Task 7: Server MCP `browser-mcp`
+
+**Files:**
+- Create: `host/src/mcp-helpers.ts`, `host/src/browser-mcp.ts`
+- Test: `test/mcp-helpers.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { toMcpResult, zodShape } from "../host/src/mcp-helpers";
+import { toolByName } from "../shared/tools";
+
+describe("zodShape", () => {
+  it("builds required string params", () => {
+    const schema = z.object(zodShape(toolByName("browser_type")!));
+    expect(schema.parse({ ref: "e1", text: "ciao" })).toEqual({ ref: "e1", text: "ciao" });
+    expect(() => schema.parse({ ref: "e1" })).toThrow();
+  });
+
+  it("builds numbers, enums and optionals", () => {
+    expect(z.object(zodShape(toolByName("browser_tab_select")!)).parse({ tabId: 3 })).toEqual({ tabId: 3 });
+    const scroll = z.object(zodShape(toolByName("browser_scroll")!));
+    expect(scroll.parse({})).toEqual({});
+    expect(() => scroll.parse({ direction: "left" })).toThrow();
+  });
+});
+
+describe("toMcpResult", () => {
+  it("maps success and error results", () => {
+    expect(toMcpResult({ ok: true, content: [{ type: "text", text: "x" }] })).toEqual({ content: [{ type: "text", text: "x" }] });
+    expect(toMcpResult({ ok: false, error: "no" })).toEqual({ content: [{ type: "text", text: "no" }], isError: true });
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/mcp-helpers.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 3: Implementare `host/src/mcp-helpers.ts`**
+
+```ts
+import { z } from "zod";
+import type { ToolContent, ToolResult } from "../../shared/protocol";
+import type { ToolSpec } from "../../shared/tools";
+
+export function zodShape(spec: ToolSpec): Record<string, z.ZodTypeAny> {
+  const shape: Record<string, z.ZodTypeAny> = {};
+  for (const [key, p] of Object.entries(spec.params)) {
+    let s: z.ZodTypeAny = p.enum ? z.enum(p.enum as [string, ...string[]]) : p.type === "number" ? z.number() : z.string();
+    s = s.describe(p.description);
+    if (p.optional) s = s.optional();
+    shape[key] = s;
+  }
+  return shape;
+}
+
+export function toMcpResult(r: ToolResult): { content: ToolContent[]; isError?: true } {
+  return r.ok ? { content: r.content } : { content: [{ type: "text", text: r.error }], isError: true };
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/mcp-helpers.test.ts`
+Expected: PASS (3 test).
+
+- [ ] **Step 5: Implementare entry `host/src/browser-mcp.ts`**
+
+```ts
+import fs from "node:fs";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { MCP_SERVER_NAME } from "../../shared/constants";
+import { TOOLS } from "../../shared/tools";
+import { HubClient } from "./ipc-client";
+import { toMcpResult, zodShape } from "./mcp-helpers";
+import { socketPath, tokenPath } from "./paths";
+
+let token = "";
+try {
+  token = fs.readFileSync(tokenPath(), "utf8").trim();
+} catch {
+  /* reported per call below */
+}
+
+const client = new HubClient(socketPath(), token);
+const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" });
+
+for (const spec of TOOLS) {
+  server.registerTool(spec.name, { description: spec.description, inputSchema: zodShape(spec) }, async (args) => {
+    if (!token) return toMcpResult({ ok: false, error: "Token mancante: esegui `npm run install-host`." });
+    return toMcpResult(await client.call(spec.name, args as Record<string, unknown>));
+  });
+}
+
+await server.connect(new StdioServerTransport());
+```
+
+- [ ] **Step 6: Build e smoke test del server MCP**
+
+Run:
+```bash
+npx esbuild host/src/browser-mcp.ts --bundle --platform=node --format=esm --outfile=/tmp/cib-mcp.mjs \
+  --banner:js="import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
+&& printf '%s\n' \
+ '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+ '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+ '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | timeout 5 node /tmp/cib-mcp.mjs | grep -o '"browser_[a-z_]*"' | sort -u | wc -l
+```
+Expected: `13`. (Si builda solo l'entry MCP perché gli entry dell'estensione arrivano nel Task 11; la build completa con `scripts/build.mjs` è verificata nel Task 13.)
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): browser MCP server forwarding to hub"
+```
+
+---
+
+### Task 8: Installer (Native Messaging + MCP config)
+
+**Files:**
+- Create: `host/src/install-lib.ts`, `host/src/install.ts`
+- Test: `test/install-lib.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest } from "../host/src/install-lib";
+
+describe("install-lib", () => {
+  it("builds the native messaging manifest", () => {
+    expect(nativeManifest("/x/hub.sh", "abcdefghijklmnopabcdefghijklmnop")).toEqual({
+      name: "com.github.copilot_in_browser",
+      description: "Copilot in Browser native host",
+      path: "/x/hub.sh",
+      type: "stdio",
+      allowed_origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"],
+    });
+  });
+
+  it("lists per-browser manifest dirs on linux and mac, none on windows", () => {
+    expect(manifestDirs("linux", "/home/u")).toContain("/home/u/.config/google-chrome/NativeMessagingHosts");
+    expect(manifestDirs("darwin", "/Users/u")).toContain("/Users/u/Library/Application Support/Google/Chrome/NativeMessagingHosts");
+    expect(manifestDirs("win32", "C:\\Users\\u")).toEqual([]);
+    expect(WINDOWS_REGISTRY_KEYS[0]).toBe("HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.github.copilot_in_browser");
+  });
+
+  it("creates launchers that pin the absolute node path", () => {
+    expect(launcherScript("linux", "/n/node", "/d/hub.js")).toEqual({ fileName: "hub.sh", content: '#!/bin/sh\nexec "/n/node" "/d/hub.js" "$@"\n' });
+    expect(launcherScript("win32", "C:\\n\\node.exe", "C:\\d\\hub.js")).toEqual({ fileName: "hub.bat", content: '@echo off\r\n"C:\\n\\node.exe" "C:\\d\\hub.js" %*\r\n' });
+  });
+
+  it("merges the MCP server entry without touching others", () => {
+    const merged = JSON.parse(mergeMcpConfig('{"mcpServers":{"other":{"type":"http","url":"u"}}}', { command: "/n/node", args: ["/d/browser-mcp.js"] }));
+    expect(merged.mcpServers.other).toEqual({ type: "http", url: "u" });
+    expect(merged.mcpServers["copilot-in-browser"]).toEqual({ type: "local", command: "/n/node", args: ["/d/browser-mcp.js"], tools: ["*"] });
+    expect(JSON.parse(mergeMcpConfig(undefined, { command: "n", args: [] })).mcpServers["copilot-in-browser"].command).toBe("n");
+  });
+
+  it("validates extension ids", () => {
+    expect(isValidExtensionId("abcdefghijklmnopabcdefghijklmnop")).toBe(true);
+    expect(isValidExtensionId("xyz")).toBe(false);
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/install-lib.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 3: Implementare `host/src/install-lib.ts`**
+
+```ts
+import path from "node:path";
+import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
+
+export function nativeManifest(launcherPath: string, extensionId: string) {
+  return {
+    name: HOST_NAME,
+    description: "Copilot in Browser native host",
+    path: launcherPath,
+    type: "stdio",
+    allowed_origins: [`chrome-extension://${extensionId}/`],
+  };
+}
+
+export function manifestDirs(platform: NodeJS.Platform, home: string): string[] {
+  if (platform === "linux") {
+    return ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, ".config", b, "NativeMessagingHosts"));
+  }
+  if (platform === "darwin") {
+    return ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"].map((b) => path.posix.join(home, "Library", "Application Support", b, "NativeMessagingHosts"));
+  }
+  return [];
+}
+
+export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"].map(
+  (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
+);
+
+export function launcherScript(platform: NodeJS.Platform, nodePath: string, scriptPath: string): { fileName: string; content: string } {
+  if (platform === "win32") {
+    return { fileName: `${path.win32.basename(scriptPath, ".js")}.bat`, content: `@echo off\r\n"${nodePath}" "${scriptPath}" %*\r\n` };
+  }
+  return { fileName: `${path.posix.basename(scriptPath, ".js")}.sh`, content: `#!/bin/sh\nexec "${nodePath}" "${scriptPath}" "$@"\n` };
+}
+
+export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }): string {
+  const cfg = existing ? JSON.parse(existing) : {};
+  cfg.mcpServers ??= {};
+  cfg.mcpServers[MCP_SERVER_NAME] = { type: "local", command: entry.command, args: entry.args, tools: ["*"] };
+  return JSON.stringify(cfg, null, 2) + "\n";
+}
+
+export function isValidExtensionId(id: string | undefined): id is string {
+  return !!id && /^[a-p]{32}$/.test(id);
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/install-lib.test.ts`
+Expected: PASS (5 test).
+
+- [ ] **Step 5: Implementare entry `host/src/install.ts`**
+
+```ts
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { HOST_NAME } from "../../shared/constants";
+import { WINDOWS_REGISTRY_KEYS, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest } from "./install-lib";
+import { appDir, configPath, tokenPath } from "./paths";
+
+function fail(msg: string): never {
+  console.error(`✖ ${msg}`);
+  process.exit(1);
+}
+
+const argv = process.argv.slice(2);
+const extensionId = argv[argv.indexOf("--extension-id") + 1];
+if (!argv.includes("--extension-id") || !isValidExtensionId(extensionId)) {
+  fail("Uso: npm run install-host -- --extension-id <ID mostrato in chrome://extensions>");
+}
+
+const platform = process.platform;
+const home = os.homedir();
+const dir = appDir(home);
+fs.mkdirSync(dir, { recursive: true });
+
+if (!fs.existsSync(tokenPath(home))) {
+  fs.writeFileSync(tokenPath(home), crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
+}
+
+let copilotPath: string;
+try {
+  copilotPath = execFileSync(platform === "win32" ? "where" : "which", ["copilot"], { encoding: "utf8" }).split(/\r?\n/)[0].trim();
+} catch {
+  fail("Copilot CLI non trovato nel PATH. Installalo e riprova.");
+}
+fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
+
+const distDir = path.dirname(fileURLToPath(import.meta.url));
+const hubJs = path.join(distDir, "hub.js");
+const mcpJs = path.join(distDir, "browser-mcp.js");
+
+const launcher = launcherScript(platform, process.execPath, hubJs);
+const launcherPath = path.join(dir, launcher.fileName);
+fs.writeFileSync(launcherPath, launcher.content, { mode: 0o755 });
+
+const manifest = JSON.stringify(nativeManifest(launcherPath, extensionId), null, 2);
+const registered: string[] = [];
+if (platform === "win32") {
+  const manifestFile = path.join(dir, `${HOST_NAME}.json`);
+  fs.writeFileSync(manifestFile, manifest);
+  for (const key of WINDOWS_REGISTRY_KEYS) {
+    execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
+    registered.push(key);
+  }
+} else {
+  for (const d of manifestDirs(platform, home)) {
+    if (!fs.existsSync(path.dirname(d))) continue;
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, `${HOST_NAME}.json`), manifest);
+    registered.push(d);
+  }
+}
+if (registered.length === 0) fail("Nessun browser Chromium trovato per registrare l'host.");
+
+const mcpFile = path.join(home, ".copilot", "mcp-config.json");
+fs.mkdirSync(path.dirname(mcpFile), { recursive: true });
+const existing = fs.existsSync(mcpFile) ? fs.readFileSync(mcpFile, "utf8") : undefined;
+fs.writeFileSync(mcpFile, mergeMcpConfig(existing, { command: process.execPath, args: [mcpJs] }));
+
+console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
+console.log(`✔ Server MCP aggiunto a ${mcpFile}`);
+console.log("→ Ricarica l'estensione in chrome://extensions e apri il side panel.");
+```
+
+- [ ] **Step 6: Typecheck**
+
+Run: `npx tsc --noEmit`
+Expected: exit 0.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A && git commit -m "feat(host): cross-platform installer"
+```
+
+---
+### Task 9: Motore permessi (estensione)
+
+**Files:**
+- Create: `extension/src/background/permissions.ts`
+- Test: `test/permissions.test.ts`
+
+Regole: *readonly* rifiuta azioni; *ask* chiede sempre (senza "consenti sempre"); *auto* consente sui domini in allowlist (incluso sottodomini) e altrove chiede offrendo "consenti sempre per questo sito". Le pagine interne/Web Store sono sempre bloccate.
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { addToAllowlist, decide, describeAction, hostOf, isBlockedUrl } from "../extension/src/background/permissions";
+
+describe("permissions", () => {
+  it("blocks internal pages and the web store for every tool", () => {
+    for (const u of ["chrome://settings", "chrome-extension://abc/x.html", "https://chromewebstore.google.com/detail/x", "https://chrome.google.com/webstore/x", "edge://flags"]) {
+      expect(isBlockedUrl(u)).toBe(true);
+      expect(decide({ mode: "auto", allowlist: [] }, "read", u).decision).toBe("deny");
+    }
+    expect(isBlockedUrl("https://example.com")).toBe(false);
+  });
+
+  it("always allows reads on normal pages", () => {
+    expect(decide({ mode: "readonly", allowlist: [] }, "read", "https://a.com")).toEqual({ decision: "allow" });
+  });
+
+  it("denies actions in readonly mode", () => {
+    expect(decide({ mode: "readonly", allowlist: ["a.com"] }, "action", "https://a.com").decision).toBe("deny");
+  });
+
+  it("asks in ask mode without offering always-allow", () => {
+    expect(decide({ mode: "ask", allowlist: ["a.com"] }, "action", "https://a.com")).toEqual({ decision: "ask", canAlwaysAllow: false });
+  });
+
+  it("allows allowlisted domains and subdomains in auto mode, asks elsewhere", () => {
+    const s = { mode: "auto" as const, allowlist: ["a.com"] };
+    expect(decide(s, "action", "https://a.com/x")).toEqual({ decision: "allow" });
+    expect(decide(s, "action", "https://mail.a.com")).toEqual({ decision: "allow" });
+    expect(decide(s, "action", "https://evil-a.com")).toEqual({ decision: "ask", canAlwaysAllow: true });
+    expect(decide(s, "action", undefined)).toEqual({ decision: "ask", canAlwaysAllow: false });
+  });
+
+  it("adds hosts to the allowlist once", () => {
+    const s = addToAllowlist({ mode: "auto", allowlist: [] }, "a.com");
+    expect(addToAllowlist(s, "a.com").allowlist).toEqual(["a.com"]);
+  });
+
+  it("describes actions for confirmation cards", () => {
+    expect(hostOf("https://www.x.it/p")).toBe("www.x.it");
+    expect(describeAction("browser_click", { ref: "e3" }, "https://x.it")).toBe("Click su e3 in x.it");
+    expect(describeAction("browser_navigate", { url: "https://y.it" }, "https://y.it")).toBe("Navigare a https://y.it");
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/permissions.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 3: Implementazione**
+
+```ts
+import type { ToolKind } from "../../../shared/tools";
+
+export type Mode = "readonly" | "ask" | "auto";
+
+export interface PermissionState {
+  mode: Mode;
+  allowlist: string[];
+}
+
+export type Decision = { decision: "allow" } | { decision: "deny"; reason: string } | { decision: "ask"; canAlwaysAllow: boolean };
+
+export const DEFAULT_PERMISSIONS: PermissionState = { mode: "ask", allowlist: [] };
+
+export function hostOf(url?: string): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).hostname || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isBlockedUrl(url?: string): boolean {
+  if (!url) return false;
+  return (
+    /^(chrome|chrome-extension|chrome-untrusted|edge|brave|devtools|view-source):/i.test(url) ||
+    /^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/i.test(url)
+  );
+}
+
+function isAllowlisted(host: string, allowlist: string[]): boolean {
+  return allowlist.some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+export function decide(state: PermissionState, kind: ToolKind, url: string | undefined): Decision {
+  if (isBlockedUrl(url)) return { decision: "deny", reason: "Pagina protetta: Copilot non può operare su pagine interne del browser o sul Web Store." };
+  if (kind === "read") return { decision: "allow" };
+  if (state.mode === "readonly") return { decision: "deny", reason: "Modalità sola lettura: le azioni sono disattivate dall'utente." };
+  const host = hostOf(url);
+  if (state.mode === "auto") {
+    if (host && isAllowlisted(host, state.allowlist)) return { decision: "allow" };
+    return { decision: "ask", canAlwaysAllow: !!host };
+  }
+  return { decision: "ask", canAlwaysAllow: false };
+}
+
+export function addToAllowlist(state: PermissionState, host: string): PermissionState {
+  return state.allowlist.includes(host) ? state : { ...state, allowlist: [...state.allowlist, host] };
+}
+
+export function describeAction(name: string, args: Record<string, unknown>, url: string | undefined): string {
+  const host = hostOf(url) ?? "browser";
+  switch (name) {
+    case "browser_click":
+      return `Click su ${args.ref} in ${host}`;
+    case "browser_type":
+      return `Scrivere "${String(args.text).slice(0, 60)}" in ${args.ref} su ${host}`;
+    case "browser_navigate":
+      return `Navigare a ${args.url}`;
+    case "browser_press_key":
+      return `Premere ${args.key} su ${host}`;
+    case "browser_scroll":
+      return `Scorrere la pagina su ${host}`;
+    case "browser_tab_new":
+      return `Aprire una nuova tab: ${args.url}`;
+    case "browser_tab_close":
+      return `Chiudere la tab ${args.tabId} (${host})`;
+    default:
+      return `${name} su ${host}`;
+  }
+}
+```
+
+- [ ] **Step 4: Verificare che passi**
+
+Run: `npx vitest run test/permissions.test.ts`
+Expected: PASS (7 test).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add -A && git commit -m "feat(ext): permission engine"
+```
+
+---
+
+### Task 10: Script iniettati nelle pagine
+
+**Files:**
+- Create: `extension/src/background/page-scripts.ts`, `test/fixtures/form.html`
+- Test: `test/page-scripts.test.ts`
+
+Ogni funzione viene serializzata da `chrome.scripting.executeScript({ func })`: **non può usare import né variabili del modulo**; tutti gli helper sono definiti dentro la funzione.
+
+- [ ] **Step 1: Creare `test/fixtures/form.html`** (usato dai test e dall'e2e manuale)
+
+```html
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><title>Fixture form</title></head>
+<body>
+  <h1>Contatti</h1>
+  <form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Inviato: ' + document.getElementById('name').value;">
+    <label for="name">Nome</label>
+    <input id="name" name="name" placeholder="Il tuo nome">
+    <label>Messaggio <textarea name="msg"></textarea></label>
+    <label><input type="checkbox" name="news" checked> Newsletter</label>
+    <input type="password" name="pw" value="segreto">
+    <select name="tipo"><option value="a">A</option><option value="b">B</option></select>
+    <button type="submit">Invia</button>
+  </form>
+  <p id="out"></p>
+  <a href="https://example.com/">Esempio</a>
+  <button hidden>Nascosto</button>
+</body>
+</html>
+```
+
+- [ ] **Step 2: Test che fallisce**
+
+```ts
+// @vitest-environment happy-dom
+import fs from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clickRef, findElements, getPageText, readPage, scrollPage, typeRef } from "../extension/src/background/page-scripts";
+
+beforeEach(() => {
+  const html = fs.readFileSync("test/fixtures/form.html", "utf8");
+  document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/i, "").replace(/<\/html>\s*$/i, "");
+});
+
+describe("readPage", () => {
+  it("lists headings and visible interactive elements with refs", () => {
+    const out = readPage();
+    expect(out).toContain('h1 "Contatti"');
+    expect(out).toContain('[e1] textbox "Nome"');
+    expect(out).toContain('[e2] textbox "Messaggio"');
+    expect(out).toMatch(/\[e3\] checkbox "Newsletter" checked/);
+    expect(out).toContain('value="••••"');
+    expect(out).not.toContain("segreto");
+    expect(out).toMatch(/\[e\d+\] button "Invia"/);
+    expect(out).toMatch(/\[e\d+\] link "Esempio" -> https:\/\/example.com\//);
+    expect(out).not.toContain("Nascosto");
+  });
+
+  it("renumbers refs on each call", () => {
+    readPage();
+    readPage();
+    expect(document.querySelectorAll('[data-cib-ref="e1"]').length).toBe(1);
+  });
+});
+
+describe("actions", () => {
+  it("types into inputs and fires input/change", () => {
+    readPage();
+    const input = document.getElementById("name") as HTMLInputElement;
+    const onInput = vi.fn();
+    input.addEventListener("input", onInput);
+    expect(typeRef("e1", "Ivan")).toEqual({ ok: true, text: "Testo inserito in e1." });
+    expect(input.value).toBe("Ivan");
+    expect(onInput).toHaveBeenCalled();
+  });
+
+  it("clicks elements by ref", () => {
+    readPage();
+    const onClick = vi.fn();
+    document.getElementById("name")!.addEventListener("click", onClick);
+    expect(clickRef("e1").ok).toBe(true);
+    expect(onClick).toHaveBeenCalled();
+  });
+
+  it("rejects unknown or malformed refs", () => {
+    readPage();
+    expect(clickRef("e999")).toEqual({ ok: false, error: "Elemento e999 non trovato: richiama browser_read_page." });
+    expect(clickRef('e1"]')).toEqual({ ok: false, error: 'Ref non valido: e1"]' });
+    expect(typeRef("x", "a").ok).toBe(false);
+  });
+
+  it("scrolls by direction", () => {
+    expect(scrollPage("down").ok).toBe(true);
+  });
+});
+
+describe("findElements and getPageText", () => {
+  it("finds by text and assigns new refs", () => {
+    const out = findElements("Invia");
+    expect(out).toMatch(/^\[e\d+\] button "Invia"$/);
+  });
+
+  it("finds by CSS selector", () => {
+    expect(findElements("#out")).toMatch(/\[e\d+\] p ""/);
+  });
+
+  it("reports no matches", () => {
+    expect(findElements("zzz-nessuno")).toBe("Nessun elemento trovato per: zzz-nessuno");
+  });
+
+  it("returns page text", () => {
+    const r = getPageText();
+    expect(r.title).toBe("Fixture form");
+    expect(r.text).toContain("Contatti");
+  });
+});
+```
+
+- [ ] **Step 3: Verificare che fallisca**
+
+Run: `npx vitest run test/page-scripts.test.ts`
+Expected: FAIL (modulo non trovato).
+
+- [ ] **Step 4: Implementazione**
+
+```ts
+export type PageResult = { ok: true; text: string } | { ok: false; error: string };
+
+export function readPage(): string {
+  const w = window as unknown as { __cibSeq?: number };
+  document.querySelectorAll("[data-cib-ref]").forEach((e) => e.removeAttribute("data-cib-ref"));
+  w.__cibSeq = 0;
+  const INTERACTIVE =
+    "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[contenteditable=''],[contenteditable=true]";
+  const BUTTON_INPUTS = ["submit", "button", "reset", "image"];
+  const isHidden = (el: Element) => {
+    if (el.closest("[hidden],[aria-hidden=true]")) return true;
+    const s = getComputedStyle(el);
+    return s.display === "none" || s.visibility === "hidden";
+  };
+  const textOf = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const labelOf = (el: Element): string => {
+    const aria = el.getAttribute("aria-label");
+    if (aria) return aria.trim();
+    if (el instanceof HTMLInputElement && BUTTON_INPUTS.includes(el.type)) return el.value;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      const byFor = el.id ? Array.from(document.querySelectorAll("label")).find((l) => l.htmlFor === el.id) : undefined;
+      const lab = byFor ?? el.closest("label");
+      const t = lab ? textOf(lab) : "";
+      if (t) return t;
+      return (el instanceof HTMLSelectElement ? "" : el.placeholder) || el.name || "";
+    }
+    return textOf(el) || el.getAttribute("title") || "";
+  };
+  const roleOf = (el: Element): string => {
+    const r = el.getAttribute("role");
+    if (r) return r;
+    switch (el.tagName) {
+      case "A":
+        return "link";
+      case "BUTTON":
+      case "SUMMARY":
+        return "button";
+      case "SELECT":
+        return "combobox";
+      case "TEXTAREA":
+        return "textbox";
+      case "INPUT": {
+        const t = (el as HTMLInputElement).type;
+        if (t === "checkbox" || t === "radio") return t;
+        return BUTTON_INPUTS.includes(t) ? "button" : "textbox";
+      }
+      default:
+        return "textbox";
+    }
+  };
+
+  const lines = [`Title: ${document.title}`, `URL: ${location.href}`, ""];
+  let count = 0;
+  for (const el of Array.from(document.body.querySelectorAll(`h1,h2,h3,h4,h5,h6,${INTERACTIVE}`))) {
+    if (count >= 500) {
+      lines.push("… (troncato)");
+      break;
+    }
+    if (isHidden(el)) continue;
+    if (/^H[1-6]$/.test(el.tagName)) {
+      lines.push(`${el.tagName.toLowerCase()} "${textOf(el)}"`);
+      continue;
+    }
+    w.__cibSeq = (w.__cibSeq ?? 0) + 1;
+    const ref = `e${w.__cibSeq}`;
+    el.setAttribute("data-cib-ref", ref);
+    count++;
+    let line = `[${ref}] ${roleOf(el)} "${labelOf(el)}"`;
+    if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+      if (el.checked) line += " checked";
+    } else if ((el instanceof HTMLInputElement && !BUTTON_INPUTS.includes(el.type)) || el instanceof HTMLTextAreaElement) {
+      if (el.value) line += el instanceof HTMLInputElement && el.type === "password" ? ' value="••••"' : ` value="${el.value.slice(0, 80)}"`;
+    } else if (el instanceof HTMLSelectElement) {
+      line += ` value="${el.value}"`;
+    } else if (el instanceof HTMLAnchorElement) {
+      line += ` -> ${el.href}`;
+    }
+    if ((el as HTMLInputElement).disabled) line += " disabled";
+    lines.push(line);
+  }
+  return lines.join("\n").slice(0, 30000);
+}
+
+export function getPageText(): { url: string; title: string; text: string } {
+  const body = document.body as HTMLElement;
+  const raw = body.innerText || body.textContent || "";
+  return { url: location.href, title: document.title, text: raw.replace(/\n{3,}/g, "\n\n").trim().slice(0, 20000) };
+}
+
+export function findElements(query: string): string {
+  const w = window as unknown as { __cibSeq?: number };
+  const textOf = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  let matches: Element[] = [];
+  try {
+    matches = Array.from(document.querySelectorAll(query));
+  } catch {
+    /* not a CSS selector: fall back to text search */
+  }
+  if (matches.length === 0) {
+    const q = query.toLowerCase();
+    matches = Array.from(document.body.querySelectorAll("*")).filter(
+      (el) =>
+        !["SCRIPT", "STYLE", "NOSCRIPT"].includes(el.tagName) &&
+        textOf(el).toLowerCase().includes(q) &&
+        !Array.from(el.children).some((c) => textOf(c).toLowerCase().includes(q)),
+    );
+  }
+  if (matches.length === 0) return `Nessun elemento trovato per: ${query}`;
+  return matches
+    .slice(0, 20)
+    .map((el) => {
+      let ref = el.getAttribute("data-cib-ref");
+      if (!ref) {
+        w.__cibSeq = (w.__cibSeq ?? 0) + 1;
+        ref = `e${w.__cibSeq}`;
+        el.setAttribute("data-cib-ref", ref);
+      }
+      return `[${ref}] ${el.tagName.toLowerCase()} "${textOf(el).slice(0, 80)}"`;
+    })
+    .join("\n");
+}
+
+export function clickRef(ref: string): PageResult {
+  if (!/^e\d+$/.test(ref)) return { ok: false, error: `Ref non valido: ${ref}` };
+  const el = document.querySelector(`[data-cib-ref="${ref}"]`) as HTMLElement | null;
+  if (!el) return { ok: false, error: `Elemento ${ref} non trovato: richiama browser_read_page.` };
+  el.scrollIntoView?.({ block: "center" });
+  el.focus?.();
+  el.click();
+  return { ok: true, text: `Click eseguito su ${ref}.` };
+}
+
+export function typeRef(ref: string, value: string): PageResult {
+  if (!/^e\d+$/.test(ref)) return { ok: false, error: `Ref non valido: ${ref}` };
+  const el = document.querySelector(`[data-cib-ref="${ref}"]`) as HTMLElement | null;
+  if (!el) return { ok: false, error: `Elemento ${ref} non trovato: richiama browser_read_page.` };
+  el.scrollIntoView?.({ block: "center" });
+  el.focus?.();
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    // Use the prototype setter so frameworks like React notice the change.
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true, text: `Testo inserito in ${ref}.` };
+  }
+  if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
+    const inserted = typeof document.execCommand === "function" && document.execCommand("insertText", false, value);
+    if (!inserted) {
+      el.textContent = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return { ok: true, text: `Testo inserito in ${ref}.` };
+  }
+  return { ok: false, error: `L'elemento ${ref} non è un campo di testo.` };
+}
+
+export function scrollPage(direction: string, ref?: string): PageResult {
+  if (ref) {
+    if (!/^e\d+$/.test(ref)) return { ok: false, error: `Ref non valido: ${ref}` };
+    const el = document.querySelector(`[data-cib-ref="${ref}"]`);
+    if (!el) return { ok: false, error: `Elemento ${ref} non trovato: richiama browser_read_page.` };
+    el.scrollIntoView({ block: "center" });
+    return { ok: true, text: `Elemento ${ref} visibile.` };
+  }
+  window.scrollBy(0, (direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8));
+  return { ok: true, text: `Scroll ${direction === "up" ? "su" : "giù"} (y=${Math.round(window.scrollY)}).` };
+}
+```
+
+- [ ] **Step 5: Verificare che passi**
+
+Run: `npx vitest run test/page-scripts.test.ts`
+Expected: PASS (11 test). Se happy-dom non supporta una API (es. `getComputedStyle` su elementi `hidden`), correggere l'implementazione mantenendo il comportamento in Chrome, non indebolire il test.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A && git commit -m "feat(ext): page scripts for reading and acting on pages"
+```
+
+---
+### Task 11: Manifest, esecutore tool e service worker
+
+**Files:**
+- Create: `extension/static/manifest.json`, `extension/static/icon.png`, `extension/src/messages.ts`, `extension/src/background/tool-executor.ts`, `extension/src/background/service-worker.ts`
+
+Queste parti usano solo API Chrome: verificate con typecheck + build + e2e manuale (Task 13). La logica decisionale è già testata (Task 9–10).
+
+- [ ] **Step 1: Creare `extension/static/manifest.json`**
+
+```json
+{
+  "manifest_version": 3,
+  "name": "Copilot in Browser",
+  "version": "0.1.0",
+  "description": "GitHub Copilot CLI nel side panel, con lettura e controllo delle pagine.",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "nativeMessaging", "storage", "tabs", "scripting", "debugger", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "service-worker.js", "type": "module" },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "action": { "default_title": "Copilot in Browser", "default_icon": "icon.png" },
+  "icons": { "32": "icon.png" }
+}
+```
+
+- [ ] **Step 2: Creare `extension/static/icon.png`**
+
+Run:
+```bash
+node -e 'require("fs").writeFileSync("extension/static/icon.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAoUlEQVR4nO3WQQ6AIAwEQB7jxZPf8YV+E88mYHcXShvjoTftjg0gZduPElnKS9UoF4AVKmM8wyGEZzAEWRXeRawMbyLSAaAm51WbpSCo8F6wCOEAaDiBwAFIgIB4AOCvn/ksBGBHy06BAii75Ad8CxCyCNkpqNsw/CDKfRSzCHCx5vsdp7iQpACEX0pTXMtnQl77I4ARhNkbBTAYqp8CmFo3ke56AOszxRYAAAAASUVORK5CYII=", "base64"))'
+```
+Expected: file PNG 32×32 creato (`file extension/static/icon.png` → `PNG image data, 32 x 32`).
+
+- [ ] **Step 3: Creare `extension/src/messages.ts`**
+
+```ts
+import type { ExtToHub, HubToExt, PermissionOption } from "../../shared/protocol";
+
+export interface PageContext {
+  url: string;
+  title: string;
+  text: string;
+}
+
+export type ConfirmChoice = "allow" | "always" | "deny";
+
+export type SwToPanel =
+  | { type: "hub"; msg: HubToExt }
+  | { type: "hub.disconnected"; message: string }
+  | { type: "user.prompt"; text: string }
+  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean }
+  | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "request.resolved"; id: string }
+  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
+  | { type: "page.context.result"; context?: PageContext; error?: string };
+
+export type PanelToSw =
+  | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "prompt" | "cancel" }> }
+  | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
+  | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
+  | { type: "page.context" };
+```
+
+- [ ] **Step 4: Creare `extension/src/background/tool-executor.ts`**
+
+```ts
+import type { ToolResult } from "../../../shared/protocol";
+import type { PageContext } from "../messages";
+import { clickRef, findElements, getPageText, readPage, scrollPage, typeRef, type PageResult } from "./page-scripts";
+
+let targetTabId: number | undefined;
+
+const KEY_CODES: Record<string, number> = {
+  Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35,
+};
+
+const text = (t: string): ToolResult => ({ ok: true, content: [{ type: "text", text: t }] });
+const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: false, error: r.error });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function targetTab(): Promise<chrome.tabs.Tab> {
+  if (targetTabId !== undefined) {
+    try {
+      return await chrome.tabs.get(targetTabId);
+    } catch {
+      targetTabId = undefined;
+    }
+  }
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error("Nessuna tab attiva.");
+  return tab;
+}
+
+async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = []): Promise<T> {
+  const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  return res.result as T;
+}
+
+function waitForLoad(tabId: number, timeoutMs = 15_000): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    };
+    const listener = (id: number, info: chrome.tabs.TabChangeInfo) => {
+      if (id === tabId && info.status === "complete") done();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    chrome.tabs.onUpdated.addListener(listener);
+  });
+}
+
+async function pressKey(tabId: number, key: string): Promise<void> {
+  const code = KEY_CODES[key];
+  if (code === undefined) throw new Error(`Tasto non supportato: ${key}`);
+  const target = { tabId };
+  await chrome.debugger.attach(target, "1.3");
+  try {
+    const base = { key, code: key, windowsVirtualKeyCode: code };
+    await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", { ...base, type: "keyDown", ...(key === "Enter" ? { text: "\r" } : {}) });
+    await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", { ...base, type: "keyUp" });
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
+/** URL whose domain governs the permission decision for this call. */
+export async function resolveToolUrl(name: string, args: Record<string, unknown>): Promise<string | undefined> {
+  if (name === "browser_tabs_list") return undefined;
+  if (name === "browser_tab_new") return String(args.url);
+  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return String(args.url);
+  if (name === "browser_tab_select" || name === "browser_tab_close") return (await chrome.tabs.get(Number(args.tabId))).url;
+  return (await targetTab()).url;
+}
+
+export async function getPageContext(): Promise<PageContext> {
+  const tab = await targetTab();
+  return runInTab(tab.id!, getPageText);
+}
+
+export async function executeTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  try {
+    switch (name) {
+      case "browser_tabs_list": {
+        const tabs = await chrome.tabs.query({});
+        const current = await targetTab().catch(() => undefined);
+        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${t.title}\t${t.url}`).join("\n"));
+      }
+      case "browser_tab_select": {
+        const tab = await chrome.tabs.update(Number(args.tabId), { active: true });
+        if (!tab?.id) return { ok: false, error: "Tab non trovata." };
+        await chrome.windows.update(tab.windowId, { focused: true });
+        targetTabId = tab.id;
+        return text(`Tab ${tab.id} selezionata: ${tab.title}`);
+      }
+      case "browser_get_page_text": {
+        const p = await getPageContext();
+        return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}`);
+      }
+      case "browser_read_page":
+        return text(await runInTab((await targetTab()).id!, readPage));
+      case "browser_find":
+        return text(await runInTab((await targetTab()).id!, findElements, [String(args.query)]));
+      case "browser_screenshot": {
+        const tab = await targetTab();
+        if (!tab.active) await chrome.tabs.update(tab.id!, { active: true });
+        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+        return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
+      }
+      case "browser_navigate": {
+        const tab = await targetTab();
+        const loaded = waitForLoad(tab.id!);
+        if (args.url === "back") await chrome.tabs.goBack(tab.id!);
+        else if (args.url === "forward") await chrome.tabs.goForward(tab.id!);
+        else await chrome.tabs.update(tab.id!, { url: String(args.url) });
+        await loaded;
+        const t = await chrome.tabs.get(tab.id!);
+        return text(`Pagina caricata: ${t.title} (${t.url})`);
+      }
+      case "browser_click": {
+        const r = await runInTab((await targetTab()).id!, clickRef, [String(args.ref)]);
+        await sleep(500);
+        return fromPage(r);
+      }
+      case "browser_type":
+        return fromPage(await runInTab((await targetTab()).id!, typeRef, [String(args.ref), String(args.text)]));
+      case "browser_press_key":
+        await pressKey((await targetTab()).id!, String(args.key));
+        await sleep(300);
+        return text(`Tasto ${args.key} premuto.`);
+      case "browser_scroll":
+        return fromPage(await runInTab((await targetTab()).id!, scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
+      case "browser_tab_new": {
+        const tab = await chrome.tabs.create({ url: String(args.url) });
+        targetTabId = tab.id;
+        await waitForLoad(tab.id!);
+        return text(`Nuova tab ${tab.id} aperta e selezionata.`);
+      }
+      case "browser_tab_close": {
+        const id = Number(args.tabId);
+        await chrome.tabs.remove(id);
+        if (targetTabId === id) targetTabId = undefined;
+        return text(`Tab ${id} chiusa.`);
+      }
+      default:
+        return { ok: false, error: `Tool sconosciuto: ${name}` };
+    }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+```
+
+- [ ] **Step 5: Creare `extension/src/background/service-worker.ts`**
+
+```ts
+import { HOST_NAME } from "../../../shared/constants";
+import type { HubToExt, ToolResult } from "../../../shared/protocol";
+import { toolByName } from "../../../shared/tools";
+import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
+import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
+import { executeTool, getPageContext, resolveToolUrl } from "./tool-executor";
+
+const CONFIRM_TIMEOUT_MS = 60_000;
+const HISTORY_LIMIT = 2000;
+
+let hub: chrome.runtime.Port | undefined;
+let lastStatus: HubToExt | undefined;
+let lastDisconnect = "Host non ancora connesso.";
+let history: SwToPanel[] = [];
+let confirmSeq = 0;
+let permState: PermissionState = DEFAULT_PERMISSIONS;
+const panels = new Set<chrome.runtime.Port>();
+const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void }>();
+
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+chrome.storage.local.get("perm").then((r) => {
+  if (r.perm) permState = r.perm;
+});
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.perm?.newValue) permState = changes.perm.newValue;
+});
+
+function broadcast(m: SwToPanel): void {
+  for (const p of panels) p.postMessage(m);
+}
+
+function record(m: SwToPanel): void {
+  history.push(m);
+  if (history.length > HISTORY_LIMIT) history.shift();
+  broadcast(m);
+}
+
+function updateBadge(): void {
+  chrome.action.setBadgeText({ text: pending.size ? String(pending.size) : "" });
+}
+
+function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T): Promise<T> {
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (v: T) => {
+      if (!pending.has(id)) return;
+      clearTimeout(timer);
+      pending.delete(id);
+      broadcast({ type: "request.resolved", id });
+      updateBadge();
+      resolve(v);
+    };
+    if (timeoutMs) timer = setTimeout(() => finish(onTimeout), timeoutMs);
+    pending.set(id, { message, resolve: finish });
+    broadcast(message);
+    updateBadge();
+    if (panels.size === 0) {
+      chrome.notifications.create(id, { type: "basic", iconUrl: "icon.png", title: "Copilot in Browser", message: "Copilot chiede una conferma: apri il side panel." });
+    }
+  });
+}
+
+async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const spec = toolByName(name);
+  if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
+  const url = await resolveToolUrl(name, args).catch(() => undefined);
+  const d = decide(permState, spec.kind, url);
+  if (d.decision === "deny") {
+    record({ type: "tool.activity", name, status: "denied", detail: d.reason });
+    return { ok: false, error: d.reason };
+  }
+  if (d.decision === "ask") {
+    const id = `c${++confirmSeq}`;
+    const choice = await ask<ConfirmChoice>(id, { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow }, CONFIRM_TIMEOUT_MS, "deny");
+    if (choice === "deny") {
+      record({ type: "tool.activity", name, status: "denied", detail: "Negato dall'utente" });
+      return { ok: false, error: "L'utente ha negato l'azione." };
+    }
+    const host = hostOf(url);
+    if (choice === "always" && host) {
+      permState = addToAllowlist(permState, host);
+      await chrome.storage.local.set({ perm: permState });
+    }
+  }
+  record({ type: "tool.activity", name, status: "running" });
+  const result = await executeTool(name, args);
+  record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
+  return result;
+}
+
+async function onHubMessage(msg: HubToExt): Promise<void> {
+  switch (msg.type) {
+    case "tool.call": {
+      const result = await handleToolCall(msg.name, msg.args);
+      hub?.postMessage({ type: "tool.result", callId: msg.callId, result });
+      break;
+    }
+    case "permission.request": {
+      const id = `p${msg.requestId}`;
+      const optionId = await ask<string | null>(id, { type: "permission", id, requestId: msg.requestId, title: msg.title, options: msg.options }, 0, null);
+      hub?.postMessage({ type: "permission.reply", requestId: msg.requestId, optionId });
+      break;
+    }
+    case "status":
+      lastStatus = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    default:
+      record({ type: "hub", msg });
+  }
+}
+
+function connectHub(): void {
+  if (hub) return;
+  const port = chrome.runtime.connectNative(HOST_NAME);
+  hub = port;
+  port.onMessage.addListener((msg: HubToExt) => void onHubMessage(msg));
+  port.onDisconnect.addListener(() => {
+    lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
+    hub = undefined;
+    lastStatus = undefined;
+    for (const [id, entry] of pending) if (id.startsWith("p")) entry.resolve(null);
+    broadcast({ type: "hub.disconnected", message: lastDisconnect });
+  });
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "sidepanel") return;
+  panels.add(port);
+  connectHub();
+  if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
+  for (const m of history) port.postMessage(m);
+  for (const e of pending.values()) port.postMessage(e.message);
+  port.onDisconnect.addListener(() => panels.delete(port));
+  port.onMessage.addListener(async (m: PanelToSw) => {
+    switch (m.type) {
+      case "hub":
+        if (!hub) {
+          port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
+          return;
+        }
+        if (m.msg.type === "session.start") history = [];
+        if (m.msg.type === "prompt") {
+          const first = m.msg.blocks[0];
+          record({ type: "user.prompt", text: first?.type === "text" ? first.text : "" });
+        }
+        hub.postMessage(m.msg);
+        break;
+      case "confirm.reply":
+        pending.get(m.id)?.resolve(m.choice);
+        break;
+      case "permission.reply":
+        pending.get(m.id)?.resolve(m.optionId);
+        break;
+      case "page.context":
+        try {
+          port.postMessage({ type: "page.context.result", context: await getPageContext() } satisfies SwToPanel);
+        } catch (e) {
+          port.postMessage({ type: "page.context.result", error: e instanceof Error ? e.message : String(e) } satisfies SwToPanel);
+        }
+        break;
+    }
+  });
+});
+
+chrome.notifications.onClicked.addListener((id) => chrome.notifications.clear(id));
+
+// Keep the hub (and thus terminal MCP access) alive while Chrome runs.
+chrome.runtime.onStartup.addListener(connectHub);
+chrome.runtime.onInstalled.addListener(connectHub);
+connectHub();
+```
+
+Nota: se l'host non è installato, `connectNative` provoca subito `onDisconnect` con "Specified native messaging host not found."; il side panel mostrerà le istruzioni (Task 12) e ritenterà alla riapertura.
+
+- [ ] **Step 6: Typecheck**
+
+Run: `npx tsc --noEmit`
+Expected: exit 0. Se `@types/chrome` segnala firme diverse (es. `executeScript`), adattare i cast localmente senza cambiare il comportamento.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add -A && git commit -m "feat(ext): manifest, tool executor and service worker"
+```
+
+---
+### Task 12: Side panel
+
+**Files:**
+- Create: `extension/src/sidepanel/markdown.ts`, `extension/src/sidepanel/updates.ts`, `extension/src/sidepanel/sidepanel.ts`, `extension/static/sidepanel.html`, `extension/static/sidepanel.css`
+- Test: `test/sidepanel.test.ts`
+
+- [ ] **Step 1: Test che fallisce**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { escapeHtml, renderMarkdown } from "../extension/src/sidepanel/markdown";
+import { describeUpdate } from "../extension/src/sidepanel/updates";
+
+describe("renderMarkdown", () => {
+  it("escapes HTML", () => {
+    expect(renderMarkdown('<img src=x onerror="a()">')).toBe("&lt;img src=x onerror=&quot;a()&quot;&gt;");
+    expect(escapeHtml("'&")).toBe("&#39;&amp;");
+  });
+
+  it("renders fences, including an unclosed fence while streaming", () => {
+    expect(renderMarkdown("a\n```js\nx<1\n```\nb")).toBe("a<br><pre><code>x&lt;1</code></pre><br>b");
+    expect(renderMarkdown("```\ncode")).toBe("<pre><code>code</code></pre>");
+  });
+
+  it("renders inline code, bold and http links only", () => {
+    expect(renderMarkdown("`x` **b** [l](https://a.it)")).toBe('<code>x</code> <strong>b</strong> <a href="https://a.it" target="_blank" rel="noopener noreferrer">l</a>');
+    expect(renderMarkdown("[l](javascript:alert(1))")).not.toContain("<a");
+  });
+});
+
+describe("describeUpdate", () => {
+  it("maps ACP session updates", () => {
+    expect(describeUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } })).toEqual({ kind: "agent-text", text: "hi" });
+    expect(describeUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Read file", status: "pending" })).toEqual({ kind: "tool", id: "t1", title: "Read file", status: "pending" });
+    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })).toEqual({ kind: "tool", id: "t1", title: undefined, status: "completed" });
+    expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
+    expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
+    expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 2: Verificare che fallisca**
+
+Run: `npx vitest run test/sidepanel.test.ts`
+Expected: FAIL (moduli non trovati).
+
+- [ ] **Step 3: Implementare `extension/src/sidepanel/markdown.ts`**
+
+```ts
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function renderInline(text: string): string {
+  return escapeHtml(text)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\n/g, "<br>");
+}
+
+/** Minimal, XSS-safe markdown: everything is escaped before formatting is applied. */
+export function renderMarkdown(src: string): string {
+  return src
+    .split("```")
+    .map((part, i) => {
+      if (i % 2 === 0) return renderInline(part);
+      const nl = part.indexOf("\n");
+      const code = (nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "");
+      return `<pre><code>${escapeHtml(code)}</code></pre>`;
+    })
+    .join("");
+}
+```
+
+- [ ] **Step 4: Implementare `extension/src/sidepanel/updates.ts`**
+
+```ts
+import type { SessionUpdate } from "../../../shared/protocol";
+
+export type UpdateView =
+  | { kind: "agent-text"; text: string }
+  | { kind: "tool"; id: string; title?: string; status?: string }
+  | { kind: "plan"; entries: { content: string; status: string }[] }
+  | { kind: "notice"; text: string }
+  | null;
+
+export function describeUpdate(u: SessionUpdate): UpdateView {
+  const content = u.content as { type?: string; text?: string } | undefined;
+  switch (u.sessionUpdate) {
+    case "agent_message_chunk":
+      return content?.type === "text" ? { kind: "agent-text", text: content.text ?? "" } : null;
+    case "tool_call":
+    case "tool_call_update":
+      return { kind: "tool", id: String(u.toolCallId), title: u.title as string | undefined, status: u.status as string | undefined };
+    case "plan":
+      return { kind: "plan", entries: ((u.entries as { content: unknown; status: unknown }[]) ?? []).map((e) => ({ content: String(e.content), status: String(e.status) })) };
+    case "notice":
+      return { kind: "notice", text: String(u.text) };
+    default:
+      return null;
+  }
+}
+```
+
+- [ ] **Step 5: Verificare che passi**
+
+Run: `npx vitest run test/sidepanel.test.ts`
+Expected: PASS (4 test).
+
+- [ ] **Step 6: Creare `extension/static/sidepanel.html`**
+
+```html
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>Copilot</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <span id="status" class="status">Connessione…</span>
+    <select id="mode" title="Permessi sulle pagine">
+      <option value="readonly">Sola lettura</option>
+      <option value="ask">Chiedi</option>
+      <option value="auto">Automatico</option>
+    </select>
+    <button id="new-session" type="button">Nuova sessione</button>
+  </header>
+  <details id="settings">
+    <summary>Impostazioni</summary>
+    <label>Cartella di lavoro <input id="cwd" placeholder="(home utente)"></label>
+    <div>Siti consentiti (modalità Automatico):</div>
+    <ul id="allowlist"></ul>
+  </details>
+  <div id="banner" hidden></div>
+  <main id="messages"></main>
+  <div id="requests"></div>
+  <form id="composer">
+    <label class="attach"><input type="checkbox" id="attach"> Allega pagina corrente</label>
+    <textarea id="input" rows="3" placeholder="Chiedi a Copilot… (Invio per inviare, Shift+Invio per andare a capo)"></textarea>
+    <div class="row">
+      <button type="button" id="stop" hidden>Stop</button>
+      <button type="submit" id="send">Invia</button>
+    </div>
+  </form>
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>
+```
+
+- [ ] **Step 7: Creare `extension/static/sidepanel.css`**
+
+```css
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --muted: #656d76; --border: #d0d7de; --accent: #0969da; --user: #ddf4ff; --card: #fff8c5; --err: #cf222e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --border: #30363d; --accent: #58a6ff; --user: #12263a; --card: #2e2a12; --err: #f85149; } }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+header { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.status { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.status.ready { color: #1a7f37; } .status.error, .status.exited { color: var(--err); }
+#settings { padding: 4px 8px; border-bottom: 1px solid var(--border); }
+#settings input { width: 100%; }
+#allowlist { margin: 4px 0; padding-left: 18px; }
+#allowlist button { margin-left: 6px; font-size: 11px; }
+#banner { padding: 8px; background: var(--card); border-bottom: 1px solid var(--border); white-space: pre-wrap; }
+#messages { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.msg { padding: 6px 8px; border-radius: 8px; overflow-wrap: anywhere; }
+.msg.user { background: var(--user); align-self: flex-end; max-width: 90%; white-space: pre-wrap; }
+.msg.agent pre { background: rgba(127,127,127,.12); padding: 6px; border-radius: 6px; overflow-x: auto; }
+.msg.notice { color: var(--muted); font-style: italic; }
+.msg.notice.error { color: var(--err); }
+.tool, .activity { color: var(--muted); font-size: 12px; }
+.plan { margin: 0; padding-left: 18px; font-size: 12px; }
+#requests { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+.card .buttons { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+#composer { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+#composer textarea { width: 100%; resize: vertical; font: inherit; }
+.row { display: flex; justify-content: flex-end; gap: 6px; }
+button { cursor: pointer; }
+```
+
+- [ ] **Step 8: Creare `extension/src/sidepanel/sidepanel.ts`**
+
+```ts
+import type { CopilotState, HubToExt, PromptBlock } from "../../../shared/protocol";
+import { DEFAULT_PERMISSIONS, type Mode, type PermissionState } from "../background/permissions";
+import type { PageContext, PanelToSw, SwToPanel } from "../messages";
+import { renderMarkdown } from "./markdown";
+import { describeUpdate, type UpdateView } from "./updates";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const statusEl = $("status");
+const modeEl = $<HTMLSelectElement>("mode");
+const cwdEl = $<HTMLInputElement>("cwd");
+const allowlistEl = $("allowlist");
+const bannerEl = $("banner");
+const messagesEl = $("messages");
+const requestsEl = $("requests");
+const inputEl = $<HTMLTextAreaElement>("input");
+const attachEl = $<HTMLInputElement>("attach");
+const sendEl = $<HTMLButtonElement>("send");
+const stopEl = $<HTMLButtonElement>("stop");
+
+const STATUS_LABEL: Record<CopilotState, string> = { idle: "In attesa", starting: "Avvio di Copilot…", ready: "Pronto", error: "Errore", exited: "Sessione terminata" };
+
+const port = chrome.runtime.connect({ name: "sidepanel" });
+const post = (m: PanelToSw) => port.postMessage(m);
+
+let agentEl: HTMLElement | null = null;
+let agentText = "";
+let busy = false;
+let perm: PermissionState = DEFAULT_PERMISSIONS;
+let pageContextResolver: ((r: { context?: PageContext; error?: string }) => void) | null = null;
+const toolEls = new Map<string, HTMLElement>();
+
+function add(cls: string, html: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.innerHTML = html;
+  messagesEl.append(el);
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+  return el;
+}
+
+function addText(cls: string, text: string): HTMLElement {
+  const el = add(cls, "");
+  el.textContent = text;
+  return el;
+}
+
+const endAgent = () => {
+  agentEl = null;
+  agentText = "";
+};
+
+function setBusy(b: boolean): void {
+  busy = b;
+  sendEl.disabled = b;
+  stopEl.hidden = !b;
+}
+
+function setStatus(text: string, cls: string): void {
+  statusEl.textContent = text;
+  statusEl.className = `status ${cls}`;
+}
+
+function showBanner(text: string | null): void {
+  bannerEl.hidden = !text;
+  bannerEl.textContent = text ?? "";
+}
+
+function renderUpdate(v: UpdateView): void {
+  if (!v) return;
+  if (v.kind === "agent-text") {
+    agentText += v.text;
+    agentEl ??= add("msg agent", "");
+    agentEl.innerHTML = renderMarkdown(agentText);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    return;
+  }
+  endAgent();
+  if (v.kind === "tool") {
+    let el = toolEls.get(v.id);
+    if (!el) {
+      el = addText("tool", "");
+      toolEls.set(v.id, el);
+      el.dataset.title = v.title ?? "Tool";
+    }
+    if (v.title) el.dataset.title = v.title;
+    el.textContent = `⚙ ${el.dataset.title}${v.status ? ` — ${v.status}` : ""}`;
+  } else if (v.kind === "plan") {
+    const ul = document.createElement("ul");
+    ul.className = "plan";
+    for (const e of v.entries) {
+      const li = document.createElement("li");
+      li.textContent = `${e.status === "completed" ? "✔" : e.status === "in_progress" ? "▶" : "○"} ${e.content}`;
+      ul.append(li);
+    }
+    add("msg", "").append(ul);
+  } else {
+    addText("msg notice", v.text);
+  }
+}
+
+function startSession(): void {
+  messagesEl.replaceChildren();
+  requestsEl.replaceChildren();
+  toolEls.clear();
+  endAgent();
+  setBusy(false);
+  post({ type: "hub", msg: { type: "session.start", cwd: cwdEl.value } });
+}
+
+function onHub(msg: HubToExt): void {
+  switch (msg.type) {
+    case "status":
+      showBanner(null);
+      setStatus(STATUS_LABEL[msg.copilot] + (msg.message ? `: ${msg.message}` : ""), msg.copilot);
+      if (msg.copilot === "idle") startSession();
+      if (msg.copilot !== "ready") setBusy(false);
+      break;
+    case "session.update":
+      renderUpdate(describeUpdate(msg.update));
+      break;
+    case "prompt.done":
+      endAgent();
+      setBusy(false);
+      if (msg.stopReason !== "end_turn") addText("msg notice", `Interrotto (${msg.stopReason}).`);
+      break;
+    case "prompt.error":
+      endAgent();
+      setBusy(false);
+      addText("msg notice error", `Errore: ${msg.message}`);
+      break;
+  }
+}
+
+function addCard(id: string, description: string, buttons: { label: string; onClick: () => void }[]): void {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.req = id;
+  const p = document.createElement("div");
+  p.textContent = description;
+  const row = document.createElement("div");
+  row.className = "buttons";
+  for (const b of buttons) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = b.label;
+    btn.onclick = () => {
+      card.remove();
+      b.onClick();
+    };
+    row.append(btn);
+  }
+  card.append(p, row);
+  requestsEl.append(card);
+}
+
+port.onMessage.addListener((m: SwToPanel) => {
+  switch (m.type) {
+    case "hub":
+      onHub(m.msg);
+      break;
+    case "hub.disconnected":
+      setStatus("Host non connesso", "error");
+      setBusy(false);
+      showBanner(
+        `Host nativo non disponibile (${m.message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run install-host -- --extension-id ${chrome.runtime.id}\npoi ricarica l'estensione.`,
+      );
+      break;
+    case "user.prompt":
+      endAgent();
+      addText("msg user", m.text);
+      setBusy(true);
+      break;
+    case "confirm": {
+      const reply = (choice: "allow" | "always" | "deny") => post({ type: "confirm.reply", id: m.id, choice });
+      const buttons = [{ label: "Consenti", onClick: () => reply("allow") }];
+      if (m.canAlwaysAllow) buttons.push({ label: "Consenti sempre per questo sito", onClick: () => reply("always") });
+      buttons.push({ label: "Nega", onClick: () => reply("deny") });
+      addCard(m.id, `🌐 ${m.description}`, buttons);
+      break;
+    }
+    case "permission":
+      addCard(m.id, `🔐 ${m.title}`, [
+        ...m.options.map((o) => ({ label: o.name, onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: o.optionId }) })),
+        { label: "Annulla", onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
+      ]);
+      break;
+    case "request.resolved":
+      requestsEl.querySelector(`[data-req="${m.id}"]`)?.remove();
+      break;
+    case "tool.activity":
+      endAgent();
+      addText("activity", `🌐 ${m.name} — ${m.status}${m.detail ? `: ${m.detail}` : ""}`);
+      break;
+    case "page.context.result":
+      pageContextResolver?.(m);
+      pageContextResolver = null;
+      break;
+  }
+});
+
+function requestPageContext(): Promise<{ context?: PageContext; error?: string }> {
+  return new Promise((resolve) => {
+    pageContextResolver = resolve;
+    post({ type: "page.context" });
+  });
+}
+
+async function submit(): Promise<void> {
+  const text = inputEl.value.trim();
+  if (!text || busy) return;
+  const blocks: PromptBlock[] = [{ type: "text", text }];
+  if (attachEl.checked) {
+    const r = await requestPageContext();
+    if (r.context) {
+      blocks.push({ type: "resource", resource: { uri: r.context.url, mimeType: "text/plain", text: `# ${r.context.title}\n\n${r.context.text}` } });
+    } else {
+      addText("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
+    }
+  }
+  inputEl.value = "";
+  post({ type: "hub", msg: { type: "prompt", blocks } });
+}
+
+function renderAllowlist(): void {
+  allowlistEl.replaceChildren(
+    ...perm.allowlist.map((host) => {
+      const li = document.createElement("li");
+      li.textContent = host;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "Rimuovi";
+      rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, allowlist: perm.allowlist.filter((h) => h !== host) } });
+      li.append(rm);
+      return li;
+    }),
+  );
+}
+
+$("composer").addEventListener("submit", (e) => {
+  e.preventDefault();
+  void submit();
+});
+inputEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    void submit();
+  }
+});
+stopEl.onclick = () => post({ type: "hub", msg: { type: "cancel" } });
+$("new-session").onclick = startSession;
+modeEl.onchange = () => chrome.storage.local.set({ perm: { ...perm, mode: modeEl.value as Mode } });
+cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+
+chrome.storage.local.get(["perm", "cwd"]).then((r) => {
+  perm = r.perm ?? DEFAULT_PERMISSIONS;
+  modeEl.value = perm.mode;
+  cwdEl.value = r.cwd ?? "";
+  renderAllowlist();
+});
+chrome.storage.onChanged.addListener((changes) => {
+  if (changes.perm?.newValue) {
+    perm = changes.perm.newValue;
+    modeEl.value = perm.mode;
+    renderAllowlist();
+  }
+});
+```
+
+Nota: `cwd` viene letto da storage in modo asincrono; se lo stato `idle` arriva prima, la prima sessione parte nella home (comportamento accettabile; "Nuova sessione" usa il valore corrente).
+
+- [ ] **Step 9: Typecheck, test e build**
+
+Run: `npx tsc --noEmit && npx vitest run && node scripts/build.mjs && ls dist/extension dist/host`
+Expected: tutti i test PASS; `dist/extension` contiene `manifest.json icon.png sidepanel.html sidepanel.css sidepanel.js service-worker.js`; `dist/host` contiene `hub.js browser-mcp.js install.js`.
+
+- [ ] **Step 10: Commit**
+
+```bash
+git add -A && git commit -m "feat(ext): side panel chat UI"
+```
+
+---
+
+### Task 13: README, smoke test e verifica end-to-end
+
+**Files:**
+- Create: `README.md`
+- Modify: `docs/superpowers/specs/2026-11-26-copilot-in-browser-design.md` (solo se l'implementazione ha richiesto deviazioni)
+
+- [ ] **Step 1: Creare `README.md`**
+
+````markdown
+# Copilot in Browser
+
+Estensione Chromium (Chrome, Edge, Brave, Chromium) che porta **GitHub Copilot CLI** in un side panel e gli permette di leggere e controllare le tab del browser — anche quando usi `copilot` dal terminale.
+
+## Requisiti
+- Node.js ≥ 20
+- GitHub Copilot CLI installato e autenticato (`copilot login`)
+- Chrome/Chromium ≥ 116
+
+## Installazione
+1. `npm install && npm run build`
+2. Apri `chrome://extensions`, attiva *Modalità sviluppatore*, *Carica estensione non pacchettizzata* → seleziona `dist/extension`.
+3. Copia l'ID dell'estensione e registra l'host nativo:
+   ```bash
+   npm run install-host -- --extension-id <ID>
+   ```
+   Questo crea `~/.copilot-in-browser/` (token, launcher, log), registra l'host Native Messaging per i browser trovati (registry su Windows) e aggiunge il server MCP `copilot-in-browser` a `~/.copilot/mcp-config.json`.
+4. Ricarica l'estensione e clicca la sua icona per aprire il side panel.
+
+## Uso
+- **Side panel**: chatta con Copilot; "Allega pagina corrente" aggiunge URL, titolo e testo della pagina.
+- **Terminale**: con Chrome aperto, `copilot` vede i tool `browser_*` (es. "leggi la pagina aperta nel browser e riassumila"). Le conferme compaiono nel side panel (badge + notifica se chiuso).
+- **Permessi** (selettore in alto):
+  - *Sola lettura*: Copilot può solo leggere pagine, tab e screenshot.
+  - *Chiedi*: ogni azione (click, digitazione, navigazione…) richiede conferma.
+  - *Automatico*: azioni libere sui siti in allowlist, conferma altrove ("Consenti sempre per questo sito" aggiunge il dominio).
+  - Le pagine `chrome://`, delle estensioni e il Web Store sono sempre bloccate.
+
+## Sviluppo
+- `npm test` — unit test (Vitest)
+- `npm run typecheck`
+- `npm run build` — genera `dist/host` e `dist/extension`
+- Log dell'host: `~/.copilot-in-browser/hub.log`
+
+## Limiti noti
+- Un solo profilo Chrome alla volta può servire il terminale (l'ultimo hub avviato prende il socket).
+- `browser_press_key` usa `chrome.debugger`: Chrome mostra il banner "sta eseguendo il debug" per un istante.
+- Riaprendo il side panel si rivede la cronologia della sessione corrente finché il service worker resta attivo.
+````
+
+- [ ] **Step 2: Smoke test del server MCP**
+
+Run:
+```bash
+printf '%s\n' \
+ '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' \
+ '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+ '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+ '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"browser_tabs_list","arguments":{}}}' \
+ | (cat; sleep 2) | timeout 6 node dist/host/browser-mcp.js | tee /tmp/cib-mcp.out | grep -o '"browser_[a-z_]*"' | sort -u | wc -l; grep -o 'Browser non connesso[^"]*' /tmp/cib-mcp.out | head -1
+```
+Expected: `13` e, con Chrome chiuso o host non avviato, il messaggio "Browser non connesso: …".
+
+- [ ] **Step 3: Smoke test dell'hub via Native Messaging simulato**
+
+Run:
+```bash
+node -e '
+const { spawn } = require("child_process");
+const enc = (m) => { const b = Buffer.from(JSON.stringify(m)); const h = Buffer.alloc(4); h.writeUInt32LE(b.length); return Buffer.concat([h, b]); };
+const p = spawn(process.execPath, ["dist/host/hub.js"]);
+let buf = Buffer.alloc(0);
+p.stdout.on("data", (c) => { buf = Buffer.concat([buf, c]); while (buf.length >= 4) { const n = buf.readUInt32LE(0); if (buf.length < 4 + n) break; const m = JSON.parse(buf.subarray(4, 4 + n)); buf = buf.subarray(4 + n); console.log(m.type, m.copilot ?? m.stopReason ?? m.update?.sessionUpdate ?? ""); if (m.copilot === "ready") p.stdin.write(enc({ type: "prompt", blocks: [{ type: "text", text: "Rispondi solo: ok" }] })); if (m.type === "prompt.done" || m.copilot === "error") { p.stdin.end(); } } });
+p.stdin.write(enc({ type: "session.start", cwd: require("os").tmpdir() }));
+setTimeout(() => { console.log("timeout"); p.kill(); }, 90000);'
+```
+Expected (dopo `install-host`): `status idle`, `status starting`, `status ready`, alcune righe `session.update agent_message_chunk`, poi `prompt.done end_turn`. Se compare `status error`, leggere il messaggio e `~/.copilot-in-browser/hub.log`.
+
+- [ ] **Step 4: Verifica end-to-end manuale in Chrome**
+
+1. `npm run build`, ricaricare l'estensione, aprire il side panel: stato **Pronto**.
+2. Servire la fixture: `npx http-server test/fixtures -p 8765` e aprire `http://localhost:8765/form.html`.
+3. Modalità **Chiedi**: "Compila il campo Nome con 'Ivan' e invia il form". Attese: card di conferma per `browser_type` e `browser_click`; dopo "Consenti" la pagina mostra "Inviato: Ivan".
+4. Modalità **Sola lettura**: stessa richiesta → Copilot riferisce che l'azione è disattivata; la pagina non cambia.
+5. Modalità **Automatico**: alla prima azione scegliere "Consenti sempre per questo sito" → `localhost` compare in Impostazioni; la richiesta successiva non chiede conferma.
+6. "Allega pagina corrente" + "Di cosa parla questa pagina?" → risposta basata sulla fixture.
+7. Aprire `chrome://settings` e chiedere di leggerla → errore "Pagina protetta".
+8. Terminale: `copilot -p "Usa browser_tabs_list e dimmi i titoli delle tab aperte" --allow-tool copilot-in-browser` → elenco corretto.
+9. Chiudere il side panel, dal terminale chiedere un click → badge + notifica; riaprendo il panel la card è presente.
+
+- [ ] **Step 5: Aggiornare lo spec se ci sono state deviazioni, poi commit**
+
+```bash
+git add -A && git commit -m "docs: README and end-to-end verification guide"
+```
