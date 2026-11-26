@@ -15,7 +15,7 @@ describe("overlayView", () => {
     expect(overlayView("browser_navigate", { url: "back" })?.label).toBe("Indietro");
     expect(overlayView("browser_navigate", { url: "https://a.it" })?.label).toBe("Navigazione");
     expect(overlayView("browser_read_page", {})?.label).toBe("Lettura della pagina");
-    expect(overlayView("browser_find", { query: "Invia" })?.label).toBe("Ricerca: Invia");
+    expect(overlayView("browser_find", { query: "[contenteditable=\"true\"]" })?.label).toBe("Ricerca");
   });
 
   it("rejects malformed refs and skips tab-level tools", () => {

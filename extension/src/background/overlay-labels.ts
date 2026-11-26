@@ -30,7 +30,7 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
     case "browser_get_page_text":
       return { label: "Lettura della pagina", ref: null, click: false };
     case "browser_find":
-      return { label: `Ricerca: ${String(args.query).slice(0, 40)}`, ref: null, click: false };
+      return { label: "Ricerca", ref: null, click: false };
     default:
       return null;
   }
