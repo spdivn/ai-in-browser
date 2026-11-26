@@ -3292,6 +3292,7 @@ Expected: PASS (3 test).
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overlayHide, overlayShow } from "../extension/src/background/overlay-page";
+import { findElements, getPageText, readPage } from "../extension/src/background/page-scripts";
 
 const host = () => document.getElementById("cib-agent-overlay");
 const shadow = () => host()!.shadowRoot!;
@@ -3329,6 +3330,16 @@ describe("overlayShow", () => {
     const pos = overlayShow("Scorrimento giù", "e99", false, "t");
     expect(pos).toEqual({ x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight * 0.6) });
     expect(shadow().querySelector(".cursor")!.classList.contains("click")).toBe(false);
+  });
+});
+
+describe("page reading with the overlay shown", () => {
+  it("never reports overlay content", () => {
+    overlayShow("Clic", "e1", true, "Copilot sta lavorando qui");
+    expect(readPage()).not.toContain("Copilot");
+    expect(getPageText().text).not.toContain("Copilot");
+    expect(findElements("Copilot")).toBe("Nessun elemento trovato per: Copilot");
+    expect(findElements("#cib-agent-overlay")).toBe("Nessun elemento trovato per: #cib-agent-overlay");
   });
 });
 
@@ -3454,7 +3465,7 @@ export function overlayHide(immediate: boolean): void {
 - [ ] **Step 8: Verificare che passi**
 
 Run: `npx vitest run test/overlay-page.test.ts test/overlay-labels.test.ts`
-Expected: PASS (9 test). Se happy-dom non supporta `attachShadow` o `offsetWidth`, aggiornare happy-dom (`npm i -D happy-dom@latest`); non rimuovere lo Shadow DOM.
+Expected: PASS (10 test). Se happy-dom non supporta `attachShadow` o `offsetWidth`, aggiornare happy-dom (`npm i -D happy-dom@latest`); non rimuovere lo Shadow DOM.
 
 - [ ] **Step 9: Creare `extension/src/background/overlay.ts`** (controller nel service worker)
 
@@ -3502,14 +3513,13 @@ Aggiungere l'import:
 ```ts
 import { hideOverlay } from "./overlay";
 ```
-e sostituire il `case "browser_screenshot"` con:
+e nel `case "browser_screenshot"` (che usa `captureTab`: JPEG q80, attesa 150 ms dopo l'attivazione, errori di quota mappati) rimuovere l'overlay prima della cattura:
 ```ts
       case "browser_screenshot": {
-        const tab = await targetTab();
-        if (!tab.active) await chrome.tabs.update(tab.id!, { active: true });
+        const id = await tid();
         await hideOverlay(true);
-        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-        return { ok: true, content: [{ type: "image", mimeType: "image/png", data: dataUrl.split(",")[1] }] };
+        const dataUrl = await captureTab(id);
+        return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
 ```
 
@@ -3517,27 +3527,20 @@ e sostituire il `case "browser_screenshot"` con:
 
 Aggiungere gli import:
 ```ts
-import { overlayView } from "./overlay-labels";
 import { hideOverlay, showOverlay } from "./overlay";
+import { overlayView } from "./overlay-labels";
 ```
-e aggiornare l'import da `./tool-executor` per includere `targetTab`:
+In `handleToolCall`, dentro `serialized(...)` (quindi sulla tab fissata `target.tabId`, dopo il controllo `pageChanged`), sostituire
 ```ts
-import { executeTool, getPageContext, resolveToolUrl, targetTab } from "./tool-executor";
-```
-In `handleToolCall`, sostituire le righe
-```ts
-  record({ type: "tool.activity", name, status: "running" });
-  const result = await executeTool(name, args);
+    record({ type: "tool.activity", name, status: "running" });
+    const result = await executeTool(name, args, target.tabId);
 ```
 con
 ```ts
-  record({ type: "tool.activity", name, status: "running" });
-  const view = overlayView(name, args);
-  if (view) {
-    const tab = await targetTab().catch(() => undefined);
-    if (tab?.id !== undefined) await showOverlay(tab.id, view);
-  }
-  const result = await executeTool(name, args);
+    record({ type: "tool.activity", name, status: "running" });
+    const view = overlayView(name, args);
+    if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
+    const result = await executeTool(name, args, target.tabId);
 ```
 In `onHubMessage`, sostituire il ramo `default:` con:
 ```ts
@@ -3550,11 +3553,11 @@ In `onHubMessage`, sostituire il ramo `default:` con:
       record({ type: "hub", msg });
 ```
 e nel `case "status":` aggiungere come prima riga `if (msg.copilot !== "ready") void hideOverlay();`.
-Nel listener `port.onDisconnect` di `connectHub` aggiungere `void hideOverlay();`.
+Nel listener `port.onDisconnect` di `connectHub` aggiungere `void hideOverlay();` subito dopo `lastStatus = undefined;`.
 
 - [ ] **Step 12: Typecheck, test e build**
 
-Run: `npx tsc --noEmit && npx vitest run && node scripts/build.mjs`
+Run: `npx tsc --noEmit && npx vitest run && npx esbuild extension/src/background/service-worker.ts --bundle --format=esm --target=chrome116 --outfile=dist-check/sw.js && rm -rf dist-check` (`node scripts/build.mjs` richiede il side panel del Task 12)
 Expected: exit 0, tutti i test verdi.
 
 - [ ] **Step 13: Commit**
