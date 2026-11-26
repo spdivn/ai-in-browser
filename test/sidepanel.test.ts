@@ -224,6 +224,29 @@ describe("side panel connection", () => {
     await vi.waitFor(() => expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ chats: [{ id: "cur", title: "Attuale", updatedAt: 0 }] }));
   });
 
+  it("switches theme and scheme from the settings and shows custom colors only when needed", () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const custom = el("custom-colors");
+    expect(custom.hidden).toBe(true);
+    const radio = el("themes").querySelector<HTMLInputElement>('input[value="smeraldo"]')!;
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(set).toHaveBeenCalledWith({ theme: expect.objectContaining({ preset: "smeraldo", scheme: "system" }) });
+    expect(document.documentElement.style.getPropertyValue("--brand-1")).not.toBe("");
+
+    const c = el("themes").querySelector<HTMLInputElement>('input[value="custom"]')!;
+    c.checked = true;
+    c.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(custom.hidden).toBe(false);
+    el<HTMLInputElement>("color-from").value = "#123456";
+    el("color-from").dispatchEvent(new Event("input", { bubbles: true }));
+    expect(set).toHaveBeenLastCalledWith({ theme: expect.objectContaining({ preset: "custom", custom: expect.objectContaining({ from: "#123456" }) }) });
+
+    el<HTMLSelectElement>("scheme").value = "light";
+    el("scheme").dispatchEvent(new Event("change"));
+    expect(document.documentElement.dataset.scheme).toBe("light");
+  });
+
   it("backs off when the service worker keeps disconnecting", () => {
     const delays = [500, 1000, 2000, 4000, 5000, 5000];
     for (const [i, d] of delays.entries()) {

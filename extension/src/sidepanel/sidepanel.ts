@@ -5,6 +5,7 @@ import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
 import { PAGE_MARKER, describeUpdate, stripPage, type UpdateView } from "./updates";
 import type { ChatEntry } from "../chats";
+import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
@@ -23,6 +24,11 @@ const modelEl = $<HTMLSelectElement>("model");
 const historyEl = $("history");
 const chatListEl = $("chat-list");
 const chatEmptyEl = $("chat-empty");
+const schemeEl = $<HTMLSelectElement>("scheme");
+const themesEl = $<HTMLFieldSetElement>("themes");
+const customColorsEl = $("custom-colors");
+const colorFromEl = $<HTMLInputElement>("color-from");
+const colorToEl = $<HTMLInputElement>("color-to");
 const THINKING = "Copilot sta pensando…";
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
@@ -57,6 +63,7 @@ let userEl: HTMLElement | null = null;
 let userText = "";
 let currentChat: string | undefined;
 let chats: ChatEntry[] = [];
+let theme: ThemeSettings = DEFAULT_THEME;
 let ready = false;
 let busy = false;
 let submitting = false;
@@ -66,8 +73,9 @@ const toolEls = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats"])
+  .get(["perm", "cwd", "debug", "chats", "theme"])
   .then((r) => {
+    setTheme({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined) });
     chats = (r.chats as ChatEntry[] | undefined) ?? [];
     renderChats();
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
@@ -123,6 +131,41 @@ function pill(el: HTMLElement, label: string, status?: string): void {
 function setDebug(on: boolean): void {
   debugEl.checked = on;
   document.body.classList.toggle("debug", on);
+}
+
+function renderSwatches(): void {
+  const swatch = (value: string, name: string, background: string) => {
+    const label = document.createElement("label");
+    label.title = name;
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "theme";
+    input.value = value;
+    input.setAttribute("aria-label", name);
+    const span = document.createElement("span");
+    span.style.background = background;
+    label.append(input, span);
+    return label;
+  };
+  themesEl.replaceChildren(
+    ...Object.entries(PRESETS).map(([id, p]) => swatch(id, p.name, `linear-gradient(135deg, ${p.from}, ${p.to})`)),
+    swatch("custom", "Personalizzato", "conic-gradient(#f03e3e, #fab005, #40c057, #228be6, #be4bdb, #f03e3e)"),
+  );
+}
+
+function setTheme(t: ThemeSettings): void {
+  theme = t;
+  applyTheme(document.documentElement, t);
+  schemeEl.value = t.scheme;
+  for (const r of themesEl.querySelectorAll<HTMLInputElement>("input")) r.checked = r.value === t.preset;
+  customColorsEl.hidden = t.preset !== "custom";
+  colorFromEl.value = t.custom.from;
+  colorToEl.value = t.custom.to;
+}
+
+function saveTheme(t: ThemeSettings): void {
+  setTheme(t);
+  void chrome.storage.local.set({ theme: t });
 }
 
 function setBusy(b: boolean): void {
@@ -483,6 +526,11 @@ modelEl.onchange = () => {
   post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
   void chrome.storage.local.set({ model: modelEl.value });
 };
+renderSwatches();
+setTheme(theme);
+schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
+themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputElement).value });
+customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 allowFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -502,6 +550,7 @@ connect();
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.debug) setDebug(changes.debug.newValue === true);
+  if (changes.theme) setTheme({ ...DEFAULT_THEME, ...(changes.theme.newValue as Partial<ThemeSettings> | undefined) });
   if (changes.chats) {
     chats = (changes.chats.newValue as ChatEntry[] | undefined) ?? [];
     renderChats();
