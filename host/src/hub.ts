@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ExtToHub } from "../../shared/protocol";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
+import { mergePath } from "./install-lib";
 import { startIpcServer } from "./ipc-server";
 import { NativeDecoder } from "./native-codec";
 import { makeNativeSender } from "./native-send";
@@ -49,16 +50,19 @@ process.on("unhandledRejection", (e) => log("fatal", e));
 
 async function main(): Promise<void> {
   fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
-  // Chrome starts hosts with a minimal PATH; copilot may be a node script.
-  process.env.PATH = [path.dirname(process.execPath), process.env.PATH ?? ""].join(path.delimiter);
-
   let copilotPath = "copilot";
+  let setupPath: string | undefined;
   let token = "";
   try {
-    copilotPath = (JSON.parse(fs.readFileSync(configPath(), "utf8")) ?? {}).copilotPath ?? copilotPath;
+    const cfg = JSON.parse(fs.readFileSync(configPath(), "utf8")) ?? {};
+    copilotPath = cfg.copilotPath ?? copilotPath;
+    setupPath = typeof cfg.path === "string" ? cfg.path : undefined;
   } catch (e) {
     log("config error", e);
   }
+  // Chrome starts hosts with a minimal PATH: copilot may be a node script, and its hooks/MCP servers
+  // (e.g. a preToolUse hook in ~/.local/bin) need the user's PATH captured by `npm run setup`.
+  process.env.PATH = mergePath(path.delimiter, [path.dirname(process.execPath), setupPath, process.env.PATH]);
   try {
     token = fs.readFileSync(tokenPath(), "utf8").trim();
   } catch (e) {

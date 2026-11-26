@@ -36,7 +36,7 @@ Riesegui `npm run setup` se cambi versione di Node o sposti la cartella del prog
 |---|---|
 | `~/.copilot-in-browser/` (permessi `0700`) | cartella dell'app |
 | `~/.copilot-in-browser/token` (`0600`) | token casuale per l'IPC hub ↔ browser-mcp (creato solo se manca) |
-| `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…" }`, percorso di `copilot` trovato nel `PATH` |
+| `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…", "path": "…" }`: percorso di `copilot` e `PATH` del terminale da cui hai eseguito il setup (serve a hook e server MCP di Copilot, es. comandi in `~/.local/bin`). **Se cambi il `PATH`, riesegui il setup.** |
 | `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher che fissa il `node` corrente ed esegue `dist/host/hub.js` |
 | Manifest Native Messaging `com.github.copilot_in_browser.json` | vedi sotto; `allowed_origins` contiene solo `chrome-extension://<ID>/` |
 | `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) | aggiunge/aggiorna il server `copilot-in-browser` (`node dist/host/browser-mcp.js`, `tools: ["*"]`) conservando gli altri server; se il file non è JSON valido l'installer si ferma senza toccare nulla |

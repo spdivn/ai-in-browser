@@ -2,11 +2,20 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "../host/src/install-lib";
+import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, mergePath, nativeManifest, userPath, pickWindowsExecutable } from "../host/src/install-lib";
 
 const entry = { command: "/n/node", args: ["/d/browser-mcp.js"] };
 
 describe("install-lib", () => {
+  it("drops npm-injected entries from the saved user PATH", () => {
+    expect(userPath("/p/node_modules/.bin:/x/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin:/home/u/.local/bin:/usr/bin", ":")).toBe("/home/u/.local/bin:/usr/bin");
+  });
+
+  it("merges PATH lists in order, dropping empty and duplicate entries", () => {
+    expect(mergePath(":", ["/node/bin", "/home/u/.local/bin:/usr/bin:", undefined, "/usr/bin:/snap/bin"])).toBe("/node/bin:/home/u/.local/bin:/usr/bin:/snap/bin");
+    expect(mergePath(";", ["C:\\a;C:\\b", "C:\\a"])).toBe("C:\\a;C:\\b");
+  });
+
   it("derives the fixed extension ID from the manifest key", () => {
     const { key } = JSON.parse(fs.readFileSync("extension/static/manifest.json", "utf8"));
     expect(extensionIdFromKey(key)).toBe("cdlghmlokolpmlichmfgbddfbbhjomkf");

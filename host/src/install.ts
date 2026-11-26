@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable } from "./install-lib";
+import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable, userPath } from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
 function fail(msg: string): never {
@@ -72,7 +72,7 @@ if (!fs.existsSync(tokenFile) || fs.readFileSync(tokenFile, "utf8").trim() === "
 }
 fs.chmodSync(tokenFile, 0o600);
 
-fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath }, null, 2));
+fs.writeFileSync(configPath(home), JSON.stringify({ copilotPath, path: userPath(process.env.PATH, path.delimiter) }, null, 2));
 
 const launcher = launcherScript(platform, process.execPath, hubJs);
 const launcherPath = path.join(dir, launcher.fileName);

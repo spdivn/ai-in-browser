@@ -2,6 +2,16 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
 
+/** Joins PATH lists keeping first occurrences; empty entries are dropped. */
+export function mergePath(delimiter: string, lists: (string | undefined)[]): string {
+  return [...new Set(lists.flatMap((l) => (l ?? "").split(delimiter)).filter(Boolean))].join(delimiter);
+}
+
+/** The user's PATH without the `node_modules/.bin` and node-gyp entries that `npm run` prepends. */
+export function userPath(envPath: string | undefined, delimiter: string): string {
+  return mergePath(delimiter, (envPath ?? "").split(delimiter).filter((p) => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)));
+}
+
 export function nativeManifest(launcherPath: string, extensionId: string) {
   return {
     name: HOST_NAME,
