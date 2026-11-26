@@ -3068,8 +3068,11 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     confirmed = true;
   }
   return serialized(async () => {
-    if (confirmed && (await pageChanged(name, target))) {
-      const error = "La pagina è cambiata dopo la conferma; ripeti browser_read_page.";
+    // Re-check every action: an earlier queued call may have navigated the tab off the approved host.
+    if (spec.kind !== "read" && (await pageChanged(name, target))) {
+      const error = confirmed
+        ? "La pagina è cambiata dopo la conferma; ripeti browser_read_page."
+        : "La pagina è cambiata prima dell'esecuzione; ripeti browser_read_page.";
       record({ type: "tool.activity", name, status: "error", detail: error });
       return { ok: false, error };
     }
