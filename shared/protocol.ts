@@ -1,0 +1,46 @@
+export type ToolContent =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string };
+
+export type ToolResult = { ok: true; content: ToolContent[] } | { ok: false; error: string };
+
+export interface PermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export type PromptBlock =
+  | { type: "text"; text: string }
+  | { type: "resource"; resource: { uri: string; mimeType: string; text: string } };
+
+export interface SessionUpdate {
+  sessionUpdate: string;
+  [key: string]: unknown;
+}
+
+export type CopilotState = "idle" | "starting" | "ready" | "error" | "exited";
+
+export type ExtToHub =
+  | { type: "session.start"; cwd?: string }
+  | { type: "prompt"; blocks: PromptBlock[] }
+  | { type: "cancel" }
+  | { type: "permission.reply"; requestId: number; optionId: string | null }
+  | { type: "tool.result"; callId: string; result: ToolResult };
+
+export type HubToExt =
+  | { type: "status"; copilot: CopilotState; message?: string }
+  | { type: "session.update"; update: SessionUpdate }
+  | { type: "prompt.done"; stopReason: string }
+  | { type: "prompt.error"; message: string }
+  | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
+
+export type IpcClientMsg =
+  | { type: "auth"; token: string }
+  | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };
+
+export type IpcServerMsg =
+  | { type: "auth.ok" }
+  | { type: "auth.error"; message: string }
+  | { type: "tool.result"; id: number; result: ToolResult };
