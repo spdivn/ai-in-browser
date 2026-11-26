@@ -1,0 +1,79 @@
+import net from "node:net";
+import type { IpcServerMsg, ToolResult } from "../../shared/protocol";
+import { LineDecoder, encodeLine } from "./ndjson";
+
+export const NOT_CONNECTED = "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva.";
+const CALL_TIMEOUT_MS = 120_000;
+
+export class HubClient {
+  private sock?: net.Socket;
+  private nextId = 1;
+  private pending = new Map<number, (r: ToolResult) => void>();
+
+  constructor(private path: string, private token: string) {}
+
+  async call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    let sock: net.Socket;
+    try {
+      sock = await this.connect();
+    } catch (e) {
+      return { ok: false, error: `${NOT_CONNECTED} (${e instanceof Error ? e.message : String(e)})` };
+    }
+    const id = this.nextId++;
+    return new Promise<ToolResult>((resolve) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, error: "Timeout: il browser non ha risposto." });
+      }, CALL_TIMEOUT_MS);
+      this.pending.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      sock.write(encodeLine({ type: "tool.call", id, name, args }));
+    });
+  }
+
+  close(): void {
+    this.sock?.destroy();
+  }
+
+  private connect(): Promise<net.Socket> {
+    if (this.sock && !this.sock.destroyed) return Promise.resolve(this.sock);
+    return new Promise((resolve, reject) => {
+      const sock = net.createConnection(this.path);
+      const decoder = new LineDecoder();
+      let authed = false;
+      sock.on("error", (e) => {
+        if (!authed) reject(e);
+      });
+      sock.on("connect", () => sock.write(encodeLine({ type: "auth", token: this.token })));
+      sock.on("data", (chunk) => {
+        for (const line of decoder.push(chunk)) {
+          let msg: IpcServerMsg;
+          try {
+            msg = JSON.parse(line) as IpcServerMsg;
+          } catch {
+            continue;
+          }
+          if (typeof msg !== "object" || msg === null) continue;
+          if (msg.type === "auth.ok") {
+            authed = true;
+            this.sock = sock;
+            resolve(sock);
+          } else if (msg.type === "auth.error") {
+            reject(new Error(msg.message));
+          } else if (msg.type === "tool.result") {
+            this.pending.get(msg.id)?.(msg.result);
+            this.pending.delete(msg.id);
+          }
+        }
+      });
+      sock.on("close", () => {
+        if (this.sock === sock) this.sock = undefined;
+        for (const r of this.pending.values()) r({ ok: false, error: "Connessione al browser persa." });
+        this.pending.clear();
+        if (!authed) reject(new Error("connection closed"));
+      });
+    });
+  }
+}
