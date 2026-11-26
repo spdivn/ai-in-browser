@@ -132,6 +132,9 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 .composer { margin: 0 12px 12px; padding: 10px 10px 8px 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); transition: border-color .15s, box-shadow .15s; }
 .composer:focus-within { border-color: var(--brand-3); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-3) 25%, transparent), var(--shadow); }
 .composer textarea { display: block; width: 100%; min-block-size: 1.5lh; max-block-size: 9lh; padding: 0; border: 0; outline: none; resize: none; background: transparent; color: var(--fg); font: inherit; field-sizing: content; }
+.model-select { display: block; max-width: 100%; margin: 0 0 6px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--muted); font: inherit; font-size: 12px; }
+.model-select[hidden] { display: none; }
+.model-select:hover, .model-select:focus-visible { color: var(--fg); }
 .composer-bar { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .hint { flex: 1; font-size: 11px; color: var(--muted); text-align: end; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .toggle { position: relative; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--muted); cursor: pointer; transition: all .15s; white-space: nowrap; }

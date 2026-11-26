@@ -1,8 +1,10 @@
-import type { ExtToHub, HubToExt, PromptBlock, ToolResult } from "../../shared/protocol";
+import type { ExtToHub, HubToExt, ModelsState, PromptBlock, ToolResult } from "../../shared/protocol";
 import type { AcpEvents } from "./acp-session";
 
 export interface SessionLike {
-  start(cwd: string): Promise<void>;
+  start(cwd: string, model?: string): Promise<void>;
+  models(): ModelsState | undefined;
+  setModel(modelId: string): Promise<void>;
   prompt(blocks: PromptBlock[]): Promise<string>;
   cancel(): void;
   stop(): void;
@@ -65,8 +67,12 @@ export class Hub {
         const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
-          await this.session.start(msg.cwd?.trim() || this.defaultCwd);
-          if (gen === this.startGen) this.send({ type: "status", copilot: "ready" });
+          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model);
+          if (gen === this.startGen) {
+            const models = this.session.models();
+            if (models) this.send({ type: "models", ...models });
+            this.send({ type: "status", copilot: "ready" });
+          }
         } catch (e) {
           if (gen === this.startGen) this.send({ type: "status", copilot: "error", message: describeStartError(e) });
         }
@@ -77,6 +83,15 @@ export class Hub {
           this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
         } catch (e) {
           this.send({ type: "prompt.error", message: errMsg(e) });
+        }
+        break;
+      case "model.set":
+        try {
+          await this.session.setModel(msg.modelId);
+          const models = this.session.models();
+          if (models) this.send({ type: "models", ...models });
+        } catch (e) {
+          this.send({ type: "prompt.error", message: `Cambio modello non riuscito: ${errMsg(e)}` });
         }
         break;
       case "cancel":

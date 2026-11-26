@@ -165,6 +165,31 @@ describe("side panel connection", () => {
     expect(document.body.classList.contains("debug")).toBe(true);
   });
 
+  it("lists models above the composer and switches model", () => {
+    last().emit({ type: "hub", msg: { type: "models", current: "m1", available: [{ id: "auto", name: "Auto" }, { id: "m1", name: "Model 1", description: "Versatile" }] } });
+    const sel = el<HTMLSelectElement>("model");
+    expect([...sel.options].map((o) => o.textContent)).toEqual(["Auto", "Model 1"]);
+    expect(sel.value).toBe("m1");
+    expect(sel.hidden).toBe(false);
+    sel.value = "auto";
+    sel.dispatchEvent(new Event("change"));
+    expect(last().sent).toContainEqual({ type: "hub", msg: { type: "model.set", modelId: "auto" } });
+    expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ model: "auto" });
+  });
+
+  it("attaches the page inline as text, not as a file resource", async () => {
+    el<HTMLInputElement>("attach").checked = true;
+    el<HTMLTextAreaElement>("input").value = "riassumi";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "page.context" }));
+    last().emit({ type: "page.context.result", context: { title: "T", url: "https://a.it/", text: "corpo" } });
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(blocks.every((b: any) => b.type === "text")).toBe(true);
+    expect(blocks[1].text).toContain("https://a.it/");
+    expect(blocks[1].text).toContain("corpo");
+  });
+
   it("backs off when the service worker keeps disconnecting", () => {
     const delays = [500, 1000, 2000, 4000, 5000, 5000];
     for (const [i, d] of delays.entries()) {

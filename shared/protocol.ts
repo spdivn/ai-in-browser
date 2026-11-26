@@ -21,8 +21,20 @@ export interface SessionUpdate {
 
 export type CopilotState = "idle" | "starting" | "ready" | "error" | "exited";
 
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+export interface ModelsState {
+  current: string;
+  available: ModelInfo[];
+}
+
 export type ExtToHub =
-  | { type: "session.start"; cwd?: string }
+  | { type: "session.start"; cwd?: string; model?: string }
+  | { type: "model.set"; modelId: string }
   | { type: "prompt"; blocks: PromptBlock[] }
   | { type: "cancel" }
   | { type: "permission.reply"; requestId: number; optionId: string | null }
@@ -30,6 +42,7 @@ export type ExtToHub =
 
 export type HubToExt =
   | { type: "status"; copilot: CopilotState; message?: string }
+  | ({ type: "models" } & ModelsState)
   | { type: "session.update"; update: SessionUpdate }
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }

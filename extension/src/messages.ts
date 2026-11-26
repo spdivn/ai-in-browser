@@ -19,7 +19,7 @@ export type SwToPanel =
   | { type: "page.context.result"; context?: PageContext; error?: string };
 
 export type PanelToSw =
-  | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "prompt" | "cancel" }> }
+  | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
   | { type: "page.context" };

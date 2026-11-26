@@ -11,6 +11,8 @@ function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => b
     prompt: vi.fn(async () => "end_turn"),
     cancel: vi.fn(),
     stop: vi.fn(),
+    models: vi.fn(() => undefined),
+    setModel: vi.fn(async () => {}),
     ...overrides,
   };
   const hub = new Hub((m) => (sent.push(m), deliver(m)), (e) => ((events = e), session), "/home/u");
@@ -21,8 +23,26 @@ describe("Hub", () => {
   it("starts a session in the default cwd and reports status", async () => {
     const { hub, sent, session } = setup();
     await hub.handle({ type: "session.start", cwd: "  " });
-    expect(session.start).toHaveBeenCalledWith("/home/u");
+    expect(session.start).toHaveBeenCalledWith("/home/u", undefined);
     expect(sent).toEqual([{ type: "status", copilot: "starting" }, { type: "status", copilot: "ready" }]);
+  });
+
+  it("passes the preferred model and reports the available models", async () => {
+    const models = { current: "m1", available: [{ id: "m1", name: "Model 1" }] };
+    const { hub, sent, session } = setup({ models: vi.fn(() => models) });
+    await hub.handle({ type: "session.start", model: "m1" });
+    expect(session.start).toHaveBeenCalledWith("/home/u", "m1");
+    expect(sent.slice(-2)).toEqual([{ type: "models", ...models }, { type: "status", copilot: "ready" }]);
+
+    await hub.handle({ type: "model.set", modelId: "m1" });
+    expect(session.setModel).toHaveBeenCalledWith("m1");
+    expect(sent.at(-1)).toEqual({ type: "models", ...models });
+  });
+
+  it("reports a failed model switch", async () => {
+    const { hub, sent } = setup({ setModel: vi.fn(async () => { throw new Error("nope"); }) });
+    await hub.handle({ type: "model.set", modelId: "x" });
+    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Cambio modello non riuscito: nope" });
   });
 
   it("explains a missing copilot binary", async () => {

@@ -18,6 +18,7 @@ const messagesEl = $("messages");
 const thinkingEl = $("thinking");
 const thinkingTextEl = $("thinking-text");
 const debugEl = $<HTMLInputElement>("debug");
+const modelEl = $<HTMLSelectElement>("model");
 const THINKING = "Copilot sta pensando…";
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
@@ -175,7 +176,8 @@ function renderUpdate(v: UpdateView): void {
 
 async function startSession(): Promise<void> {
   await settingsReady;
-  post({ type: "hub", msg: { type: "session.start", cwd: cwdEl.value } });
+  const { model } = await chrome.storage.local.get("model").catch(() => ({}) as { model?: unknown });
+  post({ type: "hub", msg: { type: "session.start", cwd: cwdEl.value, ...(typeof model === "string" && model ? { model } : {}) } });
 }
 
 function onHub(msg: HubToExt): void {
@@ -189,6 +191,19 @@ function onHub(msg: HubToExt): void {
       if (msg.copilot === "idle") void startSession();
       if (!ready) setBusy(false);
       refreshComposer();
+      break;
+    case "models":
+      modelEl.replaceChildren(
+        ...msg.available.map((m) => {
+          const o = document.createElement("option");
+          o.value = m.id;
+          o.textContent = m.name;
+          if (m.description) o.title = m.description;
+          return o;
+        }),
+      );
+      modelEl.value = msg.current;
+      modelEl.hidden = msg.available.length === 0;
       break;
     case "session.update":
       renderUpdate(describeUpdate(msg.update));
@@ -346,7 +361,8 @@ async function submit(): Promise<void> {
     if (attachEl.checked) {
       const r = await requestPageContext();
       if (r.context) {
-        blocks.push({ type: "resource", resource: { uri: r.context.url, mimeType: "text/plain", text: `# ${r.context.title}\n\n${r.context.text}` } });
+        // Inline text: a resource block becomes a temp file that Copilot would read with shell tools.
+        blocks.push({ type: "text", text: `Pagina corrente del browser (già letta, non serve rileggerla):\nTitolo: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
       } else {
         add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
       }
@@ -398,6 +414,10 @@ stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
+modelEl.onchange = () => {
+  post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
+  void chrome.storage.local.set({ model: modelEl.value });
+};
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 allowFormEl.addEventListener("submit", (e) => {
   e.preventDefault();

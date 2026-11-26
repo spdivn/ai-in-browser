@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { AcpSession } from "../host/src/acp-session";
+import { AcpSession, EXCLUDED_TOOLS } from "../host/src/acp-session";
 import { LineDecoder } from "../host/src/ndjson";
 
 function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean } = {}) {
@@ -19,10 +19,26 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
       received.push(msg);
       if (msg.method === "initialize") reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
       if (msg.method === "session/new")
-        reply(opts.newError ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } } : { jsonrpc: "2.0", id: msg.id, result: { sessionId: "s1" } });
+        reply(opts.newError ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } } : {
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                sessionId: "s1",
+                models: {
+                  currentModelId: "m1",
+                  availableModels: [
+                    { modelId: "auto", name: "Auto", description: "Let Copilot pick" },
+                    { modelId: "auto", name: "Auto" },
+                    { modelId: "m1", name: "Model 1", description: "Versatile" },
+                  ],
+                },
+              },
+            });
+      if (msg.method === "session/set_model") reply({ jsonrpc: "2.0", id: msg.id, result: {} });
       if (msg.method === "session/prompt") {
         promptId = msg.id;
         if (opts.holdPrompt) continue;
+        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Info: Disabled tools: bash, view" } } } });
         reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } } } });
         reply({ jsonrpc: "2.0", id: permId, method: "session/request_permission", params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } });
       }
@@ -41,7 +57,10 @@ describe("AcpSession", () => {
     const s = new AcpSession("/bin/copilot", { onUpdate: (u) => updates.push(u), onPermission, onExit: vi.fn() }, spawnFn as any);
 
     await s.start("/tmp");
-    expect(spawnFn).toHaveBeenCalledWith("/bin/copilot", ["--acp", "--allow-tool", "copilot-in-browser"], expect.objectContaining({ cwd: "/tmp" }));
+    expect(spawnFn).toHaveBeenCalledWith("/bin/copilot", ["--acp", "--allow-tool", "copilot-in-browser", "--excluded-tools", ...EXCLUDED_TOOLS], expect.objectContaining({ cwd: "/tmp" }));
+    expect(EXCLUDED_TOOLS).toEqual(expect.arrayContaining(["bash", "view", "edit", "create"]));
+    expect(s.models()).toEqual({ current: "m1", available: [{ id: "auto", name: "Auto", description: "Let Copilot pick" }, { id: "m1", name: "Model 1", description: "Versatile" }] });
+    expect(received.some((m) => m.method === "session/set_model")).toBe(false);
     expect(received.find((m) => m.method === "session/new").params).toEqual({ cwd: "/tmp", mcpServers: [] });
 
     const stop = await s.prompt([{ type: "text", text: "hi" }]);
@@ -49,6 +68,25 @@ describe("AcpSession", () => {
     expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } }]);
     expect(onPermission).toHaveBeenCalledWith({ title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] }, expect.any(AbortSignal));
     expect(received.find((m) => m.id === 99).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+  });
+
+  it("applies a preferred model if available and switches model on request", async () => {
+    const { proc, received } = fakeAgent();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp", "auto");
+    expect(received.find((m) => m.method === "session/set_model").params).toEqual({ sessionId: "s1", modelId: "auto" });
+    expect(s.models()?.current).toBe("auto");
+    await s.setModel("m1");
+    expect(received.filter((m) => m.method === "session/set_model").at(-1).params).toEqual({ sessionId: "s1", modelId: "m1" });
+    expect(s.models()?.current).toBe("m1");
+  });
+
+  it("ignores an unknown preferred model", async () => {
+    const { proc, received } = fakeAgent();
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp", "gone");
+    expect(received.some((m) => m.method === "session/set_model")).toBe(false);
+    expect(s.models()?.current).toBe("m1");
   });
 
   it("returns cancelled outcome when permission is refused", async () => {
@@ -147,7 +185,7 @@ describe("AcpSession", () => {
     const spawnFn = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : proc));
     const s = new AcpSession("C:\\Program Files\\copilot.cmd", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, spawnFn as any, "win32");
     await s.start("C:\\");
-    expect(spawnFn).toHaveBeenCalledWith('"C:\\Program Files\\copilot.cmd" --acp --allow-tool copilot-in-browser', [], expect.objectContaining({ shell: true }));
+    expect(spawnFn).toHaveBeenCalledWith(`"C:\\Program Files\\copilot.cmd" --acp --allow-tool copilot-in-browser --excluded-tools ${EXCLUDED_TOOLS.join(" ")}`, [], expect.objectContaining({ shell: true }));
     s.stop();
     expect(spawnFn).toHaveBeenLastCalledWith("taskkill", ["/pid", "42", "/T", "/F"], expect.anything());
     expect(proc.kill).not.toHaveBeenCalled();

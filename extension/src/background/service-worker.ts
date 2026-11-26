@@ -12,6 +12,7 @@ const HISTORY_LIMIT = 2000;
 
 let hub: chrome.runtime.Port | undefined;
 let lastStatus: HubToExt | undefined;
+let lastModels: HubToExt | undefined;
 let lastDisconnect = "Host non ancora connesso.";
 let history: SwToPanel[] = [];
 let confirmSeq = 0;
@@ -165,6 +166,10 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       lastStatus = msg;
       broadcast({ type: "hub", msg });
       break;
+    case "models":
+      lastModels = msg;
+      broadcast({ type: "hub", msg });
+      break;
     case "prompt.done":
     case "prompt.error":
       void hideOverlay();
@@ -184,6 +189,7 @@ function connectHub(): void {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
     lastStatus = undefined;
+    lastModels = undefined;
     void hideOverlay();
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
     for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
@@ -196,6 +202,7 @@ chrome.runtime.onConnect.addListener((port) => {
   panels.add(port);
   connectHub();
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
+  if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
   port.onDisconnect.addListener(() => panels.delete(port));

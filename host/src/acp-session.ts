@@ -1,7 +1,7 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { MCP_SERVER_NAME } from "../../shared/constants";
-import type { PermissionOption, PromptBlock, SessionUpdate } from "../../shared/protocol";
+import type { ModelsState, PermissionOption, PromptBlock, SessionUpdate } from "../../shared/protocol";
 import { JsonRpcPeer, RpcError } from "./jsonrpc";
 
 export interface AcpEvents {
@@ -24,6 +24,30 @@ export interface ChildLike {
 export type SpawnLike = (cmd: string, args: string[], opts: SpawnOptions) => ChildLike;
 
 const HANDSHAKE_TIMEOUT_MS = 30_000;
+
+/** Copilot built-ins that touch the local machine (shell, files, agents): a browser assistant must not use them. */
+export const EXCLUDED_TOOLS = [
+  "bash", "read_bash", "stop_bash", "list_bash", "view", "create", "edit", "grep", "glob", "sql", "session_store_sql",
+  "task", "read_agent", "list_agents", "write_agent", "stop_agent", "run_dynamic_workflow", "dynamic_workflows_manage",
+  "semantic_code_search", "skill",
+];
+
+/** Copilot reports --excluded-tools as an "Info:" chat message: not for the user. */
+const isToolInfo = (u: SessionUpdate) =>
+  u.sessionUpdate === "agent_message_chunk" && /^Info: (Disabled tools|Unknown tool name)/.test(String((u.content as { text?: unknown } | undefined)?.text ?? ""));
+
+function parseModels(raw: any): ModelsState | undefined {
+  if (!raw || !Array.isArray(raw.availableModels)) return undefined;
+  const seen = new Set<string>();
+  const available = [];
+  for (const m of raw.availableModels) {
+    const id = String(m?.modelId ?? "");
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    available.push({ id, name: String(m.name ?? id), ...(m.description ? { description: String(m.description) } : {}) });
+  }
+  return { current: String(raw.currentModelId ?? available[0]?.id ?? ""), available };
+}
 const STDERR_TAIL_BYTES = 4096;
 
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -39,6 +63,7 @@ export class AcpSession {
   private peer?: JsonRpcPeer;
   private sessionId?: string;
   private permAborts = new Set<AbortController>();
+  private modelState?: ModelsState;
 
   constructor(
     private copilotPath: string,
@@ -47,9 +72,10 @@ export class AcpSession {
     private platform: NodeJS.Platform = process.platform,
   ) {}
 
-  async start(cwd: string): Promise<void> {
+  async start(cwd: string, model?: string): Promise<void> {
     this.stop();
-    const args = ["--acp", "--allow-tool", MCP_SERVER_NAME];
+    // --excluded-tools is variadic: keep it last.
+    const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, "--excluded-tools", ...EXCLUDED_TOOLS];
     const isWin = this.platform === "win32";
     // Our browser tools enforce their own permissions, so Copilot must not ask again for them.
     // On Windows a .cmd shim needs a shell; pass one command string to avoid DEP0190.
@@ -69,7 +95,7 @@ export class AcpSession {
     });
 
     peer.onNotification = (method, params: any) => {
-      if (method === "session/update" && params?.sessionId === this.sessionId) this.events.onUpdate(params.update);
+      if (method === "session/update" && params?.sessionId === this.sessionId && !isToolInfo(params.update)) this.events.onUpdate(params.update);
     };
     peer.onRequest = async (method, params: any) => {
       if (method === "session/request_permission") {
@@ -119,12 +145,16 @@ export class AcpSession {
         "initialize",
       );
       const res = await withTimeout(
-        peer.request<{ sessionId: string }>("session/new", { cwd, mcpServers: [] }),
+        peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }),
         HANDSHAKE_TIMEOUT_MS,
         "session/new",
       );
       if (this.proc !== proc) throw new Error("Sessione sostituita durante l'avvio");
       this.sessionId = res.sessionId;
+      this.modelState = parseModels(res.models);
+      if (model && this.modelState && model !== this.modelState.current && this.modelState.available.some((m) => m.id === model)) {
+        await withTimeout(this.setModel(model), HANDSHAKE_TIMEOUT_MS, "session/set_model");
+      }
       ready = true;
     } catch (e) {
       if (this.proc === proc) this.stop();
@@ -138,6 +168,16 @@ export class AcpSession {
     return res.stopReason;
   }
 
+  models(): ModelsState | undefined {
+    return this.modelState;
+  }
+
+  async setModel(modelId: string): Promise<void> {
+    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    await this.peer.request("session/set_model", { sessionId: this.sessionId, modelId });
+    if (this.modelState) this.modelState = { ...this.modelState, current: modelId };
+  }
+
   cancel(): void {
     abortAll(this.permAborts);
     if (this.peer && this.sessionId) this.peer.notify("session/cancel", { sessionId: this.sessionId });
@@ -149,6 +189,7 @@ export class AcpSession {
     this.proc = undefined;
     this.peer = undefined;
     this.sessionId = undefined;
+    this.modelState = undefined;
     abortAll(this.permAborts);
     peer?.close(new Error("copilot arrestato"));
     if (p) this.kill(p);
