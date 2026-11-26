@@ -1,7 +1,7 @@
+import { t } from "../i18n";
 import type { OverlayView } from "./overlay-labels";
 import { overlayHide, overlayShow } from "./overlay-page";
 
-export const OVERLAY_TITLE = "Copilot sta lavorando qui";
 const MOVE_MS = 450;
 const IDLE_HIDE_MS = 15_000;
 
@@ -19,7 +19,7 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   if (overlayTabId !== undefined && overlayTabId !== tabId) await run(overlayTabId, overlayHide, [true]).catch(() => {});
   overlayTabId = tabId;
   try {
-    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, OVERLAY_TITLE]);
+    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, t("overlay.title")]);
     if (shown && !shown.reducedMotion) await new Promise((r) => setTimeout(r, MOVE_MS));
   } catch {
     // Page not scriptable: act without overlay.

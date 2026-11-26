@@ -4,6 +4,7 @@ import { toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { applyActionIcon } from "../icon";
+import { resolveLang, setLang, t } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
@@ -30,12 +31,14 @@ let execChain: Promise<unknown> = Promise.resolve();
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
-  .get("perm")
+  .get(["perm", "lang"])
   .then((r) => {
+    setLang(resolveLang(r.lang));
     if (r.perm) permState = r.perm as PermissionState;
   })
   .catch(() => {});
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.lang) setLang(resolveLang(changes.lang.newValue));
   if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
@@ -97,7 +100,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
     broadcast(message);
     updateBadge();
     if (panels.size === 0) {
-      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: "Copilot chiede una conferma: apri il side panel." });
+      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: t("notification") });
     }
   });
 }
@@ -261,7 +264,7 @@ chrome.runtime.onConnect.addListener((port) => {
           const text = first?.type === "text" ? first.text : "";
           const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
           record({ type: "user.prompt", text, ...(images.length ? { images } : {}) });
-          noteChat(text || "🖼️ Immagine");
+          noteChat(text || t("image.chat"));
         }
         hub.postMessage(m.msg);
         break;

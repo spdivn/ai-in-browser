@@ -3,9 +3,10 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type Permission
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
-import { PAGE_MARKER, TITLE_REQUEST, describeUpdate, splitTitle, stripPage, type UpdateView } from "./updates";
+import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, type ChatEntry } from "../chats";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
+import { localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,7 +33,7 @@ const themesEl = $<HTMLFieldSetElement>("themes");
 const customColorsEl = $("custom-colors");
 const colorFromEl = $<HTMLInputElement>("color-from");
 const colorToEl = $<HTMLInputElement>("color-to");
-const THINKING = "Copilot sta pensando…";
+const langEl = $<HTMLSelectElement>("lang");
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
 const attachEl = $<HTMLInputElement>("attach");
@@ -43,13 +44,12 @@ const thumbsEl = $("thumbs");
 const imageFileEl = $<HTMLInputElement>("image-file");
 const chipEls = [...document.querySelectorAll<HTMLButtonElement>(".chip")];
 
-const TOOL_STATUS: Record<string, string> = { pending: "in attesa", in_progress: "in corso", completed: "fatto", failed: "errore", running: "in corso", done: "fatto", denied: "negato", error: "errore" };
+const TOOL_STATUS: Record<string, Key> = { pending: "tool.pending", in_progress: "tool.running", completed: "tool.done", failed: "tool.failed", running: "tool.running", done: "tool.done", denied: "tool.denied", error: "tool.failed" };
 
 function setMode(mode: Mode): void {
   for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
 }
 
-const STATUS_LABEL: Record<CopilotState, string> = { idle: "In attesa", starting: "Avvio di Copilot…", ready: "Pronto", error: "Errore", exited: "Sessione terminata" };
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 5000;
@@ -74,6 +74,8 @@ let pendingImages: ImageData[] = [];
 let chats: ChatEntry[] = [];
 let theme: ThemeSettings = DEFAULT_THEME;
 let ready = false;
+/** The last hub status, re-rendered when the language changes. */
+let copilotStatus: { state: CopilotState; message?: string } | undefined;
 let busy = false;
 let submitting = false;
 let perm: PermissionState = DEFAULT_PERMISSIONS;
@@ -82,8 +84,9 @@ const toolEls = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme"])
+  .get(["perm", "cwd", "debug", "chats", "theme", "lang"])
   .then((r) => {
+    applyLang(resolveLang(r.lang));
     setTheme({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined) });
     chats = (r.chats as ChatEntry[] | undefined) ?? [];
     renderChats();
@@ -130,12 +133,12 @@ function addUserImage(bubble: HTMLElement, img: { mimeType: string; data?: strin
   if (img.data) {
     const el = document.createElement("img");
     el.src = dataUrl({ mimeType: img.mimeType, data: img.data });
-    el.alt = "Immagine allegata";
+    el.alt = t("image.alt");
     box.append(el);
   } else {
     const el = document.createElement("span");
     el.className = "img-missing";
-    el.textContent = "🖼️ Immagine allegata";
+    el.textContent = t("image.missing");
     box.append(el);
   }
   scrollToEnd();
@@ -148,12 +151,12 @@ function renderThumbs(): void {
       const li = document.createElement("li");
       const el = document.createElement("img");
       el.src = dataUrl(img);
-      el.alt = `Immagine ${i + 1}`;
+      el.alt = t("image.n", { n: i + 1 });
       const rm = document.createElement("button");
       rm.type = "button";
       rm.textContent = "✕";
-      rm.title = "Rimuovi";
-      rm.setAttribute("aria-label", `Rimuovi immagine ${i + 1}`);
+      rm.title = t("remove");
+      rm.setAttribute("aria-label", t("image.remove", { n: i + 1 }));
       rm.onclick = () => {
         pendingImages = pendingImages.filter((p) => p !== img);
         renderThumbs();
@@ -168,7 +171,7 @@ function renderThumbs(): void {
 async function addImages(files: Iterable<File>): Promise<void> {
   for (const file of files) {
     if (pendingImages.length >= MAX_IMAGES) {
-      add("msg notice error", `Puoi allegare al massimo ${MAX_IMAGES} immagini per messaggio.`);
+      add("msg notice error", t("image.max", { n: MAX_IMAGES }));
       break;
     }
     try {
@@ -204,7 +207,9 @@ function pill(el: HTMLElement, label: string, status?: string): void {
   dot.className = "dot";
   const text = document.createElement("span");
   text.className = "label";
-  text.textContent = status ? `${label} — ${TOOL_STATUS[status] ?? status}` : label;
+  const statusKey = status ? TOOL_STATUS[status] : undefined;
+  text.textContent = status ? `${label} — ${statusKey ? t(statusKey) : status}` : label;
+  el.dataset.label = label;
   el.title = text.textContent;
   el.replaceChildren(dot, text);
 }
@@ -229,8 +234,8 @@ function renderSwatches(): void {
     return label;
   };
   themesEl.replaceChildren(
-    ...Object.entries(PRESETS).map(([id, p]) => swatch(id, p.name, `linear-gradient(135deg, ${p.from}, ${p.to})`)),
-    swatch("custom", "Personalizzato", "conic-gradient(#f03e3e, #fab005, #40c057, #228be6, #be4bdb, #f03e3e)"),
+    ...Object.entries(PRESETS).map(([id, p]) => swatch(id, t(`theme.${id}` as Key), `linear-gradient(135deg, ${p.from}, ${p.to})`)),
+    swatch("custom", t("theme.custom"), "conic-gradient(#f03e3e, #fab005, #40c057, #228be6, #be4bdb, #f03e3e)"),
   );
 }
 
@@ -253,10 +258,10 @@ function saveTheme(t: ThemeSettings): void {
 
 function setBusy(b: boolean): void {
   busy = b;
-  if (b) setStatus(thinkingTextEl.textContent ?? THINKING, "busy");
+  if (b) setStatus(thinkingTextEl.textContent || t("thinking"), "busy");
   else {
-    thinkingTextEl.textContent = THINKING;
-    if (ready) setStatus(STATUS_LABEL.ready, "ready");
+    thinkingTextEl.textContent = t("thinking");
+    if (ready) setStatus(t("status.ready"), "ready");
   }
   refreshComposer();
 }
@@ -283,6 +288,30 @@ function onTitle(title: string): void {
 function setStatus(text: string, cls: string): void {
   statusEl.textContent = text;
   statusEl.className = `status ${cls}`;
+}
+
+function renderCopilotStatus(): void {
+  if (!copilotStatus || busy) return;
+  const { state, message } = copilotStatus;
+  setStatus(t(`status.${state}`) + (message ? `: ${message}` : ""), state);
+}
+
+/** Switches the panel language: static texts, then everything rendered from data. */
+function applyLang(lang: Lang): void {
+  setLang(lang);
+  document.documentElement.lang = lang;
+  langEl.value = lang;
+  DATE_FMT = dateFormat(lang);
+  localize(document);
+  if (!busy) thinkingTextEl.textContent = t("thinking");
+  renderSwatches();
+  setTheme(theme);
+  renderChats();
+  renderAllowlist();
+  renderCopilotStatus();
+  for (const el of document.querySelectorAll<HTMLElement>(".tool, .activity")) {
+    if (el.dataset.label) pill(el, el.dataset.label, el.dataset.status || undefined);
+  }
 }
 
 function showBanner(text: string | null): void {
@@ -327,7 +356,7 @@ function renderUpdate(v: UpdateView): void {
       onTitle(title);
     }
     if (pending || !body) return;
-    if (busy) setStatus("Sta scrivendo…", "busy");
+    if (busy) setStatus(t("status.writing"), "busy");
     agentEl ??= add("msg agent");
     agentEl.replaceChildren(renderMarkdown(body));
     refreshComposer();
@@ -371,7 +400,8 @@ async function startSession(resumeId?: string): Promise<void> {
   });
 }
 
-const DATE_FMT = new Intl.DateTimeFormat("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const dateFormat = (lang: Lang) => new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+let DATE_FMT = dateFormat("it");
 
 function renderChats(): void {
   renderHeader();
@@ -397,8 +427,8 @@ function renderChats(): void {
       del.type = "button";
       del.className = "chat-del";
       del.textContent = "✕";
-      del.title = "Rimuovi dalla lista";
-      del.setAttribute("aria-label", `Rimuovi ${c.title}`);
+      del.title = t("history.remove");
+      del.setAttribute("aria-label", t("remove.named", { name: c.title }));
       del.onclick = () => chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) });
       li.append(open, del);
       return li;
@@ -410,7 +440,8 @@ function onHub(msg: HubToExt): void {
   switch (msg.type) {
     case "status":
       showBanner(null);
-      setStatus(STATUS_LABEL[msg.copilot] + (msg.message ? `: ${msg.message}` : ""), msg.copilot);
+      copilotStatus = { state: msg.copilot, message: msg.message };
+      renderCopilotStatus();
       ready = msg.copilot === "ready";
       // The service worker drops its history on session.start: mirror that in every open panel.
       if (msg.copilot === "starting") clearTranscript();
@@ -441,12 +472,12 @@ function onHub(msg: HubToExt): void {
     case "prompt.done":
       endAgent();
       setBusy(false);
-      if (msg.stopReason !== "end_turn") add("msg notice", `Interrotto (${msg.stopReason}).`);
+      if (msg.stopReason !== "end_turn") add("msg notice", t("interrupted", { reason: msg.stopReason }));
       break;
     case "prompt.error":
       endAgent();
       setBusy(false);
-      add("msg notice error", `Errore: ${msg.message}`);
+      add("msg notice error", t("error", { message: msg.message }));
       break;
   }
 }
@@ -501,12 +532,13 @@ function onDisconnect(p: chrome.runtime.Port): void {
   if (p !== port || !portAlive) return;
   portAlive = false;
   ready = false;
-  resolvePageContext({ error: "connessione al service worker persa" });
+  resolvePageContext({ error: t("page.lost") });
   // The new service worker replays its own history and pending requests on connect.
   clearTranscript();
   for (const id of [...cards.keys()]) removeCard(id);
   showBanner(null);
-  setStatus("Service worker disconnesso, riconnessione…", "error");
+  copilotStatus = undefined;
+  setStatus(t("status.swLost"), "error");
   refreshComposer();
   if (reconnectTimer) return;
   if (Date.now() - connectedAt >= STABLE_CONNECTION_MS) reconnectDelay = RECONNECT_MIN_MS;
@@ -521,7 +553,7 @@ function post(m: PanelToSw): boolean {
   } catch (e) {
     // The port died before its onDisconnect fired: the new service worker would not know this request.
     onDisconnect(port);
-    add("msg notice error", `Messaggio non inviato (${e instanceof Error ? e.message : String(e)}): riprova dopo la riconnessione.`);
+    add("msg notice error", t("notSent", { error: e instanceof Error ? e.message : String(e) }));
     return false;
   }
 }
@@ -534,11 +566,10 @@ function onMessage(m: SwToPanel): void {
     case "hub.disconnected":
       // Pending cards are removed by the request.resolved messages the service worker sends first.
       ready = false;
-      setStatus("Host non connesso", "error");
+      copilotStatus = undefined;
+      setStatus(t("status.hostLost"), "error");
       setBusy(false);
-      showBanner(
-        `Host nativo non disponibile (${m.message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run setup\npoi ricarica l'estensione.`,
-      );
+      showBanner(t("hostBanner", { message: m.message }));
       break;
     case "user.prompt": {
       endAgent();
@@ -550,16 +581,16 @@ function onMessage(m: SwToPanel): void {
     }
     case "confirm": {
       const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
-      const buttons = [{ label: "Consenti", onClick: () => reply("allow") }];
-      if (m.canAlwaysAllow) buttons.push({ label: "Consenti sempre per questo sito", onClick: () => reply("always") });
-      buttons.push({ label: "Nega", onClick: () => reply("deny") });
+      const buttons = [{ label: t("allow"), onClick: () => reply("allow") }];
+      if (m.canAlwaysAllow) buttons.push({ label: t("allowAlways"), onClick: () => reply("always") });
+      buttons.push({ label: t("deny"), onClick: () => reply("deny") });
       addCard(m.id, `🌐 ${m.description}`, buttons);
       break;
     }
     case "permission":
       addCard(m.id, `🔐 ${m.title}`, [
         ...m.options.map((o) => ({ label: o.name, onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: o.optionId }) })),
-        { label: "Annulla", onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
+        { label: t("cancel"), onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
       ]);
       break;
     case "request.resolved":
@@ -568,7 +599,7 @@ function onMessage(m: SwToPanel): void {
     case "tool.activity":
       endAgent();
       pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
-      if (m.status === "running") setActivity(`${overlayView(m.name, {})?.label ?? "Lavoro sulla pagina"}…`);
+      if (m.status === "running") setActivity(`${overlayView(m.name, {})?.label ?? t("activity.page")}…`);
       refreshComposer();
       break;
     case "page.context.result":
@@ -598,13 +629,13 @@ async function submit(): Promise<void> {
       const r = await requestPageContext();
       if (r.context) {
         // Inline text: a resource block becomes a temp file that Copilot would read with shell tools.
-        blocks.push({ type: "text", text: `${PAGE_MARKER}\nTitolo: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
+        blocks.push({ type: "text", text: `${pageMarker()}\n${t("page.title")}: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
       } else {
-        add("msg notice error", `Impossibile allegare la pagina: ${r.error}`);
+        add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
       }
     }
     // Until the model names the chat, ask it for a title (hidden from the answer by splitTitle).
-    if (!chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: TITLE_REQUEST });
+    if (!chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: titleRequest() });
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
@@ -625,8 +656,8 @@ function renderAllowlist(): void {
       li.textContent = host;
       const rm = document.createElement("button");
       rm.type = "button";
-      rm.textContent = "Rimuovi";
-      rm.setAttribute("aria-label", `Rimuovi ${host}`);
+      rm.textContent = t("remove");
+      rm.setAttribute("aria-label", t("remove.named", { name: host }));
       rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, allowlist: perm.allowlist.filter((h) => h !== host) } });
       li.append(rm);
       return li;
@@ -692,6 +723,7 @@ schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme
 contrastEl.onchange = () => saveTheme({ ...theme, contrast: contrastEl.checked });
 themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputElement).value });
 customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } });
+langEl.onchange = () => chrome.storage.local.set({ lang: langEl.value });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 allowFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -710,6 +742,7 @@ allowInputEl.oninput = () => allowInputEl.removeAttribute("aria-invalid");
 connect();
 
 chrome.storage.onChanged.addListener((changes) => {
+  if (changes.lang) applyLang(resolveLang(changes.lang.newValue));
   if (changes.debug) setDebug(changes.debug.newValue === true);
   if (changes.theme) setTheme({ ...DEFAULT_THEME, ...(changes.theme.newValue as Partial<ThemeSettings> | undefined) });
   if (changes.chats) {

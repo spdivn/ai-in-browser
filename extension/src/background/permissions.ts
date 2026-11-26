@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { ToolKind } from "../../../shared/tools";
 
 export type Mode = "readonly" | "ask" | "auto";
@@ -52,20 +53,20 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
   const host = hostOf(url) ?? "browser";
   switch (name) {
     case "browser_click":
-      return `Click su ${args.ref} in ${host}`;
+      return t("action.click", { ref: String(args.ref), host });
     case "browser_type":
-      return `Scrivere "${String(args.text).slice(0, 60)}" in ${args.ref} su ${host}`;
+      return t("action.type", { text: String(args.text).slice(0, 60), ref: String(args.ref), host });
     case "browser_navigate":
-      return `Navigare a ${args.url}`;
+      return t("action.navigate", { url: String(args.url) });
     case "browser_press_key":
-      return `Premere ${args.key} su ${host}`;
+      return t("action.key", { key: String(args.key), host });
     case "browser_scroll":
-      return `Scorrere la pagina su ${host}`;
+      return t("action.scroll", { host });
     case "browser_tab_new":
-      return `Aprire una nuova tab: ${args.url}`;
+      return t("action.tabNew", { url: String(args.url) });
     case "browser_tab_close":
-      return `Chiudere la tab ${args.tabId} (${host})`;
+      return t("action.tabClose", { tab: String(args.tabId), host });
     default:
-      return `${name} su ${host}`;
+      return t("action.other", { name, host });
   }
 }

@@ -1,15 +1,27 @@
 import type { SessionUpdate } from "../../../shared/protocol";
 
+import { getLang, type Lang } from "../i18n";
+
 /** Starts the page text attached to a prompt; resumed chats replay it, the panel hides it. */
 export const PAGE_MARKER = "Pagina corrente del browser (già letta, non serve rileggerla):";
+const PAGE_MARKER_EN = "Current browser page (already read, no need to read it again):";
 
 /** Starts the request for a chat title, sent with the first prompt of a chat; the panel hides it too. */
 export const TITLE_MARKER = "[Nota dell'interfaccia, non citarla:";
-export const TITLE_REQUEST = `${TITLE_MARKER} inizia la risposta con <title>titolo di 2-5 parole per questa chat, nella lingua dell'utente</title> e poi rispondi normalmente.]`;
+const TITLE_MARKER_EN = "[Interface note, do not mention it:";
+const TITLE_REQUESTS: Record<Lang, string> = {
+  it: `${TITLE_MARKER} inizia la risposta con <title>titolo di 2-5 parole per questa chat, nella lingua dell'utente</title> e poi rispondi normalmente.]`,
+  en: `${TITLE_MARKER_EN} start your answer with <title>a 2-5 word title for this chat, in the user's language</title> and then answer normally.]`,
+};
+/** Both languages: a chat may be resumed after switching language. */
+const MARKERS = [PAGE_MARKER, PAGE_MARKER_EN, TITLE_MARKER, TITLE_MARKER_EN];
+
+export const pageMarker = (): string => (getLang() === "en" ? PAGE_MARKER_EN : PAGE_MARKER);
+export const titleRequest = (): string => TITLE_REQUESTS[getLang()];
 
 /** The user's own words from a (replayed) prompt, without the attached page or the title request. */
 export function stripPage(text: string): string {
-  const cuts = [PAGE_MARKER, TITLE_MARKER].map((m) => text.indexOf(m)).filter((i) => i >= 0);
+  const cuts = MARKERS.map((m) => text.indexOf(m)).filter((i) => i >= 0);
   return (cuts.length ? text.slice(0, Math.min(...cuts)) : text).trimEnd();
 }
 
@@ -63,18 +75,29 @@ export function describeUpdate(u: SessionUpdate): UpdateView {
   }
 }
 
-const PHRASES: Record<string, string[]> = {
-  read: ["Leggo con attenzione…", "Do un'occhiata ai contenuti…", "Sfoglio le informazioni…", "Studio i dettagli…"],
-  search: ["Cerco gli strumenti giusti…", "Frugo tra le idee…", "Vado a caccia di indizi…"],
-  fetch: ["Recupero informazioni…", "Raccolgo i dati…"],
-  execute: ["Faccio girare gli ingranaggi…", "Elaboro…", "Ci lavoro su…"],
-  edit: ["Prendo appunti…", "Sistemo le idee…"],
-  other: ["Ci rifletto un attimo…", "Metto insieme i pezzi…", "Riordino le idee…", "Faccio due conti…", "Consulto l'oracolo…", "Scaldo i neuroni…"],
+const PHRASES: Record<Lang, Record<string, string[]>> = {
+  it: {
+    read: ["Leggo con attenzione…", "Do un'occhiata ai contenuti…", "Sfoglio le informazioni…", "Studio i dettagli…"],
+    search: ["Cerco gli strumenti giusti…", "Frugo tra le idee…", "Vado a caccia di indizi…"],
+    fetch: ["Recupero informazioni…", "Raccolgo i dati…"],
+    execute: ["Faccio girare gli ingranaggi…", "Elaboro…", "Ci lavoro su…"],
+    edit: ["Prendo appunti…", "Sistemo le idee…"],
+    other: ["Ci rifletto un attimo…", "Metto insieme i pezzi…", "Riordino le idee…", "Faccio due conti…", "Consulto l'oracolo…", "Scaldo i neuroni…"],
+  },
+  en: {
+    read: ["Reading carefully…", "Taking a look…", "Leafing through the details…", "Studying the fine print…"],
+    search: ["Looking for the right tools…", "Rummaging through ideas…", "Hunting for clues…"],
+    fetch: ["Fetching information…", "Gathering data…"],
+    execute: ["Turning the gears…", "Crunching…", "Working on it…"],
+    edit: ["Taking notes…", "Tidying up my thoughts…"],
+    other: ["Thinking it over…", "Putting the pieces together…", "Sorting my thoughts…", "Doing the math…", "Consulting the oracle…", "Warming up the neurons…"],
+  },
 };
 
 /** A friendly, stable-per-call phrase for a tool call; never reveals paths or tool names. */
 export function friendlyToolLabel(id: string, kind?: string): string {
-  const list = PHRASES[kind ?? ""] ?? PHRASES.other!;
+  const phrases = PHRASES[getLang()];
+  const list = phrases[kind ?? ""] ?? phrases.other!;
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return list[h % list.length]!;

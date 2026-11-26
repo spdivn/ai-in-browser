@@ -1,10 +1,10 @@
+import { t } from "../i18n";
+
 export interface OverlayView {
   label: string;
   ref: string | null;
   click: boolean;
 }
-
-const SCROLL: Record<string, string> = { up: "su", down: "giù" };
 
 function refOf(args: Record<string, unknown>): string | null {
   return typeof args.ref === "string" && /^e\d+$/.test(args.ref) ? args.ref : null;
@@ -14,23 +14,23 @@ function refOf(args: Record<string, unknown>): string | null {
 export function overlayView(name: string, args: Record<string, unknown>): OverlayView | null {
   switch (name) {
     case "browser_click":
-      return { label: "Clic", ref: refOf(args), click: true };
+      return { label: t("overlay.click"), ref: refOf(args), click: true };
     case "browser_type":
-      return { label: "Digitazione", ref: refOf(args), click: true };
+      return { label: t("overlay.type"), ref: refOf(args), click: true };
     case "browser_scroll": {
       const ref = refOf(args);
-      if (ref) return { label: "Scorrimento", ref, click: false };
-      return { label: `Scorrimento ${SCROLL[String(args.direction)] ?? "giù"}`, ref: null, click: false };
+      if (ref) return { label: t("overlay.scroll"), ref, click: false };
+      return { label: t(args.direction === "up" ? "overlay.scrollUp" : "overlay.scrollDown"), ref: null, click: false };
     }
     case "browser_press_key":
-      return { label: `Tasto ${String(args.key)}`, ref: null, click: false };
+      return { label: t("overlay.key", { key: String(args.key) }), ref: null, click: false };
     case "browser_navigate":
-      return { label: args.url === "back" ? "Indietro" : args.url === "forward" ? "Avanti" : "Navigazione", ref: null, click: false };
+      return { label: args.url === "back" ? t("overlay.back") : args.url === "forward" ? t("overlay.forward") : t("overlay.navigate"), ref: null, click: false };
     case "browser_read_page":
     case "browser_get_page_text":
-      return { label: "Lettura della pagina", ref: null, click: false };
+      return { label: t("overlay.read"), ref: null, click: false };
     case "browser_find":
-      return { label: "Ricerca", ref: null, click: false };
+      return { label: t("overlay.find"), ref: null, click: false };
     default:
       return null;
   }

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type { ImageData } from "../../../shared/protocol";
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -37,11 +38,11 @@ async function shrink(file: Blob): Promise<ImageData | null> {
 
 /** Reads a pasted/dropped/picked image for the prompt, scaling down large ones. */
 export async function readImage(file: File): Promise<ImageData> {
-  if (!IMAGE_TYPES.includes(file.type)) throw new Error(`"${file.name}": formato non supportato (usa PNG, JPEG, GIF o WebP)`);
+  if (!IMAGE_TYPES.includes(file.type)) throw new Error(t("image.type", { name: file.name }));
   // GIFs keep their animation frames only if sent as they are.
   const small = file.type === "image/gif" ? null : await shrink(file).catch(() => null);
   if (small) return small;
-  if (file.size > MAX_RAW_BYTES) throw new Error(`"${file.name}": immagine troppo grande (max 5 MB)`);
+  if (file.size > MAX_RAW_BYTES) throw new Error(t("image.size", { name: file.name }));
   return { mimeType: file.type, data: toBase64(await file.arrayBuffer()) };
 }
 

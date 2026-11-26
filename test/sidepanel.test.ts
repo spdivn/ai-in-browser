@@ -62,6 +62,7 @@ describe("splitTitle", () => {
   it("hides the title request in replayed prompts", () => {
     expect(stripPage(`ciao\n${TITLE_MARKER} blah`)).toBe("ciao");
     expect(stripPage(`ciao\n${PAGE_MARKER}\nx\n${TITLE_MARKER} y`)).toBe("ciao");
+    expect(stripPage("hi\nCurrent browser page (already read, no need to read it again):\nx\n[Interface note, do not mention it: y")).toBe("hi");
   });
 });
 
@@ -118,7 +119,7 @@ describe("side panel connection", () => {
       },
       storage: {
         local: {
-          get: vi.fn(async () => ({ chats: [{ id: "old", title: "Riassumi Jira", updatedAt: Date.UTC(2026, 10, 25, 9, 30) }, { id: "cur", title: "Attuale", updatedAt: 0 }] })),
+          get: vi.fn(async () => ({ lang: "it", chats: [{ id: "old", title: "Riassumi Jira", updatedAt: Date.UTC(2026, 10, 25, 9, 30) }, { id: "cur", title: "Attuale", updatedAt: 0 }] })),
           set: vi.fn(async () => {}),
         },
         onChanged: { addListener: vi.fn() },
@@ -277,6 +278,35 @@ describe("side panel connection", () => {
 
     last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
     expect(el("status").textContent).toBe("Pronto");
+  });
+
+  it("switches the whole panel to English from the settings", async () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
+    await vi.waitFor(() => expect(el<HTMLSelectElement>("lang").value).toBe("it"));
+    expect(el("status").textContent).toBe("Pronto");
+
+    el<HTMLSelectElement>("lang").value = "en";
+    el("lang").dispatchEvent(new Event("change"));
+    expect(set).toHaveBeenCalledWith({ lang: "en" });
+    for (const f of listeners) f({ lang: { newValue: "en" } });
+
+    expect(document.documentElement.lang).toBe("en");
+    expect(el("status").textContent).toBe("Ready");
+    expect(el<HTMLTextAreaElement>("input").placeholder).toBe("Ask Copilot…");
+    expect(el("welcome").querySelector("h1")!.textContent).toBe("Hi! How can I help?");
+    expect(el("welcome").querySelector<HTMLElement>(".chip")!.dataset.prompt).toBe("Summarize this page");
+    // Labels wrapping a control keep it.
+    expect(el("debug").closest("label")!.textContent).toContain("Debug mode");
+    expect(el("themes").querySelector("label")!.title).toBe("Purple");
+
+    el<HTMLTextAreaElement>("input").value = "hello";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(blocks.at(-1).text).toContain("[Interface note, do not mention it:");
+    last().emit({ type: "user.prompt", text: "hello" });
+    expect(el("status").textContent).toBe("Copilot is thinking…");
   });
 
   it("does not ask again for a title once the chat has one", async () => {
