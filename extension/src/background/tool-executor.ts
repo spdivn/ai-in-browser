@@ -2,6 +2,7 @@ import type { ToolResult } from "../../../shared/protocol";
 import type { PageContext } from "../messages";
 import { consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
+import { redactText } from "./redact";
 import {
   clickRef,
   editableText,
@@ -291,14 +292,20 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
 }
 
 /** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
-export async function executeTool(name: string, args: Record<string, unknown>, tabId?: number): Promise<ToolResult> {
+/** `excluded` tells the sites the user excluded: their titles and URLs are not returned. */
+export async function executeTool(
+  name: string,
+  args: Record<string, unknown>,
+  tabId?: number,
+  excluded: (url?: string) => boolean = () => false,
+): Promise<ToolResult> {
   const tid = async () => tabId ?? (await targetTab()).id!;
   try {
     switch (name) {
       case "browser_tabs_list": {
         const tabs = await chrome.tabs.query({});
         const current = await targetTab().catch(() => undefined);
-        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${t.title}\t${t.url}`).join("\n"));
+        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${excluded(t.url) ? "(sito escluso)" : `${t.title}\t${t.url}`}`).join("\n"));
       }
       case "browser_tab_select": {
         // Target only: the tab is not brought to the front, so the user keeps their current tab.
@@ -329,13 +336,13 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
       case "browser_console": {
         const id = await tid();
         await hold(id);
-        return text(tail(consoleLines(id)) || "Nessun messaggio in console.");
+        return text(redactText(tail(consoleLines(id))) || "Nessun messaggio in console.");
       }
       case "browser_network": {
         const id = await tid();
         await hold(id);
         return text(
-          tail(networkLines(id)) ||
+          redactText(tail(networkLines(id))) ||
             "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.",
         );
       }
@@ -348,7 +355,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
         else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
         const t = await chrome.tabs.get(id);
-        return text(`Pagina caricata: ${t.title} (${t.url})`);
+        return text(excluded(t.url) ? "Pagina caricata (sito escluso)." : `Pagina caricata: ${t.title} (${t.url})`);
       }
       case "browser_click": {
         const r = await runInTab(await tid(), clickRef, [String(args.ref)]);

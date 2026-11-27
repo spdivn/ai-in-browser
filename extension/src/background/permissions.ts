@@ -6,6 +6,8 @@ export type Mode = "readonly" | "ask" | "auto";
 export interface PermissionState {
   mode: Mode;
   allowlist: string[];
+  /** Excluded sites: no tool may read or act on them. Missing in state saved by older versions. */
+  blocklist?: string[];
 }
 
 export type Decision = { decision: "allow" } | { decision: "deny"; reason: string } | { decision: "ask"; canAlwaysAllow: boolean };
@@ -29,24 +31,49 @@ export function isBlockedUrl(url?: string): boolean {
   );
 }
 
-function isAllowlisted(host: string, allowlist: string[]): boolean {
-  return allowlist.some((d) => host === d || host.endsWith(`.${d}`));
+function matches(host: string, list: string[]): boolean {
+  return list.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
-export function decide(state: PermissionState, kind: ToolKind, url: string | undefined): Decision {
+export function isExcluded(state: PermissionState, url: string | undefined): boolean {
+  const host = hostOf(url);
+  return !!host && matches(host, state.blocklist ?? []);
+}
+
+export const EXCLUDED_REASON = "Sito escluso dall'utente: Copilot non può leggerlo né agire su di esso.";
+
+/** `url` is the page the tool works on, or the destination for browser_navigate/browser_tab_new. */
+export function decide(state: PermissionState, kind: ToolKind, url: string | undefined, tool?: string): Decision {
   if (isBlockedUrl(url)) return { decision: "deny", reason: "Pagina protetta: Copilot non può operare su pagine interne del browser o sul Web Store." };
+  if (isExcluded(state, url)) return { decision: "deny", reason: EXCLUDED_REASON };
   if (kind === "read") return { decision: "allow" };
   if (state.mode === "readonly") return { decision: "deny", reason: "Modalità sola lettura: le azioni sono disattivate dall'utente." };
+  // A script can read storage and cookies and send them anywhere: the allowlist never covers it.
+  if (tool === "browser_evaluate") return { decision: "ask", canAlwaysAllow: false };
   const host = hostOf(url);
   if (state.mode === "auto") {
-    if (host && isAllowlisted(host, state.allowlist)) return { decision: "allow" };
+    if (host && matches(host, state.allowlist)) return { decision: "allow" };
     return { decision: "ask", canAlwaysAllow: !!host };
   }
   return { decision: "ask", canAlwaysAllow: false };
 }
 
+/** Adds `host` to one site list and removes it from the other: a site is either allowed or excluded. */
 export function addToAllowlist(state: PermissionState, host: string): PermissionState {
-  return state.allowlist.includes(host) ? state : { ...state, allowlist: [...state.allowlist, host] };
+  return {
+    ...state,
+    allowlist: state.allowlist.includes(host) ? state.allowlist : [...state.allowlist, host],
+    blocklist: (state.blocklist ?? []).filter((h) => h !== host),
+  };
+}
+
+export function addToBlocklist(state: PermissionState, host: string): PermissionState {
+  const blocklist = state.blocklist ?? [];
+  return {
+    ...state,
+    allowlist: state.allowlist.filter((h) => h !== host),
+    blocklist: blocklist.includes(host) ? blocklist : [...blocklist, host],
+  };
 }
 
 export function describeAction(name: string, args: Record<string, unknown>, url: string | undefined): string {

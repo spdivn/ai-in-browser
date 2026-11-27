@@ -4,7 +4,7 @@ test.beforeEach(async ({ panel }) => panel.allowFixtureSite());
 
 test("viewport emulation changes innerWidth", async ({ panel, openSite }) => {
   const { tabId } = await openSite("scroll.html");
-  const results = await panel.run([
+  const results = await panel.runApproving([
     { tool: "browser_tab_select", args: { tabId } },
     { tool: "browser_set_viewport", args: { width: 402 } },
     { tool: "browser_evaluate", args: { code: "innerWidth" } },
@@ -15,7 +15,7 @@ test("viewport emulation changes innerWidth", async ({ panel, openSite }) => {
 
 test("console and network are recorded", async ({ panel, openSite, ext }) => {
   const { tabId } = await openSite("form.html");
-  const results = await panel.run([
+  const results = await panel.runApproving([
     { tool: "browser_tab_select", args: { tabId } },
     { tool: "browser_console" },
     { tool: "browser_network" },

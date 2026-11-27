@@ -1,5 +1,5 @@
 import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
-import { DEFAULT_PERMISSIONS, addToAllowlist, hostOf, type Mode, type PermissionState } from "../background/permissions";
+import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { overlayView } from "../background/overlay-labels";
@@ -15,9 +15,6 @@ const statusEl = $("status");
 const chatTitleEl = $("chat-title");
 const modeEl = $<HTMLFieldSetElement>("mode");
 const cwdEl = $<HTMLInputElement>("cwd");
-const allowlistEl = $("allowlist");
-const allowFormEl = $<HTMLFormElement>("allow-form");
-const allowInputEl = $<HTMLInputElement>("allow-input");
 const bannerEl = $("banner");
 const bannerTextEl = $("banner-text");
 const bannerRetryEl = $<HTMLButtonElement>("banner-retry");
@@ -701,20 +698,29 @@ async function submit(): Promise<void> {
   }
 }
 
+/** The two site lists of the settings: allowed in Auto mode, and excluded from every tool. */
+const SITE_LISTS = [
+  { key: "allowlist", add: addToAllowlist, list: $("allowlist"), form: $<HTMLFormElement>("allow-form"), input: $<HTMLInputElement>("allow-input") },
+  { key: "blocklist", add: addToBlocklist, list: $("blocklist"), form: $<HTMLFormElement>("block-form"), input: $<HTMLInputElement>("block-input") },
+] as const;
+
 function renderAllowlist(): void {
-  allowlistEl.replaceChildren(
-    ...perm.allowlist.map((host) => {
-      const li = document.createElement("li");
-      li.textContent = host;
-      const rm = document.createElement("button");
-      rm.type = "button";
-      rm.textContent = t("remove");
-      rm.setAttribute("aria-label", t("remove.named", { name: host }));
-      rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, allowlist: perm.allowlist.filter((h) => h !== host) } });
-      li.append(rm);
-      return li;
-    }),
-  );
+  for (const { key, list } of SITE_LISTS) {
+    const hosts = perm[key] ?? [];
+    list.replaceChildren(
+      ...hosts.map((host) => {
+        const li = document.createElement("li");
+        li.textContent = host;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.textContent = t("remove");
+        rm.setAttribute("aria-label", t("remove.named", { name: host }));
+        rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, [key]: hosts.filter((h) => h !== host) } });
+        li.append(rm);
+        return li;
+      }),
+    );
+  }
 }
 
 composerEl.addEventListener("submit", (e) => {
@@ -778,19 +784,21 @@ themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputE
 customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } });
 langEl.onchange = () => chrome.storage.local.set({ lang: langEl.value });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
-allowFormEl.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const raw = allowInputEl.value.trim();
-  const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
-  if (!raw || !host || !host.includes(".") || /\s/.test(raw)) {
-    allowInputEl.setAttribute("aria-invalid", "true");
-    return;
-  }
-  allowInputEl.removeAttribute("aria-invalid");
-  allowInputEl.value = "";
-  void chrome.storage.local.set({ perm: addToAllowlist(perm, host) });
-});
-allowInputEl.oninput = () => allowInputEl.removeAttribute("aria-invalid");
+for (const { form, input, add } of SITE_LISTS) {
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const raw = input.value.trim();
+    const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
+    if (!raw || !host || !host.includes(".") || /\s/.test(raw)) {
+      input.setAttribute("aria-invalid", "true");
+      return;
+    }
+    input.removeAttribute("aria-invalid");
+    input.value = "";
+    void chrome.storage.local.set({ perm: add(perm, host) });
+  });
+  input.oninput = () => input.removeAttribute("aria-invalid");
+}
 
 connect();
 

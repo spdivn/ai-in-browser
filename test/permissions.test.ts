@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addToAllowlist, decide, describeAction, hostOf, isBlockedUrl } from "../extension/src/background/permissions";
+import { addToAllowlist, addToBlocklist, decide, describeAction, hostOf, isBlockedUrl, isExcluded } from "../extension/src/background/permissions";
 
 describe("permissions", () => {
   it("blocks internal pages and the web store for every tool", () => {
@@ -39,6 +39,32 @@ describe("permissions", () => {
   it("adds hosts to the allowlist once", () => {
     const s = addToAllowlist({ mode: "auto", allowlist: [] }, "a.com");
     expect(addToAllowlist(s, "a.com").allowlist).toEqual(["a.com"]);
+  });
+
+  it("never lets the allowlist cover browser_evaluate", () => {
+    const s = { mode: "auto" as const, allowlist: ["a.com"] };
+    expect(decide(s, "action", "https://a.com", "browser_evaluate")).toEqual({ decision: "ask", canAlwaysAllow: false });
+    expect(decide({ ...s, mode: "readonly" }, "action", "https://a.com", "browser_evaluate").decision).toBe("deny");
+    expect(decide(s, "action", "https://a.com", "browser_click")).toEqual({ decision: "allow" });
+  });
+
+  it("denies everything, reads included, on excluded sites and their subdomains", () => {
+    const s = { mode: "auto" as const, allowlist: ["a.com"], blocklist: ["bank.it"] };
+    for (const url of ["https://bank.it/conto", "https://www.bank.it"]) {
+      expect(isExcluded(s, url)).toBe(true);
+      expect(decide(s, "read", url).decision).toBe("deny");
+      expect(decide(s, "action", url, "browser_navigate").decision).toBe("deny");
+    }
+    expect(isExcluded(s, "https://notbank.it")).toBe(false);
+    expect(isExcluded({ mode: "auto", allowlist: [] }, "https://bank.it")).toBe(false);
+  });
+
+  it("keeps a site in only one of the two lists", () => {
+    const allowed = addToAllowlist({ mode: "auto", allowlist: [] }, "a.com");
+    const excluded = addToBlocklist(allowed, "a.com");
+    expect(excluded).toMatchObject({ allowlist: [], blocklist: ["a.com"] });
+    expect(addToBlocklist(excluded, "a.com").blocklist).toEqual(["a.com"]);
+    expect(addToAllowlist(excluded, "a.com")).toMatchObject({ allowlist: ["a.com"], blocklist: [] });
   });
 
   it("describes actions for confirmation cards", () => {

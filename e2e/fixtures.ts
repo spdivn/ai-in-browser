@@ -77,6 +77,18 @@ export class Panel {
   async run(steps: Step[]): Promise<StepResult[]> {
     return (await this.send(steps)).result();
   }
+
+  /** Like `run`, approving once every confirmation card that shows up (browser_evaluate always asks). */
+  async runApproving(steps: Step[]): Promise<StepResult[]> {
+    const before = readResults(this.ext.resultsFile).length;
+    const pending = await this.send(steps);
+    const allow = this.cards.getByRole("button", { name: "Consenti", exact: true });
+    while (readResults(this.ext.resultsFile).length <= before) {
+      if (await allow.count()) await allow.first().click();
+      else await this.page.waitForTimeout(100);
+    }
+    return pending.result();
+  }
 }
 
 function readResults(file: string): StepResult[][] {

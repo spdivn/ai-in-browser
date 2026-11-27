@@ -198,7 +198,7 @@ describe("side panel connection", () => {
     const input = el<HTMLInputElement>("allow-input");
     input.value = "https://Jira.Example.com/browse/X";
     el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: { mode: "ask", allowlist: ["jira.example.com"] } }));
+    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: { mode: "ask", allowlist: ["jira.example.com"], blocklist: [] } }));
     expect(input.value).toBe("");
 
     set.mockClear();
@@ -206,6 +206,22 @@ describe("side panel connection", () => {
     el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(set).not.toHaveBeenCalled();
     expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("excludes a site, moving it out of the allowlist, and removes it again", async () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
+    const perm = { mode: "auto", allowlist: ["bank.it", "a.com"] };
+    for (const l of listeners) l({ perm: { newValue: perm } });
+    el<HTMLInputElement>("block-input").value = "bank.it";
+    el("block-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const excluded = { mode: "auto", allowlist: ["a.com"], blocklist: ["bank.it"] };
+    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: excluded }));
+    for (const l of listeners) l({ perm: { newValue: excluded } });
+    expect(el("blocklist").textContent).toContain("bank.it");
+    expect(el("allowlist").textContent).not.toContain("bank.it");
+    el("blocklist").querySelector("button")!.click();
+    expect(set).toHaveBeenLastCalledWith({ perm: { ...excluded, blocklist: [] } });
   });
 
   it("hides tool steps unless debug mode is on, showing a friendly thinking line instead", async () => {

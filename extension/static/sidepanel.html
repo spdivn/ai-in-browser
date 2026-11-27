@@ -132,6 +132,20 @@
         <button type="submit" data-i18n="add">Aggiungi</button>
       </form>
       <ul id="allowlist" class="allowlist"></ul>
+      <div class="field" data-i18n="blocklist">Siti esclusi: Copilot non li legge e non li usa</div>
+      <form id="block-form" class="allow-form">
+        <input
+          id="block-input"
+          placeholder="es. banca.example.com"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Sito da escludere"
+          data-i18n-placeholder="blocklist.placeholder"
+          data-i18n-aria="blocklist.aria"
+        />
+        <button type="submit" data-i18n="add">Aggiungi</button>
+      </form>
+      <ul id="blocklist" class="allowlist"></ul>
       <div class="field" data-i18n="appearance">Aspetto</div>
       <label class="field inline"
         ><span data-i18n="scheme">Modalità</span>

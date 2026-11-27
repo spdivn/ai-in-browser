@@ -3,7 +3,7 @@ import { expect, test } from "./fixtures";
 test("screenshots never contain the agent overlay", async ({ panel, openSite }) => {
   const { tabId } = await openSite("form.html");
   await panel.allowFixtureSite();
-  const results = await panel.run([
+  const results = await panel.runApproving([
     { tool: "browser_tab_select", args: { tabId } },
     { tool: "browser_get_page_text" },
     { tool: "browser_evaluate", args: { code: "!!document.getElementById('cib-agent-overlay')" } },

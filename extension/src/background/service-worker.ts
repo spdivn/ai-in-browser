@@ -10,7 +10,8 @@ import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
-import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
+import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
+import { markUntrusted } from "./untrusted";
 import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
@@ -146,7 +147,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   }
   const url = target.url;
   await permReady;
-  const d = decide(permState, spec.kind, url);
+  const d = decide(permState, spec.kind, url, name);
   if (d.decision === "deny") {
     record({ type: "tool.activity", name, status: "denied", detail: d.reason });
     return { ok: false, error: d.reason };
@@ -183,7 +184,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     record({ type: "tool.activity", name, status: "running" });
     const view = overlayView(name, args);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
-    const result = await executeTool(name, args, target.tabId);
+    const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
     armIdle();
     record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
     return result;
