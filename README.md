@@ -20,6 +20,19 @@ The hub is started by Chrome through Native Messaging when the extension loads a
 
 ## Installation
 
+### From a release
+
+1. Download `copilot-in-browser-vX.Y.Z.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page and unzip it in a permanent folder (the installer records absolute paths).
+2. Register the native host and the MCP server:
+   ```bash
+   node copilot-in-browser-vX.Y.Z/host/install.js
+   ```
+3. Continue from step 2 below, selecting the `copilot-in-browser-vX.Y.Z/extension` folder in **Load unpacked**.
+
+To update, unzip the new release, re-run its `host/install.js` and load its `extension` folder. The release also contains `…-extension.zip` (the extension folder only).
+
+### From source
+
 1. From the project folder, a single command:
    ```bash
    npm install
@@ -120,11 +133,16 @@ Action confirmations follow the mode selected in the side panel. If the side pan
 ## Development
 
 ```bash
-npm test             # unit tests (Vitest)
-npm run typecheck    # tsc --noEmit
-npm run build        # dist/host + dist/extension
-npm run smoke        # build + host smoke test (see below)
+npm test               # unit tests (Vitest)
+npm run typecheck      # tsc --noEmit
+npm run lint           # ESLint (typescript-eslint, correctness rules only)
+npm run format         # Prettier (format:check only checks)
+npm run build          # dist/host + dist/extension
+npm run smoke          # build + host smoke test (see below)
+npm run test:e2e       # build + Playwright end-to-end tests (see below)
 ```
+
+`typescript` in `devDependencies` is the TypeScript 6 compatibility package (typescript-eslint needs its compiler API); `tsc` and `npm run typecheck` use TypeScript 7 from `@typescript/native`.
 
 ### Host smoke test
 `npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 17 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
@@ -134,7 +152,12 @@ npm run build && node scripts/smoke.mjs --prompt
 ```
 adds a real prompt to `copilot --acp` (requires `copilot login`; authentication uses your `COPILOT_HOME`, without modifying its `mcp-config.json`). Expected: `status starting`, `status ready`, `session.update … agent_message_chunk` lines, `prompt.done end_turn`.
 
+### End-to-end tests
+`npm run test:e2e` builds, then starts Playwright's Chromium with the extension in a throwaway profile and `HOME` (your profile is not touched). A fake `copilot --acp` (`e2e/fake-copilot.mjs`) replaces the model: the prompt typed in the panel is a JSON list of tool calls, which it runs through the real `browser-mcp` and hub. The tests cover the three modes and the confirmation cards, protected pages, screenshots without the overlay, viewport/console/network, background tabs and a call from the terminal. Once: `npx playwright install chromium`. `HEADED=1` shows the browser; failures keep a trace and `hub.log` in `test-results/`.
+
 ### Manual end-to-end check
+Steps 3–5, 9, 10, 14–15 are also covered by `npm run test:e2e`; the others (real model, images, chat history, themes, debugger bar, notifications) are manual only.
+
 1. `npm run setup`, reload the extension, open the side panel: status **Pronto**.
 2. Serve the fixture: `python3 -m http.server 8765 -d test/fixtures` (or `npx --yes http-server test/fixtures -p 8765`) and open `http://localhost:8765/form.html`.
 3. **Chiedi** mode: "Compila il campo Nome con 'Ivan' e invia il form" (fill the Nome field with 'Ivan' and submit). Expected: confirmation cards for `browser_type` and `browser_click`; after **Consenti** the page shows "Inviato: Ivan". Meanwhile: purple border + "Copilot sta lavorando qui" pill, purple cursor on the Nome field ("Digitazione") and then on "Invia" ("Clic", with a ripple); when the answer ends the overlay disappears. The chat gets a title in the header.
@@ -151,6 +174,13 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
 14. "Set the viewport to 402 and tell me the width and font size of the Nome field" → confirmation cards (the script is shown in full); yellow debug bar until the answer ends, then the page returns to its size.
 15. "Take a full page screenshot", "Log an error with console.error and read the console", "Reload and list the network requests" → each returns what was asked.
 16. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
+
+### Releases
+```bash
+npm version patch      # or minor / major: bumps package.json and manifest.json, commits and tags vX.Y.Z
+git push --follow-tags
+```
+The tag starts `.github/workflows/release.yml`: it checks that the tag matches both versions, runs typecheck, lint, format check, unit, smoke and e2e tests, then publishes a GitHub release with `copilot-in-browser-vX.Y.Z.zip` (`host/` + `extension/`) and `copilot-in-browser-vX.Y.Z-extension.zip`. Versions must be numeric (`x.y.z`): Chrome refuses others.
 
 ## Troubleshooting
 
@@ -172,6 +202,7 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
    ```bash
    npm run uninstall-host
    ```
+   (from a release: `node copilot-in-browser-vX.Y.Z/host/uninstall.js`)
    It removes the Native Messaging manifests (Windows: the `HKCU` registry keys), the `~/.copilot-in-browser/` folder (token, config, launcher, socket, log) and the `copilot-in-browser` entry from `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`), keeping the other MCP servers. If that file is not valid JSON it is left untouched and the script tells you to remove the entry by hand.
 3. Restart the browser to stop a hub that is still running.
 

@@ -11,13 +11,16 @@ npm test                                        # all unit tests (Vitest, node e
 npx vitest run test/debugger.test.ts            # one file
 npx vitest run test/debugger.test.ts -t "held"  # tests matching a name
 npm run typecheck                               # tsc --noEmit (the build does not type-check)
+npm run lint                                    # ESLint, correctness rules only
+npm run format                                  # Prettier (format:check to only check)
+npm run test:e2e                                # build + Playwright e2e with a fake Copilot (e2e/), throwaway profile
 npm run build                                   # esbuild bundles into dist/host and dist/extension
 npm run smoke                                   # build + host integration test in a throwaway HOME (.smoke/)
 npm run setup                                   # build + register the native host and MCP server in the real profile
 npm run uninstall-host                          # undo setup
 ```
 
-There is no linter. `npm run setup` writes into the user's real `~/.copilot-in-browser`, browser profiles and `~/.copilot/mcp-config.json`; use `npm run smoke` to verify installer changes. After a build, the extension must be reloaded in the browser, and a new chat session started to pick up tool changes.
+`typescript` in devDependencies is the TS 6 compatibility package for typescript-eslint; `tsc` is TS 7 (`@typescript/native`). Releases: `npm version patch|minor|major` (syncs `extension/static/manifest.json`) then `git push --follow-tags`; `.github/workflows/release.yml` runs every check and publishes the zips. `npm run setup` writes into the user's real `~/.copilot-in-browser`, browser profiles and `~/.copilot/mcp-config.json`; use `npm run smoke` to verify installer changes. After a build, the extension must be reloaded in the browser, and a new chat session started to pick up tool changes.
 
 ## Architecture
 
