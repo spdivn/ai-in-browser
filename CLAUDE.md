@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Chromium extension (MV3) that puts GitHub Copilot CLI in a side panel and exposes `browser_*` tools over MCP, both to that panel and to `copilot` run from a terminal. See `README.md` for installation, user-facing behaviour, the tool list and the manual end-to-end checklist.
+
+## Commands
+
+```bash
+npm test                                        # all unit tests (Vitest, node environment)
+npx vitest run test/debugger.test.ts            # one file
+npx vitest run test/debugger.test.ts -t "held"  # tests matching a name
+npm run typecheck                               # tsc --noEmit (the build does not type-check)
+npm run build                                   # esbuild bundles into dist/host and dist/extension
+npm run smoke                                   # build + host integration test in a throwaway HOME (.smoke/)
+npm run setup                                   # build + register the native host and MCP server in the real profile
+npm run uninstall-host                          # undo setup
+```
+
+There is no linter. `npm run setup` writes into the user's real `~/.copilot-in-browser`, browser profiles and `~/.copilot/mcp-config.json`; use `npm run smoke` to verify installer changes. After a build, the extension must be reloaded in the browser, and a new chat session started to pick up tool changes.
+
+## Architecture
+
+Three processes, with the message types of every hop in `shared/protocol.ts`:
+
+```
+side panel <--port--> service worker <--Native Messaging--> hub (Node) <--ACP/stdio--> copilot --acp
+                                                             ^ local socket + token
+                                                           browser-mcp (MCP server, spawned by copilot)
+```
+
+- **Hub** (`host/src/hub.ts`, logic in `hub-core.ts`): started by Chrome. Runs the panel's Copilot session (`acp-session.ts`) and an IPC server (`ipc-server.ts`) for tool calls.
+- **browser-mcp** (`host/src/browser-mcp.ts`): thin proxy that registers `TOOLS` and forwards each call to the hub. Executes nothing itself.
+- **Service worker** (`extension/src/background/service-worker.ts`): the only place tools are authorized and executed, so panel and terminal calls follow the same rules. Flow: validate, resolve target tab, `permissions.decide()`, optional confirmation card, serialized execution with a re-check that the tab's host has not changed.
+- The panel session is launched with Copilot's local tools disabled (`EXCLUDED_TOOLS` in `acp-session.ts`): it only has the browser tools.
+
+Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger ones).
+
+## Adding or changing a browser tool
+
+`shared/tools.ts` is the single source for names, schemas and kind (`read` or `action`; the kind drives permissions). A new tool also needs:
+
+- a `case` in `executeTool` (`tool-executor.ts`);
+- `describeAction` in `permissions.ts` if it is an action (the user approves what that text shows);
+- `overlayView` in `overlay-labels.ts`;
+- strings in both the Italian and English dictionaries of `extension/src/i18n.ts`;
+- the tool count in `scripts/smoke.mjs` and the table in `README.md`.
+
+## Constraints
+
+- Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
+- `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
+- Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).
+- User-facing text is Italian by default with English translations; tool errors returned to the model are hardcoded in Italian.
+- The extension ID is pinned by `key` in `extension/static/manifest.json`; the installer derives `allowed_origins` from it.
