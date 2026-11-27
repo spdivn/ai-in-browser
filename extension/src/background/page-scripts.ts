@@ -234,7 +234,7 @@ export function typeRef(ref: string, value: string): PageResult {
   if (el instanceof HTMLElement && editable) {
     el.scrollIntoView?.({ block: "center" });
     el.focus();
-    let inserted = false;
+    let inserted: boolean;
     try {
       const sel = window.getSelection();
       const range = document.createRange();

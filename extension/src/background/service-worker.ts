@@ -81,7 +81,7 @@ function noteChat(prompt: string): void {
 }
 
 function updateBadge(): void {
-  chrome.action.setBadgeText({ text: pending.size ? String(pending.size) : "" });
+  chrome.action.setBadgeText({ text: pending.size ? String(pending.size) : "" }).catch(() => {});
 }
 
 function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T): Promise<T> {
@@ -101,7 +101,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
     broadcast(message);
     updateBadge();
     if (panels.size === 0) {
-      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: t("notification") });
+      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: t("notification") }).catch(() => {});
     }
   });
 }
@@ -256,48 +256,50 @@ chrome.runtime.onConnect.addListener((port) => {
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
   port.onDisconnect.addListener(() => panels.delete(port));
-  port.onMessage.addListener(async (m: PanelToSw) => {
-    switch (m.type) {
-      case "hub":
-        if (!hub) {
-          port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
-          return;
-        }
-        if (m.msg.type === "session.start") {
-          // another panel already started a session: ignore the duplicate.
-          if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
-          history = [];
-        }
-        if (m.msg.type === "prompt") {
-          const first = m.msg.blocks[0];
-          const text = first?.type === "text" ? first.text : "";
-          const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
-          record({ type: "user.prompt", text, ...(images.length ? { images } : {}) });
-          noteChat(text || t("image.chat"));
-        }
-        hub.postMessage(m.msg);
-        break;
-      case "confirm.reply":
-        pending.get(m.id)?.resolve(m.choice);
-        break;
-      case "permission.reply":
-        pending.get(m.id)?.resolve(m.optionId);
-        break;
-      case "chat.title":
-        updateChats((list, id) => renameChat(list, id, m.title));
-        break;
-      case "page.context":
-        try {
-          port.postMessage({ type: "page.context.result", context: await getPageContext() } satisfies SwToPanel);
-        } catch (e) {
-          port.postMessage({ type: "page.context.result", error: e instanceof Error ? e.message : String(e) } satisfies SwToPanel);
-        }
-        break;
-    }
-  });
+  port.onMessage.addListener((m: PanelToSw) => void onPanelMessage(port, m));
 });
 
-chrome.notifications.onClicked.addListener((id) => chrome.notifications.clear(id));
+async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<void> {
+  switch (m.type) {
+    case "hub":
+      if (!hub) {
+        port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
+        return;
+      }
+      if (m.msg.type === "session.start") {
+        // another panel already started a session: ignore the duplicate.
+        if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
+        history = [];
+      }
+      if (m.msg.type === "prompt") {
+        const first = m.msg.blocks[0];
+        const text = first?.type === "text" ? first.text : "";
+        const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
+        record({ type: "user.prompt", text, ...(images.length ? { images } : {}) });
+        noteChat(text || t("image.chat"));
+      }
+      hub.postMessage(m.msg);
+      break;
+    case "confirm.reply":
+      pending.get(m.id)?.resolve(m.choice);
+      break;
+    case "permission.reply":
+      pending.get(m.id)?.resolve(m.optionId);
+      break;
+    case "chat.title":
+      updateChats((list, id) => renameChat(list, id, m.title));
+      break;
+    case "page.context":
+      try {
+        port.postMessage({ type: "page.context.result", context: await getPageContext() } satisfies SwToPanel);
+      } catch (e) {
+        port.postMessage({ type: "page.context.result", error: e instanceof Error ? e.message : String(e) } satisfies SwToPanel);
+      }
+      break;
+  }
+}
+
+chrome.notifications.onClicked.addListener((id) => void chrome.notifications.clear(id));
 
 // Keep the hub (and thus terminal MCP access) alive while Chrome runs.
 chrome.runtime.onStartup.addListener(connectHub);

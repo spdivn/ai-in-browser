@@ -41,7 +41,7 @@ async function attach(tabId: number): Promise<void> {
     await chrome.debugger.attach({ tabId }, "1.3");
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new Error(`Impossibile collegare il debugger alla tab (DevTools aperto?): ${msg}`);
+    throw new Error(`Impossibile collegare il debugger alla tab (DevTools aperto?): ${msg}`, { cause: e });
   }
 }
 

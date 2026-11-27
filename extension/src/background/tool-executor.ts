@@ -182,8 +182,9 @@ async function captureTab(tabId: number): Promise<string> {
     return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg)) throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.");
-    throw new Error(`Screenshot non riuscito: ${msg}`);
+    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg))
+      throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.", { cause: e });
+    throw new Error(`Screenshot non riuscito: ${msg}`, { cause: e });
   } finally {
     if (previous?.id !== undefined) await chrome.tabs.update(previous.id, { active: true }).catch(() => {});
   }

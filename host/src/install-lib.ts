@@ -76,7 +76,7 @@ export function mergeMcpConfig(existing: string | undefined, entry: { command: s
     try {
       cfg = JSON.parse(text);
     } catch (e) {
-      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`);
+      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`, { cause: e });
     }
   }
   if (!isPlainObject(cfg)) throw new Error(`${fileName}: la radice deve essere un oggetto JSON.`);
@@ -93,7 +93,7 @@ export function removeMcpServer(existing: string | undefined, fileName = "mcp-co
   try {
     cfg = JSON.parse(existing);
   } catch (e) {
-    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`);
+    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`, { cause: e });
   }
   if (!isPlainObject(cfg) || !isPlainObject(cfg.mcpServers) || !(MCP_SERVER_NAME in cfg.mcpServers)) return undefined;
   delete cfg.mcpServers[MCP_SERVER_NAME];

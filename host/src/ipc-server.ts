@@ -82,7 +82,7 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
         if (msg.type === "tool.call" && typeof msg.id === "number" && typeof msg.name === "string") {
           const { id, name } = msg;
           const args = typeof msg.args === "object" && msg.args !== null && !Array.isArray(msg.args) ? msg.args : {};
-          Promise.resolve()
+          void Promise.resolve()
             .then(() => opts.onToolCall(name, args))
             .catch((e: unknown): ToolResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
             .then((result) => send({ type: "tool.result", id, result }));

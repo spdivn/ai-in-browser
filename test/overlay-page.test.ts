@@ -121,7 +121,7 @@ describe("overlayHide", () => {
   it("fades out then removes", () => {
     vi.useFakeTimers();
     overlayShow("Clic", null, false, "t");
-    overlayHide(false);
+    void overlayHide(false);
     expect(host()!.style.opacity).toBe("0");
     vi.advanceTimersByTime(400);
     expect(host()).toBeNull();
