@@ -6,17 +6,14 @@ import type { ExtToHub } from "../../shared/protocol";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
 import { mergePath } from "./install-lib";
+import { appendLog } from "./log";
 import { startIpcServer } from "./ipc-server";
 import { NativeDecoder } from "./native-codec";
 import { makeNativeSender } from "./native-send";
 import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
 
 function log(...parts: unknown[]): void {
-  try {
-    fs.appendFileSync(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
-  } catch {
-    /* logging must never crash the host */
-  }
+  appendLog(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
 }
 
 const send = makeNativeSender((frame) => process.stdout.write(frame), log);
@@ -96,7 +93,7 @@ async function main(): Promise<void> {
   process.stdin.on("end", () => close(0));
 
   send({ type: "status", copilot: "idle" });
-  log("hub started");
+  log(`hub started pid=${process.pid}`);
 }
 
 main().catch((e) => {
