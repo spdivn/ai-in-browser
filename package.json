@@ -14,7 +14,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test:e2e": "node scripts/build.mjs && playwright test"
+    "test:e2e": "node scripts/build.mjs && playwright test",
+    "version": "node scripts/sync-version.mjs && git add extension/static/manifest.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
