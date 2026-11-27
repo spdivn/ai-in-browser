@@ -283,9 +283,10 @@ chrome.runtime.onConnect.addListener((port) => {
   panels.add(port);
   connectHubNow();
   if (hostMismatch) port.postMessage(hostMismatch);
+  // The chat id goes first: a panel opened after a crash needs it to resume that chat.
+  if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
-  if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
   port.onDisconnect.addListener(() => panels.delete(port));

@@ -474,4 +474,36 @@ describe("side panel connection", () => {
     last().emit({ type: "hub", msg: { type: "status", copilot: "idle" } });
     expect(el("banner").hidden).toBe(true);
   });
+
+  describe("automatic recovery", () => {
+    const starts = () => last().sent.filter((m: any) => m.msg?.type === "session.start");
+    const status = (copilot: string) => last().emit({ type: "hub", msg: { type: "status", copilot } });
+
+    it("resumes the current chat when copilot exits, then says so once it is ready", async () => {
+      last().emit({ type: "hub", msg: { type: "session.info", sessionId: "s1" } });
+      status("exited");
+      await vi.waitFor(() => expect(starts()).toContainEqual({ type: "hub", msg: { type: "session.start", cwd: "", resumeId: "s1" } }));
+      status("starting");
+      status("ready");
+      expect(el("messages").textContent).toContain("Sessione ripristinata");
+    });
+
+    it("starts a new session when the automatic resume fails", async () => {
+      last().emit({ type: "hub", msg: { type: "session.info", sessionId: "gone" } });
+      status("idle");
+      await vi.waitFor(() => expect(starts()).toHaveLength(1));
+      status("error");
+      await vi.waitFor(() => expect(starts()).toHaveLength(2));
+      expect(starts()[1]).toEqual({ type: "hub", msg: { type: "session.start", cwd: "" } });
+    });
+
+    it("stops after three restarts in two minutes", async () => {
+      last().emit({ type: "hub", msg: { type: "session.info", sessionId: "s1" } });
+      for (let i = 0; i < 4; i++) status("exited");
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() => expect(starts()).toHaveLength(3));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(starts()).toHaveLength(3);
+    });
+  });
 });

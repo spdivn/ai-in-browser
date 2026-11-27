@@ -6,6 +6,7 @@ import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, type ChatEntry } from "../chats";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
+import { RecoveryBudget } from "./recovery";
 import { localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
@@ -80,6 +81,8 @@ let answerTitle: string | undefined;
 let userEl: HTMLElement | null = null;
 let userText = "";
 let currentChat: string | undefined;
+const recoveryBudget = new RecoveryBudget();
+let recovering = false;
 /** Images waiting to be sent with the next prompt. */
 let pendingImages: ImageData[] = [];
 let chats: ChatEntry[] = [];
@@ -410,7 +413,9 @@ function renderUpdate(v: UpdateView): void {
   }
 }
 
-async function startSession(resumeId?: string): Promise<void> {
+/** Starts or resumes a session. `auto` marks a restart after a crash, which the recovery budget limits. */
+async function startSession(resumeId?: string, auto = false): Promise<void> {
+  recovering = auto;
   await settingsReady;
   const { model } = await chrome.storage.local.get("model").catch(() => ({}) as { model?: unknown });
   post({
@@ -456,6 +461,24 @@ function renderChats(): void {
   );
 }
 
+/**
+ * Restarts the session by itself when the hub or copilot went away: it resumes the current chat (copilot replays it),
+ * or starts a new session if that resume fails. The budget stops a crash loop.
+ */
+function recover(state: CopilotState): void {
+  if (state === "ready") {
+    if (recovering) add("msg notice", t("recovered"));
+    recovering = false;
+  } else if (state === "idle" && !currentChat) {
+    void startSession();
+  } else if (state === "idle" || state === "exited") {
+    if (recoveryBudget.take(Date.now())) void startSession(currentChat, true);
+  } else if (state === "error" && recovering) {
+    recovering = false;
+    if (recoveryBudget.take(Date.now())) void startSession(undefined, true);
+  }
+}
+
 function onHub(msg: HubToExt): void {
   switch (msg.type) {
     case "status":
@@ -465,7 +488,7 @@ function onHub(msg: HubToExt): void {
       ready = msg.copilot === "ready";
       // The service worker drops its history on session.start: mirror that in every open panel.
       if (msg.copilot === "starting") clearTranscript();
-      if (msg.copilot === "idle") void startSession();
+      recover(msg.copilot);
       if (!ready) setBusy(false);
       refreshComposer();
       break;
