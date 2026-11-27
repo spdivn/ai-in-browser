@@ -49,7 +49,8 @@ describe("fake copilot", () => {
     const created = (await request("session/new", { cwd: home, mcpServers: [] })).result;
     expect(created.sessionId).toBe("fake-session");
     expect(created.models.availableModels[0].modelId).toBe("fake-model");
-    expect((await request("session/load", {})).error.code).toBe(-32601);
+    expect((await request("session/load", { sessionId: "other" })).error.code).toBe(-32002);
+    expect((await request("session/fork", {})).error.code).toBe(-32601);
   });
 
   it("echoes free text", async () => {

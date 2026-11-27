@@ -5,6 +5,7 @@
 // "$name" in args is replaced by the first ref ([e12]) found in the result of the step saved `as` name.
 // The answer is one agent_message_chunk "RESULT <json>" with { ok, text } per step, also appended as one line to
 // $FAKE_COPILOT_RESULTS (if set) so tests read it unchanged by the panel's markdown. Non-JSON prompts are echoed.
+// Next to that file it keeps the prompts (replayed by session/load) and its PID (fake-copilot.pid), for recovery tests.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,9 @@ const MODELS = { availableModels: [{ modelId: "fake-model", name: "Fake model" }
 
 const write = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const update = (u) => write({ method: "session/update", params: { sessionId: SESSION_ID, update: u } });
+
+const stateDir = process.env.FAKE_COPILOT_RESULTS ? path.dirname(process.env.FAKE_COPILOT_RESULTS) : undefined;
+const historyFile = stateDir && path.join(stateDir, "fake-copilot-history.jsonl");
 
 let mcp;
 let cancelled = false;
@@ -55,8 +59,20 @@ export function parseSteps(text) {
   }
 }
 
+/** Replays the stored turns as Copilot does on session/load, before the response: each prompt, then a short answer. */
+function replayHistory() {
+  const lines = historyFile && fs.existsSync(historyFile) ? fs.readFileSync(historyFile, "utf8").split("\n").filter(Boolean) : [];
+  for (const line of lines) {
+    const texts = JSON.parse(line);
+    for (const text of texts) update({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+    const first = texts[0] ?? "";
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: parseSteps(first.trim()) ? "REPLAYED" : `ECHO ${first}` } });
+  }
+}
+
 async function runPrompt(blocks) {
   cancelled = false;
+  if (historyFile) fs.appendFileSync(historyFile, JSON.stringify(blocks.filter((b) => b.type === "text").map((b) => b.text)) + "\n");
   const text = blocks.find((b) => b.type === "text")?.text ?? "";
   const steps = parseSteps(text.trim());
   if (!steps) {
@@ -102,7 +118,15 @@ export async function handle(msg) {
     let result;
     switch (msg.method) {
       case "initialize":
-        result = { protocolVersion: 1, agentCapabilities: { loadSession: false } };
+        result = { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+        break;
+      case "session/load":
+        if (msg.params?.sessionId !== SESSION_ID) {
+          write({ id: msg.id, error: { code: -32002, message: `Session not found: ${msg.params?.sessionId}` } });
+          return;
+        }
+        replayHistory();
+        result = { models: MODELS };
         break;
       case "session/new":
         result = { sessionId: SESSION_ID, models: MODELS };
@@ -126,6 +150,7 @@ export async function handle(msg) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes("--version")) {
   console.log("fake-copilot 0.0.0");
 } else if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (stateDir) fs.writeFileSync(path.join(stateDir, "fake-copilot.pid"), String(process.pid));
   const rl = readline.createInterface({ input: process.stdin });
   rl.on("line", (line) => {
     let msg;
