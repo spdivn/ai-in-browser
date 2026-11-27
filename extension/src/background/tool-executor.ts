@@ -1,7 +1,8 @@
 import type { ToolResult } from "../../../shared/protocol";
 import type { PageContext } from "../messages";
+import { consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
-import { clickRef, editableText, findElements, getPageText, readPage, scrollPage, selectEditable, typeRef, type PageResult } from "./page-scripts";
+import { clickRef, editableText, findElements, fullPageMetrics, getPageText, readPage, scrollPage, selectEditable, typeRef, type PageResult } from "./page-scripts";
 
 let targetTabId: number | undefined;
 
@@ -72,32 +73,20 @@ function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Prom
 async function pressKey(tabId: number, key: string): Promise<void> {
   const code = KEY_CODES[key];
   if (code === undefined) throw new Error(`Tasto non supportato: ${key}`);
-  const target = { tabId };
-  await chrome.debugger.attach(target, "1.3");
-  try {
+  await withDebugger(tabId, async (send) => {
     const base = { key, code: key, windowsVirtualKeyCode: code };
-    await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", { ...base, type: "keyDown", ...(key === "Enter" ? { text: "\r" } : {}) });
-    await chrome.debugger.sendCommand(target, "Input.dispatchKeyEvent", { ...base, type: "keyUp" });
-  } finally {
-    await chrome.debugger.detach(target).catch(() => {});
-  }
+    await send("Input.dispatchKeyEvent", { ...base, type: "keyDown", ...(key === "Enter" ? { text: "\r" } : {}) });
+    await send("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
+  });
 }
 
 /** Types like a real keyboard (trusted input): rich editors (Teams, CKEditor, ProseMirror…) ignore synthetic DOM edits. */
 async function insertTrusted(tabId: number, value: string): Promise<boolean> {
-  const target = { tabId };
   try {
-    await chrome.debugger.attach(target, "1.3");
-  } catch {
-    return false; // e.g. DevTools already attached
-  }
-  try {
-    await chrome.debugger.sendCommand(target, "Input.insertText", { text: value });
+    await withDebugger(tabId, (send) => send("Input.insertText", { text: value }));
     return true;
   } catch {
-    return false;
-  } finally {
-    await chrome.debugger.detach(target).catch(() => {});
+    return false; // e.g. DevTools already attached
   }
 }
 
@@ -144,27 +133,24 @@ export async function getPageContext(): Promise<PageContext> {
 
 /** Screenshot without activating the tab (CDP renders background tabs too). Undefined if unavailable. */
 async function captureInBackground(tabId: number, timeoutMs = 4000): Promise<string | undefined> {
-  const target = { tabId };
   try {
-    await chrome.debugger.attach(target, "1.3");
+    return await withDebugger(tabId, async (send) => {
+      const shot = send<{ data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 80 });
+      const res = await Promise.race([shot, sleep(timeoutMs).then(() => undefined)]);
+      return res?.data ? `data:image/jpeg;base64,${res.data}` : undefined;
+    });
   } catch {
     return undefined; // e.g. DevTools already attached
-  }
-  try {
-    const shot = chrome.debugger.sendCommand(target, "Page.captureScreenshot", { format: "jpeg", quality: 80 }) as Promise<{ data?: string } | undefined>;
-    const timeout = sleep(timeoutMs).then(() => undefined);
-    const res = await Promise.race([shot, timeout]).catch(() => undefined);
-    return res?.data ? `data:image/jpeg;base64,${res.data}` : undefined;
-  } finally {
-    await chrome.debugger.detach(target).catch(() => {});
   }
 }
 
 async function captureTab(tabId: number): Promise<string> {
   const tab = await chrome.tabs.get(tabId);
-  if (!tab.active) {
+  // While a viewport is emulated only CDP renders it faithfully.
+  if (!tab.active || isHeld(tabId)) {
     const bg = await captureInBackground(tabId);
     if (bg) return bg;
+    if (isHeld(tabId)) throw new Error("Screenshot non riuscito: riprova.");
   }
   // Fallback: briefly activate the tab, then restore the one the user was on.
   const [previous] = tab.active ? [] : await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -181,6 +167,100 @@ async function captureTab(tabId: number): Promise<string> {
   } finally {
     if (previous?.id !== undefined) await chrome.tabs.update(previous.id, { active: true }).catch(() => {});
   }
+}
+
+/** Longer images are rejected by the models. */
+const MAX_SHOT_PX = 8000;
+const MAX_TEXT = 20_000;
+const SCRIPT_TIMEOUT_MS = 10_000;
+
+const clip = (t: string) => (t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n… (troncato)` : t);
+
+/** Keeps the newest lines (they are the interesting ones), whole. */
+function tail(lines: string[]): string {
+  let size = 0;
+  let from = lines.length;
+  while (from > 0 && size + lines[from - 1].length + 1 <= MAX_TEXT) size += lines[--from].length + 1;
+  return (from ? ["… (righe più vecchie omesse)", ...lines.slice(from)] : lines).join("\n");
+}
+
+function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function captureFullPage(tabId: number): Promise<ToolResult> {
+  const m = await runInTab(tabId, fullPageMetrics);
+  const emulated = viewportOf(tabId);
+  // An emulated viewport renders 1 image px per CSS px.
+  const dpr = emulated ? 1 : m.dpr;
+  const max = Math.floor(MAX_SHOT_PX / dpr);
+  return withDebugger(tabId, async (send) => {
+    const base = emulated ?? { width: m.width, height: m.height, mobile: false };
+    const scale = emulated ? 1 : 0; // 0 keeps the device's own pixel ratio
+    // The document does not scroll but a container does: grow the viewport until it shows everything.
+    const grow = m.extra > 0 && base.height < max;
+    if (grow) {
+      await send("Emulation.setDeviceMetricsOverride", { ...base, height: Math.min(base.height + m.extra, max), deviceScaleFactor: scale });
+    }
+    try {
+      if (grow) await sleep(300); // let the page react to the resize
+      return await shootDocument(send, dpr, max, m.extra > max - base.height);
+    } finally {
+      if (grow) {
+        if (emulated) await send("Emulation.setDeviceMetricsOverride", { ...emulated, deviceScaleFactor: 1 });
+        else await send("Emulation.clearDeviceMetricsOverride");
+      }
+    }
+  });
+}
+
+async function shootDocument(send: Send, dpr: number, max: number, containerCut: boolean): Promise<ToolResult> {
+  const { cssContentSize: size } = await send("Page.getLayoutMetrics");
+  const width = Math.ceil(size.width);
+  const height = Math.min(Math.ceil(size.height), max);
+  const params = { format: "jpeg", quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } };
+  const { data } = await within(send("Page.captureScreenshot", params), SCRIPT_TIMEOUT_MS, "Screenshot non riuscito: tempo scaduto.");
+  const cut = containerCut || height < size.height;
+  const note = `Pagina ${width}×${height} px CSS, ${dpr} px immagine per px CSS${cut ? `; troncata a ${height} px di altezza` : ""}.`;
+  return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data }, { type: "text", text: note }] };
+}
+
+/** Runs in the page: returnByValue would turn DOMRect and other host objects into {}, JSON.stringify honours toJSON. */
+const TO_JSON = "function () { return JSON.stringify(this); }";
+
+async function evaluate(tabId: number, code: string): Promise<ToolResult> {
+  return withDebugger(tabId, async (send) => {
+    const params = { expression: code, awaitPromise: true, replMode: true, timeout: SCRIPT_TIMEOUT_MS };
+    const res = await within(send("Runtime.evaluate", params), SCRIPT_TIMEOUT_MS, "Script non terminato entro 10 secondi.");
+    const error = res.exceptionDetails;
+    if (error) return { ok: false, error: clip(String(error.exception?.description ?? error.exception?.value ?? error.text)) } as ToolResult;
+    const { value, unserializableValue, type, objectId, description } = res.result;
+    if (objectId === undefined) return text(clip(unserializableValue ?? (value === undefined ? type : JSON.stringify(value))));
+    const json = await send("Runtime.callFunctionOn", { objectId, functionDeclaration: TO_JSON, returnByValue: true }).catch(() => undefined);
+    await send("Runtime.releaseObject", { objectId }).catch(() => {});
+    // Functions, cycles and the like have no JSON form.
+    return text(clip(json?.result?.value ?? String(description ?? type)));
+  });
+}
+
+async function setViewport(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  if (args.width === undefined) {
+    if (isHeld(tabId)) await (await hold(tabId))("Emulation.clearDeviceMetricsOverride");
+    rememberViewport(tabId, undefined);
+    return text("Viewport ripristinato.");
+  }
+  const width = Math.round(Number(args.width));
+  const height = Math.round(Number(args.height ?? 900));
+  const valid = (n: number) => n >= 200 && n <= 4000;
+  if (!valid(width) || !valid(height)) return { ok: false, error: "Dimensioni non valide: larghezza e altezza tra 200 e 4000 px." };
+  const send = await hold(tabId);
+  const viewport = { width, height, mobile: width < 768 };
+  await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
+  rememberViewport(tabId, viewport);
+  await sleep(300); // let the page react to the resize
+  return text(`Viewport impostato a ${width}×${height} (vale fino alla fine della risposta).`);
 }
 
 /** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
@@ -211,8 +291,23 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
       case "browser_screenshot": {
         const id = await tid();
         await hideOverlay(true, id);
+        if (args.area === "full") return await captureFullPage(id);
         const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
+      }
+      case "browser_evaluate":
+        return await evaluate(await tid(), String(args.code));
+      case "browser_set_viewport":
+        return await setViewport(await tid(), args);
+      case "browser_console": {
+        const id = await tid();
+        await hold(id);
+        return text(tail(consoleLines(id)) || "Nessun messaggio in console.");
+      }
+      case "browser_network": {
+        const id = await tid();
+        await hold(id);
+        return text(tail(networkLines(id)) || "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.");
       }
       case "browser_navigate": {
         if (args.url !== "back" && args.url !== "forward") webUrl(args.url);

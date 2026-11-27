@@ -274,3 +274,26 @@ export function scrollPage(direction: string, ref?: string | null): PageResult {
   window.scrollBy(0, (direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8));
   return { ok: true, text: `Scroll ${direction === "up" ? "su" : "giù"} (y=${Math.round(window.scrollY)}).` };
 }
+
+/**
+ * Viewport metrics for a full page capture. extra: the height hidden inside the main inner scroll
+ * container, for pages (typically SPAs) whose document does not scroll by itself.
+ */
+export function fullPageMetrics(): { width: number; height: number; extra: number; dpr: number } {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  let extra = 0;
+  if (document.documentElement.scrollHeight <= height + 1) {
+    let best = 0;
+    for (const el of Array.from(document.querySelectorAll("*"))) {
+      const hidden = el.scrollHeight - el.clientHeight;
+      if (hidden <= 1 || el.clientWidth < width / 2) continue;
+      const area = el.clientWidth * el.clientHeight;
+      if (area > best && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY)) {
+        best = area;
+        extra = hidden;
+      }
+    }
+  }
+  return { width, height, extra, dpr: window.devicePixelRatio || 1 };
+}

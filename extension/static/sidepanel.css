@@ -140,6 +140,7 @@ body:not(.debug) .tool, body:not(.debug) .activity { display: none; }
 .requests { display: flex; flex-direction: column; gap: 8px; padding: 0 12px; }
 .requests:not(:empty) { padding-bottom: 8px; }
 .card { padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid color-mix(in srgb, var(--brand-2) 45%, var(--border)); box-shadow: var(--shadow); overflow-wrap: anywhere; animation: rise .2s ease-out; }
+.card .text { white-space: pre-wrap; max-height: 40vh; overflow-y: auto; }
 .card .buttons { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
 .card button { padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12.5px; font-weight: 500; }
 .card button:first-child { border-color: transparent; background: var(--grad); color: var(--user-fg); }

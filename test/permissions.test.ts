@@ -39,5 +39,9 @@ describe("permissions", () => {
     expect(hostOf("https://www.x.it/p")).toBe("www.x.it");
     expect(describeAction("browser_click", { ref: "e3" }, "https://x.it")).toBe("Click su e3 in x.it");
     expect(describeAction("browser_navigate", { url: "https://y.it" }, "https://y.it")).toBe("Navigare a https://y.it");
+    const code = `const a = 1;\n${"x".repeat(500)}`;
+    expect(describeAction("browser_evaluate", { code }, "https://x.it")).toBe(`Eseguire JavaScript su x.it:\n${code}`);
+    expect(describeAction("browser_set_viewport", { width: 402 }, "https://x.it")).toBe("Impostare il viewport a 402×900 su x.it");
+    expect(describeAction("browser_set_viewport", {}, "https://x.it")).toBe("Ripristinare il viewport su x.it");
   });
 });

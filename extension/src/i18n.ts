@@ -106,6 +106,10 @@ const IT = {
   "overlay.navigate": "Navigazione",
   "overlay.read": "Lettura della pagina",
   "overlay.find": "Ricerca",
+  "overlay.evaluate": "Esecuzione script",
+  "overlay.viewport": "Ridimensionamento",
+  "overlay.console": "Lettura della console",
+  "overlay.network": "Lettura della rete",
   "action.click": "Click su {ref} in {host}",
   "action.type": "Scrivere \"{text}\" in {ref} su {host}",
   "action.navigate": "Navigare a {url}",
@@ -114,6 +118,9 @@ const IT = {
   "action.tabNew": "Aprire una nuova tab: {url}",
   "action.tabClose": "Chiudere la tab {tab} ({host})",
   "action.other": "{name} su {host}",
+  "action.evaluate": "Eseguire JavaScript su {host}:\n{code}",
+  "action.viewport": "Impostare il viewport a {size} su {host}",
+  "action.viewportReset": "Ripristinare il viewport su {host}",
   notification: "Copilot chiede una conferma: apri il side panel.",
 };
 
@@ -225,6 +232,10 @@ const EN: Record<Key, string> = {
   "overlay.navigate": "Navigating",
   "overlay.read": "Reading the page",
   "overlay.find": "Searching",
+  "overlay.evaluate": "Running a script",
+  "overlay.viewport": "Resizing",
+  "overlay.console": "Reading the console",
+  "overlay.network": "Reading the network",
   "action.click": "Click {ref} on {host}",
   "action.type": "Type \"{text}\" into {ref} on {host}",
   "action.navigate": "Go to {url}",
@@ -233,6 +244,9 @@ const EN: Record<Key, string> = {
   "action.tabNew": "Open a new tab: {url}",
   "action.tabClose": "Close tab {tab} ({host})",
   "action.other": "{name} on {host}",
+  "action.evaluate": "Run JavaScript on {host}:\n{code}",
+  "action.viewport": "Set the viewport to {size} on {host}",
+  "action.viewportReset": "Reset the viewport on {host}",
   notification: "Copilot needs a confirmation: open the side panel.",
 };
 

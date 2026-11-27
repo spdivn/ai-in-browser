@@ -6,6 +6,7 @@ import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
+import { releaseAll } from "./debugger";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, type PermissionState } from "./permissions";
@@ -212,6 +213,8 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
     case "prompt.done":
     case "prompt.error":
       void hideOverlay();
+      // Queued, so that a running tool call (e.g. from the terminal) is not detached halfway.
+      void serialized(releaseAll);
       record({ type: "hub", msg });
       break;
     default:
@@ -231,6 +234,7 @@ function connectHub(): void {
     lastModels = undefined;
     lastSession = undefined;
     void hideOverlay();
+    void serialized(releaseAll);
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
     for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
     broadcast({ type: "hub.disconnected", message: lastDisconnect });

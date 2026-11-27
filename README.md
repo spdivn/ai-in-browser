@@ -77,7 +77,7 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 - Always blocked, in every mode: `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` pages and the Chrome Web Store ("Pagina protetta", Protected page). `browser_navigate`/`browser_tab_new` only accept `http(s)` URLs (plus `about:blank`).
 - If the tab changes domain between confirmation and execution, the action is cancelled.
 
-### The 13 tools (MCP server `copilot-in-browser`)
+### The 17 tools (MCP server `copilot-in-browser`)
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -86,7 +86,11 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 | `browser_get_page_text` | read | title, URL and visible text (max 20,000 characters) |
 | `browser_read_page` | read | simplified accessibility tree with `[e12]` refs for interactive elements (passwords masked) |
 | `browser_find` | read | finds elements by visible text or CSS selector, returns their refs |
-| `browser_screenshot` | read | JPEG of the visible area (without overlay) |
+| `browser_screenshot` | read | JPEG of the visible area, or of the whole page (`area: full`, height capped at 8000 image px; if only an inner container scrolls, the viewport is temporarily grown around the largest one), without overlay |
+| `browser_console` | read | console messages, uncaught exceptions and browser log entries |
+| `browser_network` | read | requests (method, status, type, URL; no headers or bodies), recorded from the first console/network/viewport call on |
+| `browser_evaluate` | action | runs JavaScript in the page and returns the result (max 10 s, 20,000 characters) |
+| `browser_set_viewport` | action | emulates a viewport size (e.g. 1440 or 402; mobile below 768) until the answer ends; no width resets it |
 | `browser_navigate` | action | goes to a URL, or `back` / `forward` |
 | `browser_click` | action | clicks a ref |
 | `browser_type` | action | sets the value of an input/textarea or picks a `<select>` option; in `contenteditable` editors (Teams, CKEditor, ProseMirror…) it types as trusted input and checks the text actually landed |
@@ -96,6 +100,8 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 | `browser_tab_close` | action | closes a tab by id |
 
 While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui" (Copilot is working here) pill with the action label appear; actions on an element (click, typing) also show an animated cursor on it, while reading, scrolling and navigation only show the label. The overlay disappears when the answer ends or after 15 s of inactivity.
+
+`browser_set_viewport`, `browser_console` and `browser_network` keep `chrome.debugger` attached (the yellow bar stays and the emulated viewport lasts) until the answer ends or, from the terminal, for 5 idle minutes. Closing the bar ends the session.
 
 `browser_press_key` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
 
@@ -121,7 +127,7 @@ npm run smoke        # build + host smoke test (see below)
 ```
 
 ### Host smoke test
-`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 13 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
+`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 17 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
 
 ```bash
 npm run build && node scripts/smoke.mjs --prompt
@@ -142,7 +148,9 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
 11. **Chat recenti**: open an earlier chat → history is replayed and the conversation continues.
 12. Settings: change theme, scheme and high contrast → panel and toolbar icon update; enable **Modalità debug** → tool calls appear in the chat.
 13. Terminal: `copilot -p "Use browser_tabs_list and tell me the titles of the open tabs" --allow-tool copilot-in-browser` → correct list.
-14. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
+14. "Set the viewport to 402 and tell me the width and font size of the Nome field" → confirmation cards (the script is shown in full); yellow debug bar until the answer ends, then the page returns to its size.
+15. "Take a full page screenshot", "Log an error with console.error and read the console", "Reload and list the network requests" → each returns what was asked.
+16. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
 
 ## Troubleshooting
 
@@ -173,4 +181,5 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
 - The hub socket/pipe accepts commands only from clients presenting the token in `~/.copilot-in-browser/token` (folder `0700`, file and socket `0600`); unauthenticated connections are closed after 5 s. Any process of your user that can read the token can however control the browser: it is the same trust boundary as Copilot CLI.
 - The side panel session runs `copilot --acp --allow-tool copilot-in-browser --excluded-tools bash view create edit grep glob …`: Copilot does not ask its own confirmations for the browser tools because the extension enforces them (mode + allowlist + protected pages), and it has no access to the local machine's shell, files or sub-agents. `copilot` launched from the terminal has none of these restrictions.
 - The extension has `host_permissions: <all_urls>` and the `debugger` permission: content of open pages (and attached images) can end up in the model's context. Use **Lettura** or **Chiedi** on sensitive sites and remember that page text can contain malicious instructions (prompt injection): read the confirmation cards before allowing.
+- `browser_evaluate` can read and send anything the page itself can (cookies not marked HttpOnly, storage, requests to other origins). It follows the same rules as clicks, so in **Auto** mode it runs **without confirmation** on allowlisted sites. `browser_console` and `browser_network` are reads: URLs and log messages (which may contain tokens) can end up in the model's context.
 - Password fields are masked in `browser_read_page`, but `browser_get_page_text` and screenshots show whatever is visible on the page.

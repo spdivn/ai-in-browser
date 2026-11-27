@@ -58,6 +58,11 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
       return t("action.type", { text: String(args.text).slice(0, 60), ref: String(args.ref), host });
     case "browser_navigate":
       return t("action.navigate", { url: String(args.url) });
+    case "browser_evaluate":
+      // The whole script: the user approves what they can read.
+      return t("action.evaluate", { code: String(args.code), host });
+    case "browser_set_viewport":
+      return args.width === undefined ? t("action.viewportReset", { host }) : t("action.viewport", { size: `${args.width}×${args.height ?? 900}`, host });
     case "browser_press_key":
       return t("action.key", { key: String(args.key), host });
     case "browser_scroll":

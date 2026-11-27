@@ -487,6 +487,7 @@ function addCard(id: string, description: string, buttons: { label: string; onCl
   const card = document.createElement("div");
   card.className = "card";
   const p = document.createElement("div");
+  p.className = "text";
   p.textContent = description;
   const row = document.createElement("div");
   row.className = "buttons";

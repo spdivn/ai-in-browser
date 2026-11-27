@@ -31,6 +31,14 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
       return { label: t("overlay.read"), ref: null, click: false };
     case "browser_find":
       return { label: t("overlay.find"), ref: null, click: false };
+    case "browser_evaluate":
+      return { label: t("overlay.evaluate"), ref: null, click: false };
+    case "browser_set_viewport":
+      return { label: t("overlay.viewport"), ref: null, click: false };
+    case "browser_console":
+      return { label: t("overlay.console"), ref: null, click: false };
+    case "browser_network":
+      return { label: t("overlay.network"), ref: null, click: false };
     default:
       return null;
   }

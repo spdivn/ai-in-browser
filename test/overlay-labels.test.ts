@@ -18,6 +18,13 @@ describe("overlayView", () => {
     expect(overlayView("browser_find", { query: "[contenteditable=\"true\"]" })?.label).toBe("Ricerca");
   });
 
+  it("labels the devtools tools", () => {
+    expect(overlayView("browser_evaluate", { code: "1" })?.label).toBe("Esecuzione script");
+    expect(overlayView("browser_set_viewport", { width: 402 })?.label).toBe("Ridimensionamento");
+    expect(overlayView("browser_console", {})?.label).toBe("Lettura della console");
+    expect(overlayView("browser_network", {})?.label).toBe("Lettura della rete");
+  });
+
   it("rejects malformed refs and skips tab-level tools", () => {
     expect(overlayView("browser_click", { ref: "x\"]" })?.ref).toBeNull();
     for (const n of ["browser_tabs_list", "browser_tab_select", "browser_tab_new", "browser_tab_close", "browser_screenshot"]) {
