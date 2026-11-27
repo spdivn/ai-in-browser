@@ -63,6 +63,14 @@ check(!!JSON.parse(fs.readFileSync(path.join(appDir, "config.json"), "utf8")).co
 const mcp = JSON.parse(fs.readFileSync(path.join(copilotHome, "mcp-config.json"), "utf8"));
 check(!!mcp.mcpServers.other && mcp.mcpServers["copilot-in-browser"]?.args?.[0]?.endsWith("browser-mcp.js"), "mcp-config.json merged, existing servers kept");
 
+// 1b. Doctor: everything installed, hub not running yet (a warning, not a failure).
+try {
+  const out = execFileSync(process.execPath, [path.join(root, "dist", "host", "doctor.js"), "--extension-id", EXT_ID], { env, encoding: "utf8" });
+  check(!out.includes("✖") && out.includes("Hub non in esecuzione"), "doctor reports a healthy install", out);
+} catch (e) {
+  check(false, "doctor reports a healthy install", String(e.stdout ?? e));
+}
+
 // Minimal MCP stdio client for browser-mcp.
 function mcpClient() {
   const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env, stdio: ["pipe", "pipe", "inherit"] });

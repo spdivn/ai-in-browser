@@ -12,6 +12,7 @@ await build({
     "browser-mcp": "host/src/browser-mcp.ts",
     install: "host/src/install.ts",
     uninstall: "host/src/uninstall.ts",
+    doctor: "host/src/doctor.ts",
   },
   bundle: true,
   platform: "node",

@@ -123,7 +123,9 @@ export async function handle(msg) {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url) && process.argv.includes("--version")) {
+  console.log("fake-copilot 0.0.0");
+} else if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rl = readline.createInterface({ input: process.stdin });
   rl.on("line", (line) => {
     let msg;
