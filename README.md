@@ -82,6 +82,8 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
   - **Modalità debug** (Debug mode): shows the technical steps in the chat (Copilot tool calls and `browser_*` tools), hidden otherwise.
 - The side panel chat can use **only the browser tools**: Copilot's local tools (shell, file read/write, search, sub-agents, skills…) are disabled with `--excluded-tools`. Any permission request from Copilot itself still shows up as a card with the options it offers.
 - Settings, mode, theme, model and recent chats are stored in `chrome.storage.local`.
+- **Automatic recovery**: if the host stops (browser service worker restarted, hub crashed) the extension reconnects by itself (retries after 1, 2, 4… up to 20 s; **Riprova ora** retries at once). If the hub or Copilot dies, the panel resumes the current chat (`session/load`) and says "Sessione ripristinata dopo un'interruzione"; if that chat can no longer be resumed it starts a new session. At most 3 automatic restarts in 2 minutes, then the error stays visible. Pending confirmation cards and tool activity are not restored.
+- **Version warning**: if the installed host comes from another version than the extension, a line under the header asks to re-run the installer and reload the extension.
 
 ### Permissions (selector at the top)
 - **🔒 Lettura** (Read-only): Copilot can only read tabs, pages and screenshots; actions are refused.
@@ -140,12 +142,13 @@ npm run format         # Prettier (format:check only checks)
 npm run build          # dist/host + dist/extension
 npm run smoke          # build + host smoke test (see below)
 npm run test:e2e       # build + Playwright end-to-end tests (see below)
+npm run doctor         # build + check the installed host (see Troubleshooting)
 ```
 
 `typescript` in `devDependencies` is the TypeScript 6 compatibility package (typescript-eslint needs its compiler API); `tsc` and `npm run typecheck` use TypeScript 7 from `@typescript/native`.
 
 ### Host smoke test
-`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge; then it checks that `browser-mcp` exposes 17 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
+`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge, and that `doctor` finds no errors; then it checks that `browser-mcp` exposes 17 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
 
 ```bash
 npm run build && node scripts/smoke.mjs --prompt
@@ -153,7 +156,7 @@ npm run build && node scripts/smoke.mjs --prompt
 adds a real prompt to `copilot --acp` (requires `copilot login`; authentication uses your `COPILOT_HOME`, without modifying its `mcp-config.json`). Expected: `status starting`, `status ready`, `session.update … agent_message_chunk` lines, `prompt.done end_turn`.
 
 ### End-to-end tests
-`npm run test:e2e` builds, then starts Playwright's Chromium with the extension in a throwaway profile and `HOME` (your profile is not touched). A fake `copilot --acp` (`e2e/fake-copilot.mjs`) replaces the model: the prompt typed in the panel is a JSON list of tool calls, which it runs through the real `browser-mcp` and hub. The tests cover the three modes and the confirmation cards, protected pages, screenshots without the overlay, viewport/console/network, background tabs and a call from the terminal. Once: `npx playwright install chromium`. `HEADED=1` shows the browser; failures keep a trace and `hub.log` in `test-results/`.
+`npm run test:e2e` builds, then starts Playwright's Chromium with the extension in a throwaway profile and `HOME` (your profile is not touched). A fake `copilot --acp` (`e2e/fake-copilot.mjs`) replaces the model: the prompt typed in the panel is a JSON list of tool calls, which it runs through the real `browser-mcp` and hub. The tests cover the three modes and the confirmation cards, protected pages, screenshots without the overlay, viewport/console/network, background tabs, a call from the terminal and the automatic recovery after killing the hub or Copilot. Once: `npx playwright install chromium`. `HEADED=1` shows the browser; failures keep a trace and `hub.log` in `test-results/`.
 
 ### Manual end-to-end check
 Steps 3–5, 9, 10, 14–15 are also covered by `npm run test:e2e`; the others (real model, images, chat history, themes, debugger bar, notifications) are manual only.
@@ -183,6 +186,8 @@ git push --follow-tags
 The tag starts `.github/workflows/release.yml`: it checks that the tag matches both versions, runs typecheck, lint, format check, unit, smoke and e2e tests, then publishes a GitHub release with `copilot-in-browser-vX.Y.Z.zip` (`host/` + `extension/`) and `copilot-in-browser-vX.Y.Z-extension.zip`. Versions must be numeric (`x.y.z`): Chrome refuses others.
 
 ## Troubleshooting
+
+Start with `npm run doctor` (from a release: `node host/doctor.js`). It checks Node, `config.json` and `copilot --version`, the token, the launcher, the Native Messaging manifests of each installed browser (path and extension ID), the `mcp-config.json` entry and whether the hub answers on its socket, and shows the last errors in `hub.log`. Each line is ✔, ⚠ or ✖ with the fix; the exit code is 1 if any check fails. `hub.log` is rotated at 1 MiB (the previous one is kept as `hub.log.1`).
 
 - **"Host nativo non disponibile (Specified native messaging host not found)"**: installer not run, wrong ID or browser not detected (check the installer output: it lists the folders where it wrote the manifest). Re-run `npm run setup` and reload the extension.
 - **"Native host has exited" / the hub dies immediately**: usually the `node` pinned in the launcher no longer exists (nvm version removed) or `dist/` was deleted/moved. Re-run the installer. Details in `~/.copilot-in-browser/hub.log`.

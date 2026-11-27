@@ -16,6 +16,7 @@ npm run format                                  # Prettier (format:check to only
 npm run test:e2e                                # build + Playwright e2e with a fake Copilot (e2e/), throwaway profile
 npm run build                                   # esbuild bundles into dist/host and dist/extension
 npm run smoke                                   # build + host integration test in a throwaway HOME (.smoke/)
+npm run doctor                                  # build + check the host installed in the real profile (read-only)
 npm run setup                                   # build + register the native host and MCP server in the real profile
 npm run uninstall-host                          # undo setup
 ```
@@ -36,6 +37,8 @@ side panel <--port--> service worker <--Native Messaging--> hub (Node) <--ACP/st
 - **browser-mcp** (`host/src/browser-mcp.ts`): thin proxy that registers `TOOLS` and forwards each call to the hub. Executes nothing itself.
 - **Service worker** (`extension/src/background/service-worker.ts`): the only place tools are authorized and executed, so panel and terminal calls follow the same rules. Flow: validate, resolve target tab, `permissions.decide()`, optional confirmation card, serialized execution with a re-check that the tab's host has not changed.
 - The panel session is launched with Copilot's local tools disabled (`EXCLUDED_TOOLS` in `acp-session.ts`): it only has the browser tools.
+
+The service worker's death closes the native port, which ends the hub and copilot. The service worker reconnects to the host with `Backoff` (`background/backoff.ts`), and the panel resumes `currentChat` through `session/load`, limited by `RecoveryBudget` (`sidepanel/recovery.ts`). The hub sends `host.info` with its version before the first `status idle`.
 
 Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger ones).
 
