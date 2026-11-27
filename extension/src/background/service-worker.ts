@@ -149,7 +149,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   let confirmed = false;
   if (d.decision === "ask") {
     const id = `c${++confirmSeq}`;
-    const choice = await ask<ConfirmChoice>(id, { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow }, CONFIRM_TIMEOUT_MS, "deny");
+    const choice = await ask<ConfirmChoice>(
+      id,
+      { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow },
+      CONFIRM_TIMEOUT_MS,
+      "deny",
+    );
     if (choice === "deny") {
       record({ type: "tool.activity", name, status: "denied", detail: "Negato dall'utente" });
       return { ok: false, error: "L'utente ha negato l'azione." };

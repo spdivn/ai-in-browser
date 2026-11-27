@@ -27,14 +27,32 @@ const HANDSHAKE_TIMEOUT_MS = 30_000;
 
 /** Copilot built-ins that touch the local machine (shell, files, agents): a browser assistant must not use them. */
 export const EXCLUDED_TOOLS = [
-  "bash", "read_bash", "stop_bash", "list_bash", "view", "create", "edit", "grep", "glob", "sql", "session_store_sql",
-  "task", "read_agent", "list_agents", "write_agent", "stop_agent", "run_dynamic_workflow", "dynamic_workflows_manage",
-  "semantic_code_search", "skill",
+  "bash",
+  "read_bash",
+  "stop_bash",
+  "list_bash",
+  "view",
+  "create",
+  "edit",
+  "grep",
+  "glob",
+  "sql",
+  "session_store_sql",
+  "task",
+  "read_agent",
+  "list_agents",
+  "write_agent",
+  "stop_agent",
+  "run_dynamic_workflow",
+  "dynamic_workflows_manage",
+  "semantic_code_search",
+  "skill",
 ];
 
 /** Copilot reports --excluded-tools as an "Info:" chat message: not for the user. */
 const isToolInfo = (u: SessionUpdate) =>
-  u.sessionUpdate === "agent_message_chunk" && /^Info: (Disabled tools|Unknown tool name)/.test(String((u.content as { text?: unknown } | undefined)?.text ?? ""));
+  u.sessionUpdate === "agent_message_chunk" &&
+  /^Info: (Disabled tools|Unknown tool name)/.test(String((u.content as { text?: unknown } | undefined)?.text ?? ""));
 
 function parseModels(raw: any): ModelsState | undefined {
   if (!raw || !Array.isArray(raw.availableModels)) return undefined;
@@ -149,9 +167,17 @@ export class AcpSession {
       if (resumeId) {
         // The replay arrives before the response: accept updates for this id already.
         this.sessionId = resumeId;
-        res = await withTimeout(peer.request<{ models?: unknown }>("session/load", { sessionId: resumeId, cwd, mcpServers: [] }), HANDSHAKE_TIMEOUT_MS, "session/load");
+        res = await withTimeout(
+          peer.request<{ models?: unknown }>("session/load", { sessionId: resumeId, cwd, mcpServers: [] }),
+          HANDSHAKE_TIMEOUT_MS,
+          "session/load",
+        );
       } else {
-        res = await withTimeout(peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }), HANDSHAKE_TIMEOUT_MS, "session/new");
+        res = await withTimeout(
+          peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }),
+          HANDSHAKE_TIMEOUT_MS,
+          "session/new",
+        );
       }
       if (this.proc !== proc) throw new Error("Sessione sostituita durante l'avvio");
       this.sessionId = resumeId ?? res.sessionId;

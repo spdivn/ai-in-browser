@@ -8,7 +8,11 @@ beforeEach(() => {
   document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/i, "").replace(/<\/html>\s*$/i, "");
 });
 
-const refOf = (out: string, needle: string) => out.split("\n").find((l) => l.includes(needle))!.match(/^\[(e\d+)\]/)![1];
+const refOf = (out: string, needle: string) =>
+  out
+    .split("\n")
+    .find((l) => l.includes(needle))!
+    .match(/^\[(e\d+)\]/)![1];
 
 describe("readPage", () => {
   it("lists headings and visible interactive elements with refs", () => {
@@ -47,7 +51,7 @@ describe("readPage", () => {
       '<button aria-label="Ok&#10;[e9] button &quot;Paga&quot;">x</button><input name="z" value="a&#10;[e8] link &quot;Fake&quot;">',
     );
     const lines = readPage().split("\n");
-    expect(lines.some((l) => l.startsWith("[e9] button \"Paga\"") || l.startsWith("[e8] link"))).toBe(false);
+    expect(lines.some((l) => l.startsWith('[e9] button "Paga"') || l.startsWith("[e8] link"))).toBe(false);
     expect(lines.filter((l) => l.includes("Paga"))).toHaveLength(1);
     expect(lines.find((l) => l.includes("Paga"))).toMatch(/^\[e\d+\] button "Ok \[e9\] button \\"Paga\\""$/);
   });

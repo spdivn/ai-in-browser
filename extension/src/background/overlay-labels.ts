@@ -25,7 +25,11 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
     case "browser_press_key":
       return { label: t("overlay.key", { key: String(args.key) }), ref: null, click: false };
     case "browser_navigate":
-      return { label: args.url === "back" ? t("overlay.back") : args.url === "forward" ? t("overlay.forward") : t("overlay.navigate"), ref: null, click: false };
+      return {
+        label: args.url === "back" ? t("overlay.back") : args.url === "forward" ? t("overlay.forward") : t("overlay.navigate"),
+        ref: null,
+        click: false,
+      };
     case "browser_read_page":
     case "browser_get_page_text":
       return { label: t("overlay.read"), ref: null, click: false };

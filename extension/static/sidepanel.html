@@ -1,123 +1,225 @@
 <!doctype html>
 <html lang="it">
-<head>
-  <meta charset="utf-8">
-  <meta name="color-scheme" content="light dark">
-  <title>Copilot</title>
-  <link rel="stylesheet" href="sidepanel.css">
-</head>
-<body>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-copilot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z"/>
-      <rect x="6.5" y="10" width="4.5" height="4" rx="1.6"/><rect x="13" y="10" width="4.5" height="4" rx="1.6"/>
-      <path d="M10 17.2h4"/>
-    </symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
-    <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
-    <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
-    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></symbol>
-    <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></symbol>
-    <symbol id="i-page" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></symbol>
-  </svg>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Copilot</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-copilot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z" />
+        <rect x="6.5" y="10" width="4.5" height="4" rx="1.6" />
+        <rect x="13" y="10" width="4.5" height="4" rx="1.6" />
+        <path d="M10 17.2h4" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path
+          d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"
+        />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5M12 7v5l3 2" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 19V5M5 12l7-7 7 7" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <circle cx="9" cy="10" r="1.8" />
+        <path d="m21 16-5-5-9 9" />
+      </symbol>
+      <symbol id="i-page" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+        <path d="M14 3v5h5M9 13h6M9 17h4" />
+      </symbol>
+    </svg>
 
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo"><svg><use href="#i-copilot"/></svg></span>
-      <div class="brand-text">
-        <strong id="chat-title" class="chat-title">Copilot</strong>
-        <span id="status" class="status" role="status" data-i18n="status.connecting">Connessione…</span>
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo"
+          ><svg><use href="#i-copilot" /></svg
+        ></span>
+        <div class="brand-text">
+          <strong id="chat-title" class="chat-title">Copilot</strong>
+          <span id="status" class="status" role="status" data-i18n="status.connecting">Connessione…</span>
+        </div>
       </div>
-    </div>
-    <div class="actions">
-      <button class="icon-btn" type="button" popovertarget="history" title="Chat recenti" aria-label="Chat recenti" data-i18n-title="history" data-i18n-aria="history"><svg><use href="#i-history"/></svg></button>
-      <button id="new-session" class="icon-btn" type="button" title="Nuova sessione" aria-label="Nuova sessione" data-i18n-title="newSession" data-i18n-aria="newSession"><svg><use href="#i-plus"/></svg></button>
-      <button class="icon-btn" type="button" popovertarget="settings" title="Impostazioni" aria-label="Impostazioni" data-i18n-title="settings" data-i18n-aria="settings"><svg><use href="#i-gear"/></svg></button>
-    </div>
-  </header>
-
-  <fieldset id="mode" class="segmented" aria-label="Permessi sulle pagine" data-i18n-aria="mode.aria">
-    <label title="Copilot può solo leggere le pagine" data-i18n-title="mode.readonly.title"><input type="radio" name="mode" value="readonly"><span data-i18n="mode.readonly">🔒 Lettura</span></label>
-    <label title="Ogni azione chiede conferma" data-i18n-title="mode.ask.title"><input type="radio" name="mode" value="ask"><span data-i18n="mode.ask">✋ Chiedi</span></label>
-    <label title="Nessuna conferma sui siti consentiti" data-i18n-title="mode.auto.title"><input type="radio" name="mode" value="auto"><span>⚡ Auto</span></label>
-  </fieldset>
-
-  <div id="history" popover>
-    <h2 data-i18n="history">Chat recenti</h2>
-    <ul id="chat-list" class="chat-list"></ul>
-    <p id="chat-empty" class="chat-empty" data-i18n="history.empty">Nessuna chat ancora.</p>
-  </div>
-
-  <div id="settings" popover>
-    <h2 data-i18n="settings">Impostazioni</h2>
-    <label class="field inline"><span data-i18n="language">Lingua</span>
-      <select id="lang">
-        <option value="it">Italiano</option>
-        <option value="en">English</option>
-      </select>
-    </label>
-    <label class="field"><span data-i18n="cwd">Cartella di lavoro</span>
-      <input id="cwd" placeholder="Home utente" data-i18n-placeholder="cwd.placeholder" spellcheck="false">
-    </label>
-    <div class="field" data-i18n="allowlist">Siti consentiti in modalità Auto</div>
-    <form id="allow-form" class="allow-form">
-      <input id="allow-input" placeholder="es. jira.example.com" spellcheck="false" autocomplete="off" aria-label="Sito da consentire" data-i18n-placeholder="allowlist.placeholder" data-i18n-aria="allowlist.aria">
-      <button type="submit" data-i18n="add">Aggiungi</button>
-    </form>
-    <ul id="allowlist" class="allowlist"></ul>
-    <div class="field" data-i18n="appearance">Aspetto</div>
-    <label class="field inline"><span data-i18n="scheme">Modalità</span>
-      <select id="scheme">
-        <option value="system" data-i18n="scheme.system">Come il sistema</option>
-        <option value="light" data-i18n="scheme.light">Chiaro</option>
-        <option value="dark" data-i18n="scheme.dark">Scuro</option>
-      </select>
-    </label>
-    <fieldset id="themes" class="swatches" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
-    <label class="field check"><input id="contrast" type="checkbox"> <span data-i18n="contrast">Alto contrasto (WCAG AAA)</span></label>
-    <div id="custom-colors" class="custom-colors" hidden>
-      <label><span data-i18n="color1">Colore 1</span> <input id="color-from" type="color"></label>
-      <label><span data-i18n="color2">Colore 2</span> <input id="color-to" type="color"></label>
-    </div>
-    <label class="field check"><input id="debug" type="checkbox"> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
-  </div>
-
-  <div id="banner" class="banner" hidden></div>
-
-  <main id="chat" class="chat">
-    <section id="welcome" class="welcome">
-      <span class="logo logo-xl"><svg><use href="#i-copilot"/></svg></span>
-      <h1 data-i18n="welcome.title">Ciao! Come posso aiutarti?</h1>
-      <p data-i18n="welcome.text">Posso leggere questa pagina, cliccare, compilare moduli e navigare per te.</p>
-      <div class="chips">
-        <button type="button" class="chip" data-prompt="Riassumi questa pagina" data-attach data-i18n="chip.summary" data-i18n-prompt="chip.summary.prompt">📝 Riassumi questa pagina</button>
-        <button type="button" class="chip" data-prompt="Quali sono i link più importanti di questa pagina?" data-attach data-i18n="chip.links" data-i18n-prompt="chip.links.prompt">🔗 Link principali</button>
-        <button type="button" class="chip" data-prompt="Leggi la pagina e dimmi quali azioni posso fare qui" data-i18n="chip.actions" data-i18n-prompt="chip.actions.prompt">🧭 Cosa posso fare qui?</button>
+      <div class="actions">
+        <button
+          class="icon-btn"
+          type="button"
+          popovertarget="history"
+          title="Chat recenti"
+          aria-label="Chat recenti"
+          data-i18n-title="history"
+          data-i18n-aria="history"
+        >
+          <svg><use href="#i-history" /></svg>
+        </button>
+        <button
+          id="new-session"
+          class="icon-btn"
+          type="button"
+          title="Nuova sessione"
+          aria-label="Nuova sessione"
+          data-i18n-title="newSession"
+          data-i18n-aria="newSession"
+        >
+          <svg><use href="#i-plus" /></svg>
+        </button>
+        <button
+          class="icon-btn"
+          type="button"
+          popovertarget="settings"
+          title="Impostazioni"
+          aria-label="Impostazioni"
+          data-i18n-title="settings"
+          data-i18n-aria="settings"
+        >
+          <svg><use href="#i-gear" /></svg>
+        </button>
       </div>
-    </section>
-    <div id="messages" class="messages" aria-live="polite"></div>
-    <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> <small id="thinking-text">Copilot sta pensando…</small></div>
-  </main>
+    </header>
 
-  <div id="requests" class="requests"></div>
+    <fieldset id="mode" class="segmented" aria-label="Permessi sulle pagine" data-i18n-aria="mode.aria">
+      <label title="Copilot può solo leggere le pagine" data-i18n-title="mode.readonly.title"
+        ><input type="radio" name="mode" value="readonly" /><span data-i18n="mode.readonly">🔒 Lettura</span></label
+      >
+      <label title="Ogni azione chiede conferma" data-i18n-title="mode.ask.title"
+        ><input type="radio" name="mode" value="ask" /><span data-i18n="mode.ask">✋ Chiedi</span></label
+      >
+      <label title="Nessuna conferma sui siti consentiti" data-i18n-title="mode.auto.title"
+        ><input type="radio" name="mode" value="auto" /><span>⚡ Auto</span></label
+      >
+    </fieldset>
 
-  <form id="composer" class="composer">
-    <select id="model" class="model-select" hidden aria-label="Modello" title="Modello AI" data-i18n-aria="model" data-i18n-title="model.title"></select>
-    <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
-    <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
-    <textarea id="input" rows="1" placeholder="Chiedi a Copilot…" data-i18n-placeholder="input.placeholder"></textarea>
-    <div class="composer-bar">
-      <label class="toggle" title="Allega URL, titolo e testo della pagina corrente" data-i18n-title="attach.title">
-        <input type="checkbox" id="attach"><svg><use href="#i-page"/></svg><span data-i18n="attach.label">Pagina corrente</span>
+    <div id="history" popover>
+      <h2 data-i18n="history">Chat recenti</h2>
+      <ul id="chat-list" class="chat-list"></ul>
+      <p id="chat-empty" class="chat-empty" data-i18n="history.empty">Nessuna chat ancora.</p>
+    </div>
+
+    <div id="settings" popover>
+      <h2 data-i18n="settings">Impostazioni</h2>
+      <label class="field inline"
+        ><span data-i18n="language">Lingua</span>
+        <select id="lang">
+          <option value="it">Italiano</option>
+          <option value="en">English</option>
+        </select>
       </label>
-      <button type="button" id="add-image" class="toggle" title="Allega immagini (puoi anche incollarle con Ctrl+V o trascinarle qui)" aria-label="Allega immagini" data-i18n-title="image.add.title" data-i18n-aria="image.add"><svg><use href="#i-image"/></svg></button>
-      <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-      <span class="hint" data-i18n="hint">Invio per inviare · Shift+Invio a capo</span>
-      <button type="button" id="stop" class="round-btn stop" hidden title="Interrompi" aria-label="Interrompi" data-i18n-title="stop" data-i18n-aria="stop"><svg><use href="#i-stop"/></svg></button>
-      <button type="submit" id="send" class="round-btn" disabled title="Invia" aria-label="Invia" data-i18n-title="send" data-i18n-aria="send"><svg><use href="#i-send"/></svg></button>
+      <label class="field"
+        ><span data-i18n="cwd">Cartella di lavoro</span>
+        <input id="cwd" placeholder="Home utente" data-i18n-placeholder="cwd.placeholder" spellcheck="false" />
+      </label>
+      <div class="field" data-i18n="allowlist">Siti consentiti in modalità Auto</div>
+      <form id="allow-form" class="allow-form">
+        <input
+          id="allow-input"
+          placeholder="es. jira.example.com"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Sito da consentire"
+          data-i18n-placeholder="allowlist.placeholder"
+          data-i18n-aria="allowlist.aria"
+        />
+        <button type="submit" data-i18n="add">Aggiungi</button>
+      </form>
+      <ul id="allowlist" class="allowlist"></ul>
+      <div class="field" data-i18n="appearance">Aspetto</div>
+      <label class="field inline"
+        ><span data-i18n="scheme">Modalità</span>
+        <select id="scheme">
+          <option value="system" data-i18n="scheme.system">Come il sistema</option>
+          <option value="light" data-i18n="scheme.light">Chiaro</option>
+          <option value="dark" data-i18n="scheme.dark">Scuro</option>
+        </select>
+      </label>
+      <fieldset id="themes" class="swatches" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
+      <label class="field check"><input id="contrast" type="checkbox" /> <span data-i18n="contrast">Alto contrasto (WCAG AAA)</span></label>
+      <div id="custom-colors" class="custom-colors" hidden>
+        <label><span data-i18n="color1">Colore 1</span> <input id="color-from" type="color" /></label>
+        <label><span data-i18n="color2">Colore 2</span> <input id="color-to" type="color" /></label>
+      </div>
+      <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
     </div>
-  </form>
-  <script type="module" src="sidepanel.js"></script>
-</body>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <main id="chat" class="chat">
+      <section id="welcome" class="welcome">
+        <span class="logo logo-xl"
+          ><svg><use href="#i-copilot" /></svg
+        ></span>
+        <h1 data-i18n="welcome.title">Ciao! Come posso aiutarti?</h1>
+        <p data-i18n="welcome.text">Posso leggere questa pagina, cliccare, compilare moduli e navigare per te.</p>
+        <div class="chips">
+          <button type="button" class="chip" data-prompt="Riassumi questa pagina" data-attach data-i18n="chip.summary" data-i18n-prompt="chip.summary.prompt">
+            📝 Riassumi questa pagina
+          </button>
+          <button
+            type="button"
+            class="chip"
+            data-prompt="Quali sono i link più importanti di questa pagina?"
+            data-attach
+            data-i18n="chip.links"
+            data-i18n-prompt="chip.links.prompt"
+          >
+            🔗 Link principali
+          </button>
+          <button
+            type="button"
+            class="chip"
+            data-prompt="Leggi la pagina e dimmi quali azioni posso fare qui"
+            data-i18n="chip.actions"
+            data-i18n-prompt="chip.actions.prompt"
+          >
+            🧭 Cosa posso fare qui?
+          </button>
+        </div>
+      </section>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> <small id="thinking-text">Copilot sta pensando…</small></div>
+    </main>
+
+    <div id="requests" class="requests"></div>
+
+    <form id="composer" class="composer">
+      <select id="model" class="model-select" hidden aria-label="Modello" title="Modello AI" data-i18n-aria="model" data-i18n-title="model.title"></select>
+      <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
+      <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
+      <textarea id="input" rows="1" placeholder="Chiedi a Copilot…" data-i18n-placeholder="input.placeholder"></textarea>
+      <div class="composer-bar">
+        <label class="toggle" title="Allega URL, titolo e testo della pagina corrente" data-i18n-title="attach.title">
+          <input type="checkbox" id="attach" /><svg><use href="#i-page" /></svg><span data-i18n="attach.label">Pagina corrente</span>
+        </label>
+        <button
+          type="button"
+          id="add-image"
+          class="toggle"
+          title="Allega immagini (puoi anche incollarle con Ctrl+V o trascinarle qui)"
+          aria-label="Allega immagini"
+          data-i18n-title="image.add.title"
+          data-i18n-aria="image.add"
+        >
+          <svg><use href="#i-image" /></svg>
+        </button>
+        <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden />
+        <span class="hint" data-i18n="hint">Invio per inviare · Shift+Invio a capo</span>
+        <button type="button" id="stop" class="round-btn stop" hidden title="Interrompi" aria-label="Interrompi" data-i18n-title="stop" data-i18n-aria="stop">
+          <svg><use href="#i-stop" /></svg>
+        </button>
+        <button type="submit" id="send" class="round-btn" disabled title="Invia" aria-label="Invia" data-i18n-title="send" data-i18n-aria="send">
+          <svg><use href="#i-send" /></svg>
+        </button>
+      </div>
+    </form>
+    <script type="module" src="sidepanel.js"></script>
+  </body>
 </html>

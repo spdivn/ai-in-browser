@@ -14,7 +14,10 @@ export class HubClient {
   private nextId = 1;
   private pending = new Map<number, (r: ToolResult) => void>();
 
-  constructor(private path: string, private token: string) {}
+  constructor(
+    private path: string,
+    private token: string,
+  ) {}
 
   async call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     let sock: net.Socket;

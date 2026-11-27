@@ -5,7 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, extensionIdFromKey, isValidExtensionId, launcherScript, manifestDirs, mergeMcpConfig, nativeManifest, pickWindowsExecutable, userPath } from "./install-lib";
+import {
+  WINDOWS_REGISTRY_KEYS,
+  extensionIdFromKey,
+  isValidExtensionId,
+  launcherScript,
+  manifestDirs,
+  mergeMcpConfig,
+  nativeManifest,
+  pickWindowsExecutable,
+  userPath,
+} from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
 function fail(msg: string): never {
@@ -42,12 +52,18 @@ try {
   copilotPath =
     platform === "win32"
       ? pickWindowsExecutable(execFileSync("where", ["copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
-      : execFileSync("sh", ["-c", "command -v copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split(/\r?\n/)[0].trim() || undefined;
+      : execFileSync("sh", ["-c", "command -v copilot"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+          .split(/\r?\n/)[0]
+          .trim() || undefined;
 } catch {
   copilotPath = undefined;
 }
 if (!copilotPath) {
-  fail(platform === "win32" ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova." : "Copilot CLI non trovato nel PATH. Installalo e riprova.");
+  fail(
+    platform === "win32"
+      ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova."
+      : "Copilot CLI non trovato nel PATH. Installalo e riprova.",
+  );
 }
 
 const hubJs = path.join(distDir, "hub.js");

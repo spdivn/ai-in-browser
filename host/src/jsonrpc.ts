@@ -2,7 +2,10 @@ import type { Readable, Writable } from "node:stream";
 import { LineDecoder, encodeLine } from "./ndjson";
 
 export class RpcError extends Error {
-  constructor(public code: number, message: string) {
+  constructor(
+    public code: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -19,7 +22,10 @@ export class JsonRpcPeer {
   private pending = new Map<number, Pending>();
   private decoder = new LineDecoder();
 
-  constructor(input: Readable, private output: Writable) {
+  constructor(
+    input: Readable,
+    private output: Writable,
+  ) {
     input.on("data", (chunk: Buffer) => this.handleChunk(chunk));
     output.on("error", (e) => this.close(e));
   }

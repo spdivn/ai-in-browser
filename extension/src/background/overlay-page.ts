@@ -1,10 +1,5 @@
 /** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayShow(
-  label: string,
-  ref: string | null,
-  click: boolean,
-  title: string,
-): { x: number; y: number; reducedMotion: boolean } {
+export function overlayShow(label: string, ref: string | null, click: boolean, title: string): { x: number; y: number; reducedMotion: boolean } {
   const HOST_ID = "cib-agent-overlay";
   const TAG = "cib-agent-overlay";
   const TTL_MS = 20_000;

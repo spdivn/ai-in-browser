@@ -14,7 +14,13 @@ export function readPage(): string {
   const INTERACTIVE =
     "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[contenteditable]:not([contenteditable=false])";
   const BUTTON_INPUTS = ["submit", "button", "reset", "image"];
-  const q = (s: unknown) => JSON.stringify(String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 80));
+  const q = (s: unknown) =>
+    JSON.stringify(
+      String(s ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 80),
+    );
   const isHidden = (el: Element): boolean => {
     if (el.closest("[hidden],[aria-hidden=true]")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
@@ -111,7 +117,13 @@ export function getPageText(): { url: string; title: string; text: string } {
 export function findElements(query: string): string {
   const w = window as unknown as RefWindow;
   const refs = (w.__cibRefs ??= new Map());
-  const q = (s: unknown) => JSON.stringify(String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 80));
+  const q = (s: unknown) =>
+    JSON.stringify(
+      String(s ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 80),
+    );
   const isHidden = (el: Element): boolean => {
     if (el.closest("[hidden],[aria-hidden=true]")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
@@ -171,7 +183,13 @@ export function typeRef(ref: string, value: string): PageResult {
   const el = refs?.get(ref);
   if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
     return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
-  const q = (s: unknown) => JSON.stringify(String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 80));
+  const q = (s: unknown) =>
+    JSON.stringify(
+      String(s ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 80),
+    );
   const NOT_TEXT = ["checkbox", "radio", "file", "button", "submit", "reset", "image", "range", "color"];
   const fire = (t: Element) => {
     t.dispatchEvent(new Event("input", { bubbles: true }));
@@ -186,8 +204,7 @@ export function typeRef(ref: string, value: string): PageResult {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
     if (el instanceof HTMLInputElement && NOT_TEXT.includes(el.type))
       return { ok: false, error: `L'elemento ${ref} è un input di tipo ${el.type}: usa browser_click.` };
-    if (el.disabled || (!(el instanceof HTMLSelectElement) && el.readOnly))
-      return { ok: false, error: `L'elemento ${ref} è disabilitato o di sola lettura.` };
+    if (el.disabled || (!(el instanceof HTMLSelectElement) && el.readOnly)) return { ok: false, error: `L'elemento ${ref} è disabilitato o di sola lettura.` };
     el.scrollIntoView?.({ block: "center" });
     el.focus?.();
     if (el instanceof HTMLSelectElement) {
@@ -213,9 +230,7 @@ export function typeRef(ref: string, value: string): PageResult {
   }
   const attr = el.getAttribute("contenteditable");
   const editable =
-    typeof (el as HTMLElement).isContentEditable === "boolean"
-      ? (el as HTMLElement).isContentEditable
-      : attr !== null && attr.toLowerCase() !== "false";
+    typeof (el as HTMLElement).isContentEditable === "boolean" ? (el as HTMLElement).isContentEditable : attr !== null && attr.toLowerCase() !== "false";
   if (el instanceof HTMLElement && editable) {
     el.scrollIntoView?.({ block: "center" });
     el.focus();

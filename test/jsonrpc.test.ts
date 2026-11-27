@@ -19,7 +19,7 @@ describe("LineDecoder", () => {
   it("splits lines across chunks and skips blanks", () => {
     const d = new LineDecoder();
     expect(d.push('{"a":1}\n{"b"')).toEqual(['{"a":1}']);
-    expect(d.push(':2}\n\n')).toEqual(['{"b":2}']);
+    expect(d.push(":2}\n\n")).toEqual(['{"b":2}']);
   });
 
   it("decodes multi-byte UTF-8 split across chunks", () => {

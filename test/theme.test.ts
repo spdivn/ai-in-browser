@@ -13,7 +13,11 @@ describe("theme", () => {
   });
 
   it("uses custom colors, dark text on light ones, and falls back on unknown presets", () => {
-    expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "#ffee99", to: "#ffffff" } })).toEqual({ from: "#ffee99", to: "#ffffff", fg: "#1f2328" });
+    expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "#ffee99", to: "#ffffff" } })).toEqual({
+      from: "#ffee99",
+      to: "#ffffff",
+      fg: "#1f2328",
+    });
     expect(themeColors({ ...DEFAULT_THEME, preset: "nope" })).toEqual({ from: PRESETS.viola!.from, to: PRESETS.viola!.to, fg: "#fff" });
     expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "red", to: "x" } }).from).toBe(PRESETS.viola!.from);
   });

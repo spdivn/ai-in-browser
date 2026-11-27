@@ -3,7 +3,13 @@ import { addToAllowlist, decide, describeAction, hostOf, isBlockedUrl } from "..
 
 describe("permissions", () => {
   it("blocks internal pages and the web store for every tool", () => {
-    for (const u of ["chrome://settings", "chrome-extension://abc/x.html", "https://chromewebstore.google.com/detail/x", "https://chrome.google.com/webstore/x", "edge://flags"]) {
+    for (const u of [
+      "chrome://settings",
+      "chrome-extension://abc/x.html",
+      "https://chromewebstore.google.com/detail/x",
+      "https://chrome.google.com/webstore/x",
+      "edge://flags",
+    ]) {
       expect(isBlockedUrl(u)).toBe(true);
       expect(decide({ mode: "auto", allowlist: [] }, "read", u).decision).toBe("deny");
     }

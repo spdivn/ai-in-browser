@@ -9,7 +9,10 @@ export function mergePath(delimiter: string, lists: (string | undefined)[]): str
 
 /** The user's PATH without the `node_modules/.bin` and node-gyp entries that `npm run` prepends. */
 export function userPath(envPath: string | undefined, delimiter: string): string {
-  return mergePath(delimiter, (envPath ?? "").split(delimiter).filter((p) => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)));
+  return mergePath(
+    delimiter,
+    (envPath ?? "").split(delimiter).filter((p) => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)),
+  );
 }
 
 export function nativeManifest(launcherPath: string, extensionId: string) {
@@ -99,7 +102,10 @@ export function removeMcpServer(existing: string | undefined, fileName = "mcp-co
 
 /** Picks the runnable copilot from `where copilot` output: first .exe, else .cmd/.bat (skips the extensionless npm shim). */
 export function pickWindowsExecutable(whereOutput: string): string | undefined {
-  const lines = whereOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = whereOutput
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   return lines.find((l) => /\.exe$/i.test(l)) ?? lines.find((l) => /\.(cmd|bat)$/i.test(l));
 }
 

@@ -15,7 +15,7 @@ describe("overlayView", () => {
     expect(overlayView("browser_navigate", { url: "back" })?.label).toBe("Indietro");
     expect(overlayView("browser_navigate", { url: "https://a.it" })?.label).toBe("Navigazione");
     expect(overlayView("browser_read_page", {})?.label).toBe("Lettura della pagina");
-    expect(overlayView("browser_find", { query: "[contenteditable=\"true\"]" })?.label).toBe("Ricerca");
+    expect(overlayView("browser_find", { query: '[contenteditable="true"]' })?.label).toBe("Ricerca");
   });
 
   it("labels the devtools tools", () => {
@@ -26,7 +26,7 @@ describe("overlayView", () => {
   });
 
   it("rejects malformed refs and skips tab-level tools", () => {
-    expect(overlayView("browser_click", { ref: "x\"]" })?.ref).toBeNull();
+    expect(overlayView("browser_click", { ref: 'x"]' })?.ref).toBeNull();
     for (const n of ["browser_tabs_list", "browser_tab_select", "browser_tab_new", "browser_tab_close", "browser_screenshot"]) {
       expect(overlayView(n, {})).toBeNull();
     }

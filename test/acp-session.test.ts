@@ -19,33 +19,54 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
       received.push(msg);
       if (msg.method === "initialize") reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
       if (msg.method === "session/new")
-        reply(opts.newError ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } } : {
-              jsonrpc: "2.0",
-              id: msg.id,
-              result: {
-                sessionId: "s1",
-                models: {
-                  currentModelId: "m1",
-                  availableModels: [
-                    { modelId: "auto", name: "Auto", description: "Let Copilot pick" },
-                    { modelId: "auto", name: "Auto" },
-                    { modelId: "m1", name: "Model 1", description: "Versatile" },
-                  ],
+        reply(
+          opts.newError
+            ? { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "Authentication required" } }
+            : {
+                jsonrpc: "2.0",
+                id: msg.id,
+                result: {
+                  sessionId: "s1",
+                  models: {
+                    currentModelId: "m1",
+                    availableModels: [
+                      { modelId: "auto", name: "Auto", description: "Let Copilot pick" },
+                      { modelId: "auto", name: "Auto" },
+                      { modelId: "m1", name: "Model 1", description: "Versatile" },
+                    ],
+                  },
                 },
               },
-            });
+        );
       if (msg.method === "session/load") {
         // The agent replays the history before answering.
-        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "prima" } } } });
+        reply({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: msg.params.sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "prima" } } },
+        });
         reply({ jsonrpc: "2.0", id: msg.id, result: { models: { currentModelId: "m1", availableModels: [{ modelId: "m1", name: "Model 1" }] } } });
       }
       if (msg.method === "session/set_model") reply({ jsonrpc: "2.0", id: msg.id, result: {} });
       if (msg.method === "session/prompt") {
         promptId = msg.id;
         if (opts.holdPrompt) continue;
-        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Info: Disabled tools: bash, view" } } } });
-        reply({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } } } });
-        reply({ jsonrpc: "2.0", id: permId, method: "session/request_permission", params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } });
+        reply({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Info: Disabled tools: bash, view" } } },
+        });
+        reply({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } } },
+        });
+        reply({
+          jsonrpc: "2.0",
+          id: permId,
+          method: "session/request_permission",
+          params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] },
+        });
       }
       if (msg.id === permId && msg.result && !msg.method) reply({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
     }
@@ -63,16 +84,29 @@ describe("AcpSession", () => {
 
     await s.start("/tmp");
     expect(s.id()).toBe("s1");
-    expect(spawnFn).toHaveBeenCalledWith("/bin/copilot", ["--acp", "--allow-tool", "copilot-in-browser", "--excluded-tools", ...EXCLUDED_TOOLS], expect.objectContaining({ cwd: "/tmp" }));
+    expect(spawnFn).toHaveBeenCalledWith(
+      "/bin/copilot",
+      ["--acp", "--allow-tool", "copilot-in-browser", "--excluded-tools", ...EXCLUDED_TOOLS],
+      expect.objectContaining({ cwd: "/tmp" }),
+    );
     expect(EXCLUDED_TOOLS).toEqual(expect.arrayContaining(["bash", "view", "edit", "create"]));
-    expect(s.models()).toEqual({ current: "m1", available: [{ id: "auto", name: "Auto", description: "Let Copilot pick" }, { id: "m1", name: "Model 1", description: "Versatile" }] });
+    expect(s.models()).toEqual({
+      current: "m1",
+      available: [
+        { id: "auto", name: "Auto", description: "Let Copilot pick" },
+        { id: "m1", name: "Model 1", description: "Versatile" },
+      ],
+    });
     expect(received.some((m) => m.method === "session/set_model")).toBe(false);
     expect(received.find((m) => m.method === "session/new").params).toEqual({ cwd: "/tmp", mcpServers: [] });
 
     const stop = await s.prompt([{ type: "text", text: "hi" }]);
     expect(stop).toBe("end_turn");
     expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } }]);
-    expect(onPermission).toHaveBeenCalledWith({ title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] }, expect.any(AbortSignal));
+    expect(onPermission).toHaveBeenCalledWith(
+      { title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] },
+      expect.any(AbortSignal),
+    );
     expect(received.find((m) => m.id === 99).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
   });
 
@@ -201,9 +235,18 @@ describe("AcpSession", () => {
     (proc as any).pid = 42;
     const killer = Object.assign(new EventEmitter(), {});
     const spawnFn = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : proc));
-    const s = new AcpSession("C:\\Program Files\\copilot.cmd", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, spawnFn as any, "win32");
+    const s = new AcpSession(
+      "C:\\Program Files\\copilot.cmd",
+      { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} },
+      spawnFn as any,
+      "win32",
+    );
     await s.start("C:\\");
-    expect(spawnFn).toHaveBeenCalledWith(`"C:\\Program Files\\copilot.cmd" --acp --allow-tool copilot-in-browser --excluded-tools ${EXCLUDED_TOOLS.join(" ")}`, [], expect.objectContaining({ shell: true }));
+    expect(spawnFn).toHaveBeenCalledWith(
+      `"C:\\Program Files\\copilot.cmd" --acp --allow-tool copilot-in-browser --excluded-tools ${EXCLUDED_TOOLS.join(" ")}`,
+      [],
+      expect.objectContaining({ shell: true }),
+    );
     s.stop();
     expect(spawnFn).toHaveBeenLastCalledWith("taskkill", ["/pid", "42", "/T", "/F"], expect.anything());
     expect(proc.kill).not.toHaveBeenCalled();

@@ -2,7 +2,10 @@ import { DEFAULT_THEME, iconColors, type ThemeSettings } from "./sidepanel/theme
 
 // The panel logo (#i-copilot in sidepanel.html), on the 24 grid.
 const FACE = "M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z";
-const EYES: [number, number][] = [[6.5, 10], [13, 10]];
+const EYES: [number, number][] = [
+  [6.5, 10],
+  [13, 10],
+];
 const MOUTH = "M10 17.2h4";
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;

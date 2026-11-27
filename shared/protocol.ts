@@ -1,6 +1,4 @@
-export type ToolContent =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 export type ToolResult = { ok: true; content: ToolContent[] } | { ok: false; error: string };
 
@@ -17,9 +15,7 @@ export interface ImageData {
 }
 
 export type PromptBlock =
-  | { type: "text"; text: string }
-  | ({ type: "image" } & ImageData)
-  | { type: "resource"; resource: { uri: string; mimeType: string; text: string } };
+  { type: "text"; text: string } | ({ type: "image" } & ImageData) | { type: "resource"; resource: { uri: string; mimeType: string; text: string } };
 
 export interface SessionUpdate {
   sessionUpdate: string;
@@ -58,11 +54,6 @@ export type HubToExt =
   | { type: "permission.cancelled"; requestId: number }
   | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
 
-export type IpcClientMsg =
-  | { type: "auth"; token: string }
-  | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };
+export type IpcClientMsg = { type: "auth"; token: string } | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };
 
-export type IpcServerMsg =
-  | { type: "auth.ok" }
-  | { type: "auth.error"; message: string }
-  | { type: "tool.result"; id: number; result: ToolResult };
+export type IpcServerMsg = { type: "auth.ok" } | { type: "auth.error"; message: string } | { type: "tool.result"; id: number; result: ToolResult };

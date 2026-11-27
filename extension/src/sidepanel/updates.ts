@@ -59,15 +59,17 @@ export function describeUpdate(u: SessionUpdate): UpdateView {
       if (content?.type === "image") return { kind: "user-image", mimeType: String(content.mimeType), data: content.data };
       return content?.type === "text" ? { kind: "user-text", text: content.text ?? "" } : null;
     case "tool_call":
-    case "tool_call_update":
-    {
+    case "tool_call_update": {
       // Copilot's titles expose file paths and internal tool names: show a friendly phrase instead.
       const id = String(u.toolCallId);
       const named = u.sessionUpdate === "tool_call" || u.kind !== undefined;
       return { kind: "tool", id, title: named ? friendlyToolLabel(id, u.kind as string | undefined) : undefined, status: u.status as string | undefined };
     }
     case "plan":
-      return { kind: "plan", entries: ((u.entries as { content: unknown; status: unknown }[]) ?? []).map((e) => ({ content: String(e.content), status: String(e.status) })) };
+      return {
+        kind: "plan",
+        entries: ((u.entries as { content: unknown; status: unknown }[]) ?? []).map((e) => ({ content: String(e.content), status: String(e.status) })),
+      };
     case "notice":
       return { kind: "notice", text: String(u.text) };
     default:
@@ -90,7 +92,14 @@ const PHRASES: Record<Lang, Record<string, string[]>> = {
     fetch: ["Fetching information…", "Gathering data…"],
     execute: ["Turning the gears…", "Crunching…", "Working on it…"],
     edit: ["Taking notes…", "Tidying up my thoughts…"],
-    other: ["Thinking it over…", "Putting the pieces together…", "Sorting my thoughts…", "Doing the math…", "Consulting the oracle…", "Warming up the neurons…"],
+    other: [
+      "Thinking it over…",
+      "Putting the pieces together…",
+      "Sorting my thoughts…",
+      "Doing the math…",
+      "Consulting the oracle…",
+      "Warming up the neurons…",
+    ],
   },
 };
 

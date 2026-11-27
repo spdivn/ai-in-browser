@@ -104,7 +104,7 @@ const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => s
   const tools = (await c.request("tools/list", {})).result.tools.map((t) => t.name);
   check(tools.length === 17 && tools.every((t) => t.startsWith("browser_")), `browser-mcp lists 17 browser_* tools (${tools.length})`);
   const r = await c.callTool("browser_tabs_list");
-  check(r.isError && /Browser non connesso/.test(r.content[0].text), "without hub: \"Browser non connesso\"", JSON.stringify(r));
+  check(r.isError && /Browser non connesso/.test(r.content[0].text), 'without hub: "Browser non connesso"', JSON.stringify(r));
   c.close();
 }
 
@@ -143,14 +143,21 @@ const nextHubMsg = (pred, ms, label) =>
     label,
   );
 hubListeners.add((m) => {
-  if (m.type === "tool.call") hub.stdin.write(enc({ type: "tool.result", callId: m.callId, result: { ok: true, content: [{ type: "text", text: `fake:${m.name}` }] } }));
+  if (m.type === "tool.call")
+    hub.stdin.write(enc({ type: "tool.result", callId: m.callId, result: { ok: true, content: [{ type: "text", text: `fake:${m.name}` }] } }));
 });
 
 try {
   const idle = await nextHubMsg((m) => m.type === "status", 10_000, "hub status idle");
   check(idle.copilot === "idle", "hub starts via launcher and reports status idle");
   const sock = path.join(appDir, "hub.sock");
-  await withTimeout((async () => { while (!fs.existsSync(sock)) await new Promise((r) => setTimeout(r, 50)); })(), 5000, "socket");
+  await withTimeout(
+    (async () => {
+      while (!fs.existsSync(sock)) await new Promise((r) => setTimeout(r, 50));
+    })(),
+    5000,
+    "socket",
+  );
   check((fs.statSync(sock).mode & 0o777) === 0o600, "hub socket has mode 0600");
 
   const c = mcpClient();

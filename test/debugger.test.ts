@@ -59,7 +59,13 @@ describe("debugger session", () => {
 
   it("collects console messages, exceptions and log entries", async () => {
     await dbg.hold(1);
-    fake.emit(1, "Runtime.consoleAPICalled", { type: "error", args: [{ type: "string", value: "bad" }, { type: "object", description: "Object" }] });
+    fake.emit(1, "Runtime.consoleAPICalled", {
+      type: "error",
+      args: [
+        { type: "string", value: "bad" },
+        { type: "object", description: "Object" },
+      ],
+    });
     fake.emit(1, "Runtime.exceptionThrown", { exceptionDetails: { text: "Uncaught", exception: { description: "Error: x" } } });
     fake.emit(1, "Log.entryAdded", { entry: { level: "warning", text: "slow", url: "https://a.it/x.js" } });
     fake.emit(2, "Log.entryAdded", { entry: { level: "error", text: "other tab" } });
@@ -69,14 +75,20 @@ describe("debugger session", () => {
   it("closes the redirected request with its redirect status", async () => {
     await dbg.hold(1);
     fake.emit(1, "Network.requestWillBeSent", { requestId: "a", type: "Document", request: { method: "GET", url: "https://a.it/old" } });
-    fake.emit(1, "Network.requestWillBeSent", { requestId: "a", type: "Document", redirectResponse: { status: 302 }, request: { method: "GET", url: "https://a.it/new" } });
+    fake.emit(1, "Network.requestWillBeSent", {
+      requestId: "a",
+      type: "Document",
+      redirectResponse: { status: 302 },
+      request: { method: "GET", url: "https://a.it/new" },
+    });
     fake.emit(1, "Network.responseReceived", { requestId: "a", response: { status: 200 } });
     expect(dbg.networkLines(1)).toEqual(["GET 302 Document https://a.it/old", "GET 200 Document https://a.it/new"]);
   });
 
   it("starts over on a main frame navigation, keeping the new document's requests", async () => {
     await dbg.hold(1);
-    const request = (requestId: string, loaderId: string) => fake.emit(1, "Network.requestWillBeSent", { requestId, loaderId, type: "Document", request: { method: "GET", url: `https://a.it/${requestId}` } });
+    const request = (requestId: string, loaderId: string) =>
+      fake.emit(1, "Network.requestWillBeSent", { requestId, loaderId, type: "Document", request: { method: "GET", url: `https://a.it/${requestId}` } });
     fake.emit(1, "Log.entryAdded", { entry: { level: "error", text: "old page" } });
     request("old", "L1");
     request("new", "L2");
@@ -89,12 +101,17 @@ describe("debugger session", () => {
 
   it("collects requests without headers or bodies, keeping the last 500", async () => {
     await dbg.hold(1);
-    fake.emit(1, "Network.requestWillBeSent", { requestId: "a", type: "Fetch", request: { method: "POST", url: "https://a.it/api", headers: { Authorization: "secret" } } });
+    fake.emit(1, "Network.requestWillBeSent", {
+      requestId: "a",
+      type: "Fetch",
+      request: { method: "POST", url: "https://a.it/api", headers: { Authorization: "secret" } },
+    });
     fake.emit(1, "Network.responseReceived", { requestId: "a", response: { status: 404 } });
     fake.emit(1, "Network.requestWillBeSent", { requestId: "b", type: "Image", request: { method: "GET", url: "https://a.it/i.png" } });
     fake.emit(1, "Network.loadingFailed", { requestId: "b", errorText: "net::ERR_FAILED" });
     expect(dbg.networkLines(1)).toEqual(["POST 404 Fetch https://a.it/api", "GET net::ERR_FAILED Image https://a.it/i.png"]);
-    for (let i = 0; i < 600; i++) fake.emit(1, "Network.requestWillBeSent", { requestId: `r${i}`, type: "XHR", request: { method: "GET", url: `https://a.it/${i}` } });
+    for (let i = 0; i < 600; i++)
+      fake.emit(1, "Network.requestWillBeSent", { requestId: `r${i}`, type: "XHR", request: { method: "GET", url: `https://a.it/${i}` } });
     expect(dbg.networkLines(1)).toHaveLength(500);
     expect(dbg.networkLines(1).at(-1)).toBe("GET pending XHR https://a.it/599");
   });

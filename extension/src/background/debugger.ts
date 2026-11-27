@@ -31,7 +31,10 @@ const held = new Map<number, Session>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
 
-const sender = (tabId: number): Send => async (method, params) => (await chrome.debugger.sendCommand({ tabId }, method, params)) as any;
+const sender =
+  (tabId: number): Send =>
+  async (method, params) =>
+    (await chrome.debugger.sendCommand({ tabId }, method, params)) as any;
 
 async function attach(tabId: number): Promise<void> {
   try {
@@ -54,7 +57,8 @@ function push<T>(list: T[], item: T): void {
   if (list.length > MAX_ENTRIES) list.shift();
 }
 
-const argText = (a: any): string => (a.value !== undefined ? (typeof a.value === "string" ? a.value : JSON.stringify(a.value)) : String(a.description ?? a.type));
+const argText = (a: any): string =>
+  a.value !== undefined ? (typeof a.value === "string" ? a.value : JSON.stringify(a.value)) : String(a.description ?? a.type);
 
 function onEvent(source: chrome.debugger.Debuggee, method: string, params: any): void {
   const s = source.tabId === undefined ? undefined : held.get(source.tabId);
@@ -82,7 +86,14 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
       // A redirect reuses the requestId: close the previous hop first.
       const previous = params.redirectResponse && request();
       if (previous) previous.status = String(params.redirectResponse.status);
-      push(s.network, { id: params.requestId, loader: params.loaderId, method: params.request.method, url: String(params.request.url).slice(0, MAX_LINE), type: params.type ?? "Other", status: "pending" });
+      push(s.network, {
+        id: params.requestId,
+        loader: params.loaderId,
+        method: params.request.method,
+        url: String(params.request.url).slice(0, MAX_LINE),
+        type: params.type ?? "Other",
+        status: "pending",
+      });
       break;
     }
     case "Network.responseReceived": {

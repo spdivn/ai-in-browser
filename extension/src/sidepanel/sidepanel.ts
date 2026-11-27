@@ -44,12 +44,20 @@ const thumbsEl = $("thumbs");
 const imageFileEl = $<HTMLInputElement>("image-file");
 const chipEls = [...document.querySelectorAll<HTMLButtonElement>(".chip")];
 
-const TOOL_STATUS: Record<string, Key> = { pending: "tool.pending", in_progress: "tool.running", completed: "tool.done", failed: "tool.failed", running: "tool.running", done: "tool.done", denied: "tool.denied", error: "tool.failed" };
+const TOOL_STATUS: Record<string, Key> = {
+  pending: "tool.pending",
+  in_progress: "tool.running",
+  completed: "tool.done",
+  failed: "tool.failed",
+  running: "tool.running",
+  done: "tool.done",
+  denied: "tool.denied",
+  error: "tool.failed",
+};
 
 function setMode(mode: Mode): void {
   for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
 }
-
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 5000;
@@ -400,7 +408,8 @@ async function startSession(resumeId?: string): Promise<void> {
   });
 }
 
-const dateFormat = (lang: Lang) => new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const dateFormat = (lang: Lang) =>
+  new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 let DATE_FMT = dateFormat("it");
 
 function renderChats(): void {

@@ -37,15 +37,41 @@ describe("renderMarkdown", () => {
 describe("describeUpdate", () => {
   it("maps ACP session updates", () => {
     expect(describeUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hi" } })).toEqual({ kind: "agent-text", text: "hi" });
-    expect(describeUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" })).toEqual({ kind: "tool", id: "t1", title: friendlyToolLabel("t1", "read"), status: "pending" });
-    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })).toEqual({ kind: "tool", id: "t1", title: undefined, status: "completed" });
-    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "rtk proxy cat /tmp/x.txt" })).toEqual({ kind: "tool", id: "t1", title: undefined, status: undefined });
-    expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({ kind: "plan", entries: [{ content: "a", status: "pending" }] });
+    expect(describeUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" })).toEqual({
+      kind: "tool",
+      id: "t1",
+      title: friendlyToolLabel("t1", "read"),
+      status: "pending",
+    });
+    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" })).toEqual({
+      kind: "tool",
+      id: "t1",
+      title: undefined,
+      status: "completed",
+    });
+    expect(describeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "rtk proxy cat /tmp/x.txt" })).toEqual({
+      kind: "tool",
+      id: "t1",
+      title: undefined,
+      status: undefined,
+    });
+    expect(describeUpdate({ sessionUpdate: "plan", entries: [{ content: "a", status: "pending", priority: "high" }] })).toEqual({
+      kind: "plan",
+      entries: [{ content: "a", status: "pending" }],
+    });
     expect(describeUpdate({ sessionUpdate: "notice", text: "n" })).toEqual({ kind: "notice", text: "n" });
     expect(describeUpdate({ sessionUpdate: "available_commands_update" })).toBeNull();
     expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "ciao" } })).toEqual({ kind: "user-text", text: "ciao" });
-    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "AQID" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: "AQID" });
-    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } })).toEqual({ kind: "user-image", mimeType: "image/png", data: undefined });
+    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png", data: "AQID" } })).toEqual({
+      kind: "user-image",
+      mimeType: "image/png",
+      data: "AQID",
+    });
+    expect(describeUpdate({ sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } })).toEqual({
+      kind: "user-image",
+      mimeType: "image/png",
+      data: undefined,
+    });
   });
 });
 
@@ -119,7 +145,13 @@ describe("side panel connection", () => {
       },
       storage: {
         local: {
-          get: vi.fn(async () => ({ lang: "it", chats: [{ id: "old", title: "Riassumi Jira", updatedAt: Date.UTC(2026, 10, 25, 9, 30) }, { id: "cur", title: "Attuale", updatedAt: 0 }] })),
+          get: vi.fn(async () => ({
+            lang: "it",
+            chats: [
+              { id: "old", title: "Riassumi Jira", updatedAt: Date.UTC(2026, 10, 25, 9, 30) },
+              { id: "cur", title: "Attuale", updatedAt: 0 },
+            ],
+          })),
           set: vi.fn(async () => {}),
         },
         onChanged: { addListener: vi.fn() },
@@ -179,7 +211,10 @@ describe("side panel connection", () => {
   it("hides tool steps unless debug mode is on, showing a friendly thinking line instead", async () => {
     const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
     last().emit({ type: "user.prompt", text: "ciao" });
-    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "tool_call", toolCallId: "t9", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" } } });
+    last().emit({
+      type: "hub",
+      msg: { type: "session.update", update: { sessionUpdate: "tool_call", toolCallId: "t9", title: "Viewing /tmp/x.txt", kind: "read", status: "pending" } },
+    });
     expect(document.body.classList.contains("debug")).toBe(false);
     expect(el("thinking").hidden).toBe(false);
     expect(el("thinking").textContent).toContain(friendlyToolLabel("t9", "read"));
@@ -192,7 +227,17 @@ describe("side panel connection", () => {
   });
 
   it("lists models above the composer and switches model", () => {
-    last().emit({ type: "hub", msg: { type: "models", current: "m1", available: [{ id: "auto", name: "Auto" }, { id: "m1", name: "Model 1", description: "Versatile" }] } });
+    last().emit({
+      type: "hub",
+      msg: {
+        type: "models",
+        current: "m1",
+        available: [
+          { id: "auto", name: "Auto" },
+          { id: "m1", name: "Model 1", description: "Versatile" },
+        ],
+      },
+    });
     const sel = el<HTMLSelectElement>("model");
     expect([...sel.options].map((o) => o.textContent)).toEqual(["Auto", "Model 1"]);
     expect(sel.value).toBe("m1");
@@ -248,8 +293,14 @@ describe("side panel connection", () => {
 
     last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
     last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
-    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "e questa?" } } } });
-    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } } } });
+    last().emit({
+      type: "hub",
+      msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "e questa?" } } },
+    });
+    last().emit({
+      type: "hub",
+      msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "image", mimeType: "image/png" } } },
+    });
     const replayed = el("messages").querySelectorAll(".msg.user")[1]!;
     expect(replayed.textContent).toContain("e questa?");
     expect(replayed.textContent).toContain("Immagine");
@@ -267,7 +318,8 @@ describe("side panel connection", () => {
 
     last().emit({ type: "user.prompt", text: "cos'è il Colosseo?" });
     expect(el("status").textContent).toBe("Copilot sta pensando…");
-    const chunk = (text: string) => last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
+    const chunk = (text: string) =>
+      last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } } });
     chunk("<title>Il Col");
     expect(el("messages").querySelector(".msg.agent")).toBeNull();
     chunk("osseo</title>\nÈ un anfiteatro");
@@ -332,7 +384,10 @@ describe("side panel connection", () => {
     await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "hub", msg: { type: "session.start", cwd: "", resumeId: "old" } }));
 
     last().emit({ type: "hub", msg: { type: "status", copilot: "starting" } });
-    const chunk = (text: string) => ({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } } });
+    const chunk = (text: string) => ({
+      type: "hub",
+      msg: { type: "session.update", update: { sessionUpdate: "user_message_chunk", content: { type: "text", text } } },
+    });
     last().emit(chunk("riassumi\n" + PAGE_MARKER.slice(0, 10)));
     last().emit(chunk(PAGE_MARKER.slice(10) + "\nTitolo: Jira\n\ncorpo segreto"));
     last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fatto" } } } });
@@ -345,7 +400,9 @@ describe("side panel connection", () => {
   it("deletes a chat from the history list", async () => {
     await vi.waitFor(() => expect(el("chat-list").querySelectorAll("li")).toHaveLength(2));
     el("chat-list").querySelector<HTMLButtonElement>(".chat-del")!.click();
-    await vi.waitFor(() => expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ chats: [{ id: "cur", title: "Attuale", updatedAt: 0 }] }));
+    await vi.waitFor(() =>
+      expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ chats: [{ id: "cur", title: "Attuale", updatedAt: 0 }] }),
+    );
   });
 
   it("switches theme and scheme from the settings and shows custom colors only when needed", () => {

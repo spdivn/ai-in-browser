@@ -5,3 +5,4 @@ package-lock.json
 test/fixtures/
 test-results/
 playwright-report/
+*.md

@@ -2,12 +2,34 @@ import type { ToolResult } from "../../../shared/protocol";
 import type { PageContext } from "../messages";
 import { consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
-import { clickRef, editableText, findElements, fullPageMetrics, getPageText, readPage, scrollPage, selectEditable, typeRef, type PageResult } from "./page-scripts";
+import {
+  clickRef,
+  editableText,
+  findElements,
+  fullPageMetrics,
+  getPageText,
+  readPage,
+  scrollPage,
+  selectEditable,
+  typeRef,
+  type PageResult,
+} from "./page-scripts";
 
 let targetTabId: number | undefined;
 
 const KEY_CODES: Record<string, number> = {
-  Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35,
+  Enter: 13,
+  Tab: 9,
+  Escape: 27,
+  Backspace: 8,
+  ArrowUp: 38,
+  ArrowDown: 40,
+  ArrowLeft: 37,
+  ArrowRight: 39,
+  PageUp: 33,
+  PageDown: 34,
+  Home: 36,
+  End: 35,
 };
 
 const text = (t: string): ToolResult => ({ ok: true, content: [{ type: "text", text: t }] });
@@ -60,12 +82,9 @@ function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Prom
     const timer = setTimeout(done, timeoutMs);
     chrome.tabs.onUpdated.addListener(listener);
     if (checkNow) {
-      chrome.tabs.get(tabId).then(
-        (t) => {
-          if (t.status === "complete") done();
-        },
-        done,
-      );
+      chrome.tabs.get(tabId).then((t) => {
+        if (t.status === "complete") done();
+      }, done);
     }
   });
 }
@@ -103,7 +122,8 @@ async function typeInto(tabId: number, ref: string, value: string): Promise<Tool
   await sleep(50); // let the editor sync its selection model
   if ((await insertTrusted(tabId, value)) && (await accepted())) return text(`Testo inserito in ${ref}.`);
   const r = await runInTab(tabId, typeRef, [ref, value]);
-  if (r.ok && !(await accepted())) return { ok: false, error: `Il campo ${ref} non ha accettato il testo: prova browser_click sul campo e poi di nuovo browser_type.` };
+  if (r.ok && !(await accepted()))
+    return { ok: false, error: `Il campo ${ref} non ha accettato il testo: prova browser_click sul campo e poi di nuovo browser_type.` };
   return fromPage(r);
 }
 
@@ -224,7 +244,13 @@ async function shootDocument(send: Send, dpr: number, max: number, containerCut:
   const { data } = await within(send("Page.captureScreenshot", params), SCRIPT_TIMEOUT_MS, "Screenshot non riuscito: tempo scaduto.");
   const cut = containerCut || height < size.height;
   const note = `Pagina ${width}×${height} px CSS, ${dpr} px immagine per px CSS${cut ? `; troncata a ${height} px di altezza` : ""}.`;
-  return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data }, { type: "text", text: note }] };
+  return {
+    ok: true,
+    content: [
+      { type: "image", mimeType: "image/jpeg", data },
+      { type: "text", text: note },
+    ],
+  };
 }
 
 /** Runs in the page: returnByValue would turn DOMRect and other host objects into {}, JSON.stringify honours toJSON. */
@@ -307,7 +333,10 @@ export async function executeTool(name: string, args: Record<string, unknown>, t
       case "browser_network": {
         const id = await tid();
         await hold(id);
-        return text(tail(networkLines(id)) || "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.");
+        return text(
+          tail(networkLines(id)) ||
+            "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.",
+        );
       }
       case "browser_navigate": {
         if (args.url !== "back" && args.url !== "forward") webUrl(args.url);
