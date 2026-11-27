@@ -31,6 +31,20 @@ describe("readPage", () => {
     expect(out).not.toContain("Invisibile");
   });
 
+  it("masks card data and one-time codes, not ordinary fields", () => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<label>Carta <input autocomplete="cc-number" value="4111111111111111"></label>
+       <label>CVV <input name="card_cvv" value="123"></label>
+       <label>Codice <input autocomplete="one-time-code" value="987654"></label>
+       <label>IBAN <input id="iban" value="IT60X0542811101000000123456"></label>
+       <label>Città <input name="city" value="Roma"></label>`,
+    );
+    const out = readPage();
+    for (const secret of ["4111111111111111", '123"', "987654", "IT60X"]) expect(out).not.toContain(secret);
+    expect(out).toContain('value="Roma"');
+  });
+
   it("hides elements under display:none ancestors without checkVisibility", () => {
     const proto = Element.prototype as unknown as { checkVisibility?: unknown };
     const original = proto.checkVisibility;

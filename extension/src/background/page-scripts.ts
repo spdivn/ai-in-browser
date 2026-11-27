@@ -6,6 +6,12 @@ export type PageResult = { ok: true; text: string } | { ok: false; error: string
 type RefWindow = { __cibSeq?: number; __cibRefs?: Map<string, Element> };
 
 export function readPage(): string {
+  // Passwords, card data and one-time codes: the value is never returned.
+  const isSecret = (el: Element): boolean =>
+    el instanceof HTMLInputElement &&
+    (el.type === "password" ||
+      /^(cc-number|cc-csc|cc-exp\S*|one-time-code|current-password|new-password)$/i.test(el.autocomplete) ||
+      /cvv|cvc|card.?number|iban|otp/i.test(`${el.name} ${el.id}`));
   const w = window as unknown as RefWindow;
   document.querySelectorAll("[data-cib-ref]").forEach((e) => e.removeAttribute("data-cib-ref"));
   w.__cibSeq = 0;
@@ -88,7 +94,7 @@ export function readPage(): string {
     if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
       if (el.checked) line += " checked";
     } else if ((el instanceof HTMLInputElement && !BUTTON_INPUTS.includes(el.type)) || el instanceof HTMLTextAreaElement) {
-      if (el.value) line += el instanceof HTMLInputElement && el.type === "password" ? ' value="••••"' : ` value=${q(el.value)}`;
+      if (el.value) line += isSecret(el) ? ' value="••••"' : ` value=${q(el.value)}`;
     } else if (el instanceof HTMLSelectElement) {
       const opts = Array.from(el.options);
       const labels = opts.slice(0, 20).map((o) => q(o.label || o.text));
@@ -179,6 +185,12 @@ export function clickRef(ref: string): PageResult {
 }
 
 export function typeRef(ref: string, value: string): PageResult {
+  // Passwords, card data and one-time codes: the value is never returned.
+  const isSecret = (el: Element): boolean =>
+    el instanceof HTMLInputElement &&
+    (el.type === "password" ||
+      /^(cc-number|cc-csc|cc-exp\S*|one-time-code|current-password|new-password)$/i.test(el.autocomplete) ||
+      /cvv|cvc|card.?number|iban|otp/i.test(`${el.name} ${el.id}`));
   const refs = (window as unknown as RefWindow).__cibRefs;
   const el = refs?.get(ref);
   if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
@@ -223,7 +235,7 @@ export function typeRef(ref: string, value: string): PageResult {
     setValue(el, value);
     fire(el);
     if (el.value !== value) {
-      const actual = el instanceof HTMLInputElement && el.type === "password" ? "(nascosto)" : q(el.value);
+      const actual = isSecret(el) ? "(nascosto)" : q(el.value);
       return { ok: false, error: `Il campo ${ref} non ha accettato il valore; valore attuale: ${actual}.` };
     }
     return { ok: true, text: `Testo inserito in ${ref}.` };
