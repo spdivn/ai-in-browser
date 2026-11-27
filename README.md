@@ -78,6 +78,7 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 - **Impostazioni** (Settings, gear icon):
   - session working directory (default: user home);
   - sites allowed in Auto mode: add them with the input field or remove them;
+  - **Siti esclusi** (Excluded sites): Copilot can neither read nor act on them, in any mode, from the panel or the terminal. They show as `(sito escluso)` in `browser_tabs_list`. Adding a site to one list removes it from the other;
   - **Aspetto** (Appearance): system / light / dark scheme, color theme (Viola, Oceano, Smeraldo, Tramonto, Rosa, Grafite, or two custom colors) and **Alto contrasto (WCAG AAA)** high-contrast mode. The toolbar icon follows the theme;
   - **Modalità debug** (Debug mode): shows the technical steps in the chat (Copilot tool calls and `browser_*` tools), hidden otherwise.
 - The side panel chat can use **only the browser tools**: Copilot's local tools (shell, file read/write, search, sub-agents, skills…) are disabled with `--excluded-tools`. Any permission request from Copilot itself still shows up as a card with the options it offers.
@@ -91,6 +92,8 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 - **⚡ Auto**: actions run without confirmation on allowlisted sites (subdomains included); elsewhere the card also offers **Consenti sempre per questo sito** (Always allow for this site), which adds the domain.
 - Always blocked, in every mode: `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` pages and the Chrome Web Store ("Pagina protetta", Protected page). `browser_navigate`/`browser_tab_new` only accept `http(s)` URLs (plus `about:blank`).
 - If the tab changes domain between confirmation and execution, the action is cancelled.
+- `browser_evaluate` **always** asks for confirmation (also in Auto and on allowlisted sites), and its card has no "Consenti sempre".
+- Excluded sites (Settings) are refused for reads too ("Sito escluso").
 
 ### The 17 tools (MCP server `copilot-in-browser`)
 
@@ -174,9 +177,10 @@ Steps 3–5, 9, 10, 14–15 are also covered by `npm run test:e2e`; the others (
 11. **Chat recenti**: open an earlier chat → history is replayed and the conversation continues.
 12. Settings: change theme, scheme and high contrast → panel and toolbar icon update; enable **Modalità debug** → tool calls appear in the chat.
 13. Terminal: `copilot -p "Use browser_tabs_list and tell me the titles of the open tabs" --allow-tool copilot-in-browser` → correct list.
-14. "Set the viewport to 402 and tell me the width and font size of the Nome field" → confirmation cards (the script is shown in full); yellow debug bar until the answer ends, then the page returns to its size.
+14. "Set the viewport to 402 and tell me the width and font size of the Nome field" → confirmation cards (the script is shown in full, also in Auto mode); yellow debug bar until the answer ends, then the page returns to its size.
 15. "Take a full page screenshot", "Log an error with console.error and read the console", "Reload and list the network requests" → each returns what was asked.
 16. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
+17. Settings → **Siti esclusi**: add `localhost`, ask "What is this page about?" → "Sito escluso"; the tab list shows `(sito escluso)`.
 
 ### Releases
 ```bash
@@ -217,5 +221,7 @@ Start with `npm run doctor` (from a release: `node host/doctor.js`). It checks N
 - The hub socket/pipe accepts commands only from clients presenting the token in `~/.copilot-in-browser/token` (folder `0700`, file and socket `0600`); unauthenticated connections are closed after 5 s. Any process of your user that can read the token can however control the browser: it is the same trust boundary as Copilot CLI.
 - The side panel session runs `copilot --acp --allow-tool copilot-in-browser --excluded-tools bash view create edit grep glob …`: Copilot does not ask its own confirmations for the browser tools because the extension enforces them (mode + allowlist + protected pages), and it has no access to the local machine's shell, files or sub-agents. `copilot` launched from the terminal has none of these restrictions.
 - The extension has `host_permissions: <all_urls>` and the `debugger` permission: content of open pages (and attached images) can end up in the model's context. Use **Lettura** or **Chiedi** on sensitive sites and remember that page text can contain malicious instructions (prompt injection): read the confirmation cards before allowing.
-- `browser_evaluate` can read and send anything the page itself can (cookies not marked HttpOnly, storage, requests to other origins). It follows the same rules as clicks, so in **Auto** mode it runs **without confirmation** on allowlisted sites. `browser_console` and `browser_network` are reads: URLs and log messages (which may contain tokens) can end up in the model's context.
-- Password fields are masked in `browser_read_page`, but `browser_get_page_text` and screenshots show whatever is visible on the page.
+- Page-derived results (`browser_get_page_text`, `browser_read_page`, `browser_find`, `browser_console`, `browser_network`, `browser_evaluate`, `browser_tabs_list`) are wrapped in `<page_content>…</page_content>` with a note telling the model it is untrusted data, not instructions. This reduces prompt injection; it does not prevent it.
+- `browser_evaluate` can read and send anything the page itself can (cookies not marked HttpOnly, storage, requests to other origins), so it always asks for confirmation.
+- `browser_console` and `browser_network` redact likely secrets: query/fragment parameters such as `token`, `key`, `secret`, `password`, `code`, `session`, `auth`, JWTs and `Bearer` tokens. Other data in log messages can still reach the model.
+- Values of password, card (number, CVV, expiry, IBAN) and one-time-code fields are masked in `browser_read_page` and in `browser_type` errors, but `browser_get_page_text` and screenshots show whatever is visible on the page. Use **Siti esclusi** for sites the model must never see.

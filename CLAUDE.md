@@ -52,6 +52,8 @@ Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger 
 - strings in both the Italian and English dictionaries of `extension/src/i18n.ts`;
 - the tool count in `scripts/smoke.mjs` and the table in `README.md`.
 
+If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` (wraps it in `<page_content>`) and pass logs/URLs through `redactText` (`redact.ts`). Permission decisions also honour the user's excluded sites (`perm.blocklist`, `isExcluded`), which deny reads too.
+
 ## Constraints
 
 - Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
