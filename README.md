@@ -90,12 +90,13 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 - **🔒 Lettura** (Read-only): Copilot can only read tabs, pages and screenshots; actions are refused.
 - **✋ Chiedi** (Ask, default): every action (click, typing, navigation, keys, scroll, opening/closing tabs) shows a **Consenti / Nega** (Allow / Deny) card. Without an answer within 60 s the action is denied.
 - **⚡ Auto**: actions run without confirmation on allowlisted sites (subdomains included); elsewhere the card also offers **Consenti sempre per questo sito** (Always allow for this site), which adds the domain.
+- **⚠️ Tutto** (All): every action, `browser_evaluate` included, runs **without confirmation on any site**. Choosing it opens a warning (it can submit forms, make purchases, delete data or run scripts, and a malicious page can exploit it) with **Attiva** / **Annulla**; while it is on, a red line under the header says so and its **Disattiva** button returns to Chiedi. It also applies to `copilot` from the terminal.
 - Always blocked, in every mode: `chrome://`, `chrome-extension://`, `chrome-untrusted://`, `edge://`, `brave://`, `devtools://`, `view-source:` pages and the Chrome Web Store ("Pagina protetta", Protected page). `browser_navigate`/`browser_tab_new` only accept `http(s)` URLs (plus `about:blank`).
 - If the tab changes domain between confirmation and execution, the action is cancelled.
-- `browser_evaluate` **always** asks for confirmation (also in Auto and on allowlisted sites), and its card has no "Consenti sempre".
+- `browser_evaluate` asks for confirmation in every mode except Tutto (also in Auto and on allowlisted sites), and its card has no "Consenti sempre".
 - Excluded sites (Settings) are refused for reads too ("Sito escluso").
 
-### The 17 tools (MCP server `copilot-in-browser`)
+### The 20 tools (MCP server `copilot-in-browser`)
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -104,14 +105,17 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 | `browser_get_page_text` | read | title, URL and visible text (max 20,000 characters) |
 | `browser_read_page` | read | simplified accessibility tree with `[e12]` refs for interactive elements (passwords masked) |
 | `browser_find` | read | finds elements by visible text or CSS selector, returns their refs |
+| `browser_wait_for` | read | waits (polling every 250 ms, default 10 s, max 30 s) until a text and/or a visible CSS selector appears, or with `state: gone` disappears |
 | `browser_screenshot` | read | JPEG of the visible area, or of the whole page (`area: full`, height capped at 8000 image px; if only an inner container scrolls, the viewport is temporarily grown around the largest one), without overlay |
 | `browser_console` | read | console messages, uncaught exceptions and browser log entries |
 | `browser_network` | read | requests (method, status, type, URL; no headers or bodies), recorded from the first console/network/viewport call on |
 | `browser_evaluate` | action | runs JavaScript in the page and returns the result (max 10 s, 20,000 characters) |
 | `browser_set_viewport` | action | emulates a viewport size (e.g. 1440 or 402; mobile below 768) until the answer ends; no width resets it |
-| `browser_navigate` | action | goes to a URL, or `back` / `forward` |
-| `browser_click` | action | clicks a ref |
+| `browser_navigate` | action | goes to a URL, or `back` / `forward` / `reload` |
+| `browser_click` | action | clicks a ref; if the click loads another page it waits for it and says so (the old refs are stale) |
+| `browser_hover` | action | moves the mouse over a ref as trusted input (hover menus, tooltips) |
 | `browser_type` | action | sets the value of an input/textarea or picks a `<select>` option; in `contenteditable` editors (Teams, CKEditor, ProseMirror…) it types as trusted input and checks the text actually landed |
+| `browser_fill_form` | action | fills up to 20 fields in order like `browser_type`, with a single confirmation card listing every value; stops at the first failure |
 | `browser_press_key` | action | presses a key (Enter, Tab, Escape, Backspace, arrows, PageUp/Down, Home, End) as trusted input |
 | `browser_scroll` | action | scrolls up/down or brings a ref into view |
 | `browser_tab_new` | action | opens a background tab with a URL and makes it the target |
@@ -121,7 +125,9 @@ While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui
 
 `browser_set_viewport`, `browser_console` and `browser_network` keep `chrome.debugger` attached (the yellow bar stays and the emulated viewport lasts) until the answer ends or, from the terminal, for 5 idle minutes. Closing the bar ends the session.
 
-`browser_press_key` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
+`browser_press_key`, `browser_hover` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
+
+A page that does not answer within 15 s (for example blocked by an `alert`/`confirm` dialog) makes the tool fail with "La pagina non risponde" instead of hanging.
 
 The agent works on tabs in the background: `browser_tab_new` and `browser_tab_select` never change the tab you are looking at. `browser_screenshot` on a background tab also uses `chrome.debugger` (`Page.captureScreenshot`); only if that fails does it briefly activate the tab and then switch back to the one you were on.
 
@@ -151,7 +157,7 @@ npm run doctor         # build + check the installed host (see Troubleshooting)
 `typescript` in `devDependencies` is the TypeScript 6 compatibility package (typescript-eslint needs its compiler API); `tsc` and `npm run typecheck` use TypeScript 7 from `@typescript/native`.
 
 ### Host smoke test
-`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge, and that `doctor` finds no errors; then it checks that `browser-mcp` exposes 17 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
+`npm run smoke` (Linux/macOS) **does not touch your profile**: it runs the installer with `HOME` and `COPILOT_HOME` pointed at `.smoke/home` (git-ignored) and checks the manifest, launcher, token and `mcp-config.json` merge, and that `doctor` finds no errors; then it checks that `browser-mcp` exposes 20 tools and replies "Browser non connesso" without a hub; finally it starts the hub through the launcher (as Chrome does) with a fake extension on the Native Messaging channel and checks that an MCP call reaches the extension and comes back; last, it runs the uninstaller and checks that everything is removed except the other MCP servers.
 
 ```bash
 npm run build && node scripts/smoke.mjs --prompt
@@ -181,6 +187,8 @@ Steps 3–5, 9, 10, 14–15 are also covered by `npm run test:e2e`; the others (
 15. "Take a full page screenshot", "Log an error with console.error and read the console", "Reload and list the network requests" → each returns what was asked.
 16. Close the side panel, ask for a click from the terminal in Chiedi mode → badge + notification; reopening the panel the card is there.
 17. Settings → **Siti esclusi**: add `localhost`, ask "What is this page about?" → "Sito escluso"; the tab list shows `(sito escluso)`.
+18. "Open the menu and wait for its items, then fill Nome and Messaggio" on a page with a hover menu → `browser_hover` opens the menu, `browser_wait_for` finds the items, `browser_fill_form` shows one card with both values.
+19. Choose **⚠️ Tutto** → warning dialog; **Annulla** keeps the previous mode, **Attiva** shows the red line; actions and scripts run without cards; **Disattiva** returns to Chiedi.
 
 ### Releases
 ```bash

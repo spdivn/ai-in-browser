@@ -44,7 +44,7 @@ Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger 
 
 ## Adding or changing a browser tool
 
-`shared/tools.ts` is the single source for names, schemas and kind (`read` or `action`; the kind drives permissions). A new tool also needs:
+`shared/tools.ts` is the single source for names, schemas and kind (`read` or `action`; the kind drives permissions). Params are `string`, `number` or `array` of objects (`items`), turned into zod schemas by `host/src/mcp-helpers.ts`. A new tool also needs:
 
 - a `case` in `executeTool` (`tool-executor.ts`);
 - `describeAction` in `permissions.ts` if it is an action (the user approves what that text shows);
