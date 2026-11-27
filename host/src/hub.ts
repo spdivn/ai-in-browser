@@ -3,6 +3,7 @@ import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { ExtToHub } from "../../shared/protocol";
+import { APP_VERSION } from "../../shared/version";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
 import { mergePath } from "./install-lib";
@@ -92,7 +93,7 @@ async function main(): Promise<void> {
   });
   process.stdin.on("end", () => close(0));
 
-  send({ type: "status", copilot: "idle" });
+  h.hello(APP_VERSION);
   log(`hub started pid=${process.pid}`);
 }
 

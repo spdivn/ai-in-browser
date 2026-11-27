@@ -18,6 +18,7 @@ const allowlistEl = $("allowlist");
 const allowFormEl = $<HTMLFormElement>("allow-form");
 const allowInputEl = $<HTMLInputElement>("allow-input");
 const bannerEl = $("banner");
+const hostWarningEl = $("host-warning");
 const chatEl = $("chat");
 const messagesEl = $("messages");
 const thinkingEl = $("thinking");
@@ -84,6 +85,7 @@ let theme: ThemeSettings = DEFAULT_THEME;
 let ready = false;
 /** The last hub status, re-rendered when the language changes. */
 let copilotStatus: { state: CopilotState; message?: string } | undefined;
+let hostMismatch: { host: string | null; ext: string } | undefined;
 let busy = false;
 let submitting = false;
 let perm: PermissionState = DEFAULT_PERMISSIONS;
@@ -317,9 +319,15 @@ function applyLang(lang: Lang): void {
   renderChats();
   renderAllowlist();
   renderCopilotStatus();
+  renderHostWarning();
   for (const el of document.querySelectorAll<HTMLElement>(".tool, .activity")) {
     if (el.dataset.label) pill(el, el.dataset.label, el.dataset.status || undefined);
   }
+}
+
+function renderHostWarning(): void {
+  hostWarningEl.hidden = !hostMismatch;
+  hostWarningEl.textContent = hostMismatch ? t("hostMismatch", { host: hostMismatch.host ?? t("hostMismatch.old"), ext: hostMismatch.ext }) : "";
 }
 
 function showBanner(text: string | null): void {
@@ -547,6 +555,8 @@ function onDisconnect(p: chrome.runtime.Port): void {
   clearTranscript();
   for (const id of [...cards.keys()]) removeCard(id);
   showBanner(null);
+  hostMismatch = undefined;
+  renderHostWarning();
   copilotStatus = undefined;
   setStatus(t("status.swLost"), "error");
   refreshComposer();
@@ -573,8 +583,14 @@ function onMessage(m: SwToPanel): void {
     case "hub":
       onHub(m.msg);
       break;
+    case "host.mismatch":
+      hostMismatch = { host: m.host, ext: m.ext };
+      renderHostWarning();
+      break;
     case "hub.disconnected":
       // Pending cards are removed by the request.resolved messages the service worker sends first.
+      hostMismatch = undefined;
+      renderHostWarning();
       ready = false;
       copilotStatus = undefined;
       setStatus(t("status.hostLost"), "error");

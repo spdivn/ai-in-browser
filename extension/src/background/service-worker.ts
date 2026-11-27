@@ -19,6 +19,8 @@ let hub: chrome.runtime.Port | undefined;
 let lastStatus: HubToExt | undefined;
 let lastModels: HubToExt | undefined;
 let lastSession: Extract<HubToExt, { type: "session.info" }> | undefined;
+let hostVersion: string | undefined;
+let hostMismatch: Extract<SwToPanel, { type: "host.mismatch" }> | undefined;
 let chatsChain: Promise<unknown> = Promise.resolve();
 let lastDisconnect = "Host non ancora connesso.";
 let history: SwToPanel[] = [];
@@ -202,7 +204,11 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       // copilot withdrew the request (cancel/exit): drop the card; the hub ignores the resulting reply.
       pending.get(`p${msg.requestId}`)?.resolve(null);
       break;
+    case "host.info":
+      hostVersion = msg.version;
+      break;
     case "status":
+      if (msg.copilot === "idle") checkHostVersion();
       if (msg.copilot !== "ready") void hideOverlay();
       lastStatus = msg;
       broadcast({ type: "hub", msg });
@@ -227,6 +233,13 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
   }
 }
 
+/** A new hub said hello: warn when it was installed from another version of the extension. */
+function checkHostVersion(): void {
+  const ext = chrome.runtime.getManifest().version;
+  hostMismatch = hostVersion === ext ? undefined : { type: "host.mismatch", host: hostVersion ?? null, ext };
+  if (hostMismatch) broadcast(hostMismatch);
+}
+
 function connectHub(): void {
   if (hub) return;
   const port = chrome.runtime.connectNative(HOST_NAME);
@@ -238,6 +251,8 @@ function connectHub(): void {
     lastStatus = undefined;
     lastModels = undefined;
     lastSession = undefined;
+    hostVersion = undefined;
+    hostMismatch = undefined;
     void hideOverlay();
     void serialized(releaseAll);
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
@@ -250,6 +265,7 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "sidepanel") return;
   panels.add(port);
   connectHub();
+  if (hostMismatch) port.postMessage(hostMismatch);
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
   if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);

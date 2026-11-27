@@ -454,4 +454,14 @@ describe("side panel connection", () => {
     vi.advanceTimersByTime(500);
     expect(ports).toHaveLength(2);
   });
+
+  it("warns when the host was installed from another version, until the host goes away", () => {
+    const warning = el("host-warning");
+    expect(warning.hidden).toBe(true);
+    last().emit({ type: "host.mismatch", host: null, ext: "0.2.0" });
+    expect(warning.hidden).toBe(false);
+    expect(warning.textContent).toContain("versione precedente, l'estensione della 0.2.0");
+    last().emit({ type: "hub.disconnected", message: "x" });
+    expect(warning.hidden).toBe(true);
+  });
 });

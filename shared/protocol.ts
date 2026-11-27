@@ -44,6 +44,7 @@ export type ExtToHub =
   | { type: "tool.result"; callId: string; result: ToolResult };
 
 export type HubToExt =
+  | { type: "host.info"; version: string }
   | { type: "status"; copilot: CopilotState; message?: string }
   | ({ type: "models" } & ModelsState)
   | { type: "session.info"; sessionId: string }

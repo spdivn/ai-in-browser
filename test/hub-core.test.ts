@@ -193,3 +193,14 @@ describe("Hub", () => {
     expect(session.stop).toHaveBeenCalled();
   });
 });
+
+describe("Hub.hello", () => {
+  it("announces its version before the idle status", () => {
+    const { hub, sent } = setup();
+    hub.hello("1.2.3");
+    expect(sent).toEqual([
+      { type: "host.info", version: "1.2.3" },
+      { type: "status", copilot: "idle" },
+    ]);
+  });
+});

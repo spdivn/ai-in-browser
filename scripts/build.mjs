@@ -1,5 +1,8 @@
 import { build } from "esbuild";
-import { cp, rm } from "node:fs/promises";
+import { cp, readFile, rm } from "node:fs/promises";
+
+const { version } = JSON.parse(await readFile("package.json", "utf8"));
+const define = { __APP_VERSION__: JSON.stringify(version) };
 
 await rm("dist", { recursive: true, force: true });
 
@@ -15,6 +18,7 @@ await build({
   format: "esm",
   target: "node20",
   outdir: "dist/host",
+  define,
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
 
@@ -27,6 +31,7 @@ await build({
   format: "esm",
   target: "chrome116",
   outdir: "dist/extension",
+  define,
 });
 
 await cp("extension/static", "dist/extension", { recursive: true });

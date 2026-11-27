@@ -61,6 +61,12 @@ export class Hub {
     });
   }
 
+  /** First messages of a new hub: its version (checked by the extension), then the idle status. */
+  hello(version: string): void {
+    this.send({ type: "host.info", version });
+    this.send({ type: "status", copilot: "idle" });
+  }
+
   async handle(msg: ExtToHub): Promise<void> {
     switch (msg.type) {
       case "session.start": {

@@ -89,6 +89,9 @@ const IT = {
   "page.attachFailed": "Impossibile allegare la pagina: {error}",
   "page.title": "Titolo",
   notSent: "Messaggio non inviato ({error}): riprova dopo la riconnessione.",
+  hostMismatch:
+    "L'host installato è della versione {host}, l'estensione della {ext}: riesegui l'installer (npm run setup, oppure node host/install.js della release) e ricarica l'estensione.",
+  "hostMismatch.old": "precedente",
   hostBanner: "Host nativo non disponibile ({message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run setup\npoi ricarica l'estensione.",
   allow: "Consenti",
   allowAlways: "Consenti sempre per questo sito",
@@ -215,6 +218,9 @@ const EN: Record<Key, string> = {
   "page.attachFailed": "Could not attach the page: {error}",
   "page.title": "Title",
   notSent: "Message not sent ({error}): try again once reconnected.",
+  hostMismatch:
+    "The installed host is version {host}, the extension is {ext}: re-run the installer (npm run setup, or node host/install.js from the release) and reload the extension.",
+  "hostMismatch.old": "an older one",
   hostBanner: "Native host not available ({message}).\n\nInstall it from a terminal in the project folder:\n  npm run setup\nthen reload the extension.",
   allow: "Allow",
   allowAlways: "Always allow on this site",

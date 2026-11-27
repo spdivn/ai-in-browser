@@ -11,6 +11,8 @@ export type ConfirmChoice = "allow" | "always" | "deny";
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
   | { type: "hub.disconnected"; message: string }
+  /** The host was installed from another version (`host` null: a host too old to report it). */
+  | { type: "host.mismatch"; host: string | null; ext: string }
   | { type: "user.prompt"; text: string; images?: ImageData[] }
   | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
