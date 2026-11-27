@@ -224,6 +224,32 @@ describe("side panel connection", () => {
     expect(set).toHaveBeenLastCalledWith({ perm: { ...excluded, blocklist: [] } });
   });
 
+  it("asks before turning on Tutto, and shows a warning line while it is on", async () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
+    const radio = (v: string) => document.querySelector<HTMLInputElement>(`#mode input[value="${v}"]`)!;
+    const dialog = el<HTMLDialogElement>("all-dialog");
+    const choose = () => {
+      radio("all").checked = true;
+      radio("all").dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    choose();
+    expect(dialog.open).toBe(true);
+    expect(radio("ask").checked).toBe(true);
+    el("all-cancel").click();
+    expect(dialog.open).toBe(false);
+    expect(set).not.toHaveBeenCalled();
+
+    choose();
+    el("all-confirm").click();
+    expect(set).toHaveBeenCalledWith({ perm: { mode: "all", allowlist: [] } });
+    for (const l of listeners) l({ perm: { newValue: { mode: "all", allowlist: [] } } });
+    expect(radio("all").checked).toBe(true);
+    expect(el("all-warning").hidden).toBe(false);
+    el("all-off").click();
+    expect(set).toHaveBeenLastCalledWith({ perm: { mode: "ask", allowlist: [] } });
+  });
+
   it("hides tool steps unless debug mode is on, showing a friendly thinking line instead", async () => {
     const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
     last().emit({ type: "user.prompt", text: "ciao" });

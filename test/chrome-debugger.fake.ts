@@ -20,7 +20,7 @@ export function fakeChrome(replies: Record<string, unknown> = {}) {
       onEvent: { addListener: (l: Listener) => events.push(l) },
       onDetach: { addListener: (l: Listener) => detached.push(l) },
     },
-    scripting: { executeScript: vi.fn(async (): Promise<any> => [{ result: { width: 1000, height: 800, extra: 0, dpr: 1 } }]) },
+    scripting: { executeScript: vi.fn(async (_opts?: any): Promise<any> => [{ result: { width: 1000, height: 800, extra: 0, dpr: 1 } }]) },
     tabs: {
       onRemoved: { addListener: (l: Listener) => removed.push(l) },
       get: vi.fn(async (id: number) => ({ id, active: true, windowId: 1, title: "T", url: "https://a.it" })),

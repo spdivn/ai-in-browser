@@ -324,3 +324,41 @@ export function fullPageMetrics(): { width: number; height: number; extra: numbe
   }
   return { width, height, extra, dpr: window.devicePixelRatio || 1 };
 }
+
+/** Scrolls a ref into view and returns its centre in viewport CSS px, for trusted mouse input. */
+export function refPoint(ref: string): { ok: true; x: number; y: number } | { ok: false; error: string } {
+  const refs = (window as unknown as RefWindow).__cibRefs;
+  const el = refs?.get(ref);
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
+    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  el.scrollIntoView?.({ block: "center" });
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return { ok: false, error: `L'elemento ${ref} non è visibile.` };
+  return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+}
+
+/** Whether the page shows `text` and/or a visible element matching `selector` (state "gone": shows neither). */
+export function waitCheck(text: string | null, selector: string | null, state: string): { met: boolean; error?: string } {
+  const isHidden = (el: Element): boolean => {
+    if (el.closest("[hidden],[aria-hidden=true]")) return true;
+    const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+    if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
+    if (getComputedStyle(el).visibility === "hidden") return true;
+    for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return true;
+    return false;
+  };
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const root = (document.body ?? document.documentElement) as HTMLElement;
+  let present = true;
+  if (text) present = norm(root.innerText || root.textContent || "").includes(norm(text));
+  if (selector) {
+    let els: Element[];
+    try {
+      els = Array.from(root.querySelectorAll(selector));
+    } catch {
+      return { met: false, error: `Selettore CSS non valido: ${selector}` };
+    }
+    present &&= els.some((el) => !isHidden(el));
+  }
+  return { met: state === "gone" ? !present : present };
+}

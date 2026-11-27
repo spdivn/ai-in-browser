@@ -1,7 +1,18 @@
 // @vitest-environment happy-dom
 import fs from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clickRef, editableText, findElements, getPageText, readPage, scrollPage, selectEditable, typeRef } from "../extension/src/background/page-scripts";
+import {
+  clickRef,
+  editableText,
+  findElements,
+  getPageText,
+  readPage,
+  refPoint,
+  scrollPage,
+  selectEditable,
+  typeRef,
+  waitCheck,
+} from "../extension/src/background/page-scripts";
 
 beforeEach(() => {
   const html = fs.readFileSync("test/fixtures/form.html", "utf8");
@@ -187,5 +198,25 @@ describe("findElements and getPageText", () => {
     const r = getPageText();
     expect(r.title).toBe("Fixture form");
     expect(r.text).toContain("Contatti");
+  });
+});
+
+describe("refPoint", () => {
+  it("returns the centre of a ref, or an error for stale refs", () => {
+    const ref = refOf(readPage(), "Invia");
+    const btn = document.querySelector(`[data-cib-ref=${ref}]`)!;
+    btn.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 30 }) as DOMRect;
+    expect(refPoint(ref)).toEqual({ ok: true, x: 60, y: 35 });
+    expect(refPoint("e999")).toMatchObject({ ok: false });
+  });
+});
+
+describe("waitCheck", () => {
+  it("checks visible text and selectors, or their absence", () => {
+    expect(waitCheck("contatti", null, "visible")).toEqual({ met: true });
+    expect(waitCheck("Assente", null, "visible")).toEqual({ met: false });
+    expect(waitCheck("Assente", null, "gone")).toEqual({ met: true });
+    expect(waitCheck(null, "h1", "visible")).toEqual({ met: true });
+    expect(waitCheck(null, "[", "visible")).toMatchObject({ met: false, error: expect.stringContaining("non valido") });
   });
 });

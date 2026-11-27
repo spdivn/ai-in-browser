@@ -1,4 +1,5 @@
 import type { ToolResult } from "../../../shared/protocol";
+import { MAX_FORM_FIELDS, MAX_WAIT_SECONDS, isHistoryStep } from "../../../shared/tools";
 import type { PageContext } from "../messages";
 import { consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
@@ -10,9 +11,11 @@ import {
   fullPageMetrics,
   getPageText,
   readPage,
+  refPoint,
   scrollPage,
   selectEditable,
   typeRef,
+  waitCheck,
   type PageResult,
 } from "./page-scripts";
 
@@ -63,8 +66,15 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
   return tab;
 }
 
+const PAGE_SCRIPT_TIMEOUT_MS = 15_000;
+
 async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = []): Promise<T> {
-  const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
+  // A page blocked by alert()/confirm() or a busy loop never answers: fail instead of hanging the tool.
+  const [res] = await within(
+    chrome.scripting.executeScript({ target: { tabId }, func, args } as any),
+    PAGE_SCRIPT_TIMEOUT_MS,
+    "La pagina non risponde (forse una finestra di dialogo aperta).",
+  );
   if (!res || res.result === undefined) throw new Error("Script non eseguito nella pagina.");
   return res.result as T;
 }
@@ -128,6 +138,60 @@ async function typeInto(tabId: number, ref: string, value: string): Promise<Tool
   return fromPage(r);
 }
 
+/** If an action started a navigation, waits for it and says so: refs of the previous page are stale. */
+async function noteNavigation(tabId: number, before: string | undefined, r: ToolResult, excluded: (url?: string) => boolean): Promise<ToolResult> {
+  if (!r.ok) return r;
+  let tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (!tab || (tab.status !== "loading" && tab.url === before)) return r;
+  if (tab.status === "loading") {
+    await waitForLoad(tabId, true);
+    tab = await chrome.tabs.get(tabId).catch(() => undefined);
+    if (!tab) return r;
+  }
+  const where = excluded(tab.url) ? "(sito escluso)" : `${tab.title} (${tab.url})`;
+  const first = r.content[0]?.type === "text" ? r.content[0].text : "";
+  return text(`${first}\nLa pagina è cambiata: ${where}. I ref precedenti non valgono più.`);
+}
+
+async function hover(tabId: number, ref: string): Promise<ToolResult> {
+  const p = await runInTab(tabId, refPoint, [ref]);
+  if (!p.ok) return { ok: false, error: p.error };
+  await withDebugger(tabId, (send) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }));
+  await sleep(300); // let hover menus open
+  return text(`Mouse su ${ref}.`);
+}
+
+async function fillForm(tabId: number, fields: unknown): Promise<ToolResult> {
+  if (!Array.isArray(fields) || fields.length === 0) return { ok: false, error: "Nessun campo da compilare." };
+  if (fields.length > MAX_FORM_FIELDS) return { ok: false, error: `Troppi campi (${fields.length}): massimo ${MAX_FORM_FIELDS} per chiamata.` };
+  const done: string[] = [];
+  for (const f of fields as { ref?: unknown; value?: unknown }[]) {
+    const ref = String(f?.ref);
+    const r = await typeInto(tabId, ref, String(f?.value ?? ""));
+    if (!r.ok) return { ok: false, error: done.length ? `${r.error} Campi già compilati: ${done.join(", ")}.` : r.error };
+    done.push(ref);
+  }
+  return text(`Compilati ${done.length} campi: ${done.join(", ")}.`);
+}
+
+async function waitFor(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const want = args.text ? String(args.text) : null;
+  const selector = args.selector ? String(args.selector) : null;
+  if (!want && !selector) return { ok: false, error: "Indica text e/o selector." };
+  const gone = args.state === "gone";
+  const seconds = Math.min(Math.max(Number(args.timeout ?? 10) || 10, 0.25), MAX_WAIT_SECONDS);
+  const what = [want && `testo "${want}"`, selector && `selettore ${selector}`].filter(Boolean).join(" e ");
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    // While the page is navigating the script cannot run: keep polling.
+    const r = await runInTab(tabId, waitCheck, [want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
+    if (r.error) return { ok: false, error: r.error };
+    if (r.met) return text(gone ? `Scomparso: ${what}.` : `Trovato: ${what}.`);
+    if (Date.now() >= deadline) return { ok: false, error: `Timeout: ${what} ${gone ? "ancora presente" : "non trovato"} dopo ${seconds} s.` };
+    await sleep(250);
+  }
+}
+
 export interface ToolTarget {
   /** Tab the call will run on (pinned across confirmation). */
   tabId?: number;
@@ -143,7 +207,7 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
     return { tabId: tab.id, url: tab.url };
   }
   const tab = await targetTab();
-  if (name === "browser_navigate" && args.url !== "back" && args.url !== "forward") return { tabId: tab.id, url: String(args.url) };
+  if (name === "browser_navigate" && !isHistoryStep(args.url)) return { tabId: tab.id, url: String(args.url) };
   return { tabId: tab.id, url: tab.url };
 }
 
@@ -347,27 +411,39 @@ export async function executeTool(
         );
       }
       case "browser_navigate": {
-        if (args.url !== "back" && args.url !== "forward") webUrl(args.url);
+        if (!isHistoryStep(args.url)) webUrl(args.url);
         const id = await tid();
         const loaded = waitForLoad(id, false);
         if (args.url === "back") await chrome.tabs.goBack(id);
         else if (args.url === "forward") await chrome.tabs.goForward(id);
+        else if (args.url === "reload") await chrome.tabs.reload(id);
         else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
         const t = await chrome.tabs.get(id);
         return text(excluded(t.url) ? "Pagina caricata (sito escluso)." : `Pagina caricata: ${t.title} (${t.url})`);
       }
       case "browser_click": {
-        const r = await runInTab(await tid(), clickRef, [String(args.ref)]);
+        const id = await tid();
+        const before = (await chrome.tabs.get(id)).url;
+        const r = await runInTab(id, clickRef, [String(args.ref)]);
         await sleep(500);
-        return fromPage(r);
+        return await noteNavigation(id, before, fromPage(r), excluded);
       }
+      case "browser_hover":
+        return await hover(await tid(), String(args.ref));
       case "browser_type":
         return await typeInto(await tid(), String(args.ref), String(args.text));
-      case "browser_press_key":
-        await pressKey(await tid(), String(args.key));
+      case "browser_fill_form":
+        return await fillForm(await tid(), args.fields);
+      case "browser_wait_for":
+        return await waitFor(await tid(), args);
+      case "browser_press_key": {
+        const id = await tid();
+        const before = (await chrome.tabs.get(id)).url;
+        await pressKey(id, String(args.key));
         await sleep(300);
-        return text(`Tasto ${args.key} premuto.`);
+        return await noteNavigation(id, before, text(`Tasto ${args.key} premuto.`), excluded);
+      }
       case "browser_scroll":
         return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
       case "browser_tab_new": {

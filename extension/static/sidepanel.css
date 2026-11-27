@@ -196,7 +196,7 @@ button:disabled {
 /* Mode segmented control */
 .segmented {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 2px;
   margin: 10px 12px 0;
   padding: 3px;
@@ -410,6 +410,55 @@ button:disabled {
 }
 #banner {
   white-space: normal;
+}
+.banner.danger {
+  white-space: normal;
+  border-color: color-mix(in srgb, var(--err) 50%, transparent);
+  background: color-mix(in srgb, var(--err) 10%, var(--surface));
+}
+.segmented input[value="all"]:checked + span {
+  color: var(--err);
+}
+
+/* Confirmation dialog */
+.dialog {
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.4);
+}
+.dialog h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.dialog p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.dialog .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+.dialog button {
+  padding: 6px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-weight: 500;
+}
+.dialog button.danger {
+  border-color: transparent;
+  background: var(--err);
+  color: #fff;
 }
 #banner-text {
   white-space: pre-wrap;

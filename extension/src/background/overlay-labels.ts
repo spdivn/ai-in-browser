@@ -17,6 +17,14 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
       return { label: t("overlay.click"), ref: refOf(args), click: true };
     case "browser_type":
       return { label: t("overlay.type"), ref: refOf(args), click: true };
+    case "browser_hover":
+      return { label: t("overlay.hover"), ref: refOf(args), click: false };
+    case "browser_fill_form": {
+      const [first] = Array.isArray(args.fields) ? (args.fields as Record<string, unknown>[]) : [];
+      return { label: t("overlay.fill"), ref: first ? refOf(first) : null, click: true };
+    }
+    case "browser_wait_for":
+      return { label: t("overlay.wait"), ref: null, click: false };
     case "browser_scroll": {
       const ref = refOf(args);
       if (ref) return { label: t("overlay.scroll"), ref, click: false };
@@ -26,7 +34,9 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
       return { label: t("overlay.key", { key: String(args.key) }), ref: null, click: false };
     case "browser_navigate":
       return {
-        label: args.url === "back" ? t("overlay.back") : args.url === "forward" ? t("overlay.forward") : t("overlay.navigate"),
+        label: t(
+          args.url === "back" ? "overlay.back" : args.url === "forward" ? "overlay.forward" : args.url === "reload" ? "overlay.reload" : "overlay.navigate",
+        ),
         ref: null,
         click: false,
       };

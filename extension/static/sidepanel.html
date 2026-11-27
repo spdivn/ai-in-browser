@@ -97,6 +97,9 @@
       <label title="Nessuna conferma sui siti consentiti" data-i18n-title="mode.auto.title"
         ><input type="radio" name="mode" value="auto" /><span>⚡ Auto</span></label
       >
+      <label title="Nessuna conferma, su qualsiasi sito" data-i18n-title="mode.all.title"
+        ><input type="radio" name="mode" value="all" /><span data-i18n="mode.all">⚠️ Tutto</span></label
+      >
     </fieldset>
 
     <div id="history" popover>
@@ -169,6 +172,18 @@
       <button id="banner-retry" type="button" hidden data-i18n="retryNow">Riprova ora</button>
     </div>
     <div id="host-warning" class="banner" role="alert" hidden></div>
+    <div id="all-warning" class="banner danger" role="status" hidden>
+      <span data-i18n="allMode.active">⚠️ Approva tutto attivo: Copilot agisce senza chiedere conferma.</span>
+      <button id="all-off" type="button" data-i18n="allMode.off">Disattiva</button>
+    </div>
+    <dialog id="all-dialog" class="dialog" aria-labelledby="all-dialog-title">
+      <h2 id="all-dialog-title" data-i18n="allMode.title">Approvare tutto?</h2>
+      <p data-i18n="allMode.warning"></p>
+      <div class="actions">
+        <button id="all-confirm" type="button" class="danger" data-i18n="allMode.confirm">Attiva</button>
+        <button id="all-cancel" type="button" data-i18n="cancel">Annulla</button>
+      </div>
+    </dialog>
 
     <main id="chat" class="chat">
       <section id="welcome" class="welcome">

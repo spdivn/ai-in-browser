@@ -1,10 +1,12 @@
 export type ToolKind = "read" | "action";
 
 export interface ParamSpec {
-  type: "string" | "number";
+  type: "string" | "number" | "array";
   description: string;
   optional?: boolean;
   enum?: string[];
+  /** For "array": the fields of each item (an object). */
+  items?: Record<string, ParamSpec>;
 }
 
 export interface ToolSpec {
@@ -17,6 +19,13 @@ export interface ToolSpec {
 export const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
 
 const ref: ParamSpec = { type: "string", description: "Element ref like e12 from browser_read_page or browser_find" };
+
+/** browser_navigate pseudo-URLs that move in the tab's history instead of loading a URL. */
+export const HISTORY_STEPS = ["back", "forward", "reload"];
+export const isHistoryStep = (url: unknown): boolean => HISTORY_STEPS.includes(url as string);
+
+export const MAX_FORM_FIELDS = 20;
+export const MAX_WAIT_SECONDS = 30;
 
 export const TOOLS: ToolSpec[] = [
   { name: "browser_tabs_list", kind: "read", description: "List open browser tabs (id, title, url). The current target tab is marked with *.", params: {} },
@@ -74,16 +83,46 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "browser_navigate",
     kind: "action",
-    description: "Navigate the target tab to a URL, or go 'back' / 'forward'.",
-    params: { url: { type: "string", description: "Absolute URL, 'back' or 'forward'" } },
+    description: "Navigate the target tab to a URL, go 'back' / 'forward', or 'reload' it.",
+    params: { url: { type: "string", description: "Absolute URL, 'back', 'forward' or 'reload'" } },
+  },
+  {
+    name: "browser_wait_for",
+    kind: "read",
+    description:
+      "Wait until the target tab shows a text and/or a visible element matching a CSS selector (state 'gone': until it disappears). Polls every 250 ms. Use it after actions that load content asynchronously.",
+    params: {
+      text: { type: "string", description: "Visible text to wait for (case-insensitive)", optional: true },
+      selector: { type: "string", description: "CSS selector of an element to wait for", optional: true },
+      state: { type: "string", description: "visible (default) or gone", enum: ["visible", "gone"], optional: true },
+      timeout: { type: "number", description: `Seconds, default 10, max ${MAX_WAIT_SECONDS}`, optional: true },
+    },
   },
   { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
+  {
+    name: "browser_hover",
+    kind: "action",
+    description: "Move the mouse over an element by ref (trusted input), e.g. to open hover menus or tooltips.",
+    params: { ref },
+  },
   {
     name: "browser_type",
     kind: "action",
     description:
       "Replace the value of a text input/textarea/contenteditable element by ref, or choose a <select> option by value or visible text. Use browser_click for checkboxes, radios and buttons.",
     params: { ref, text: { type: "string", description: "Text to set" } },
+  },
+  {
+    name: "browser_fill_form",
+    kind: "action",
+    description: `Fill several fields at once, in order, like browser_type for each one (max ${MAX_FORM_FIELDS}). Stops at the first field that fails.`,
+    params: {
+      fields: {
+        type: "array",
+        description: "Fields to fill",
+        items: { ref, value: { type: "string", description: "Text to set, or the <select> option" } },
+      },
+    },
   },
   {
     name: "browser_press_key",

@@ -1,7 +1,8 @@
 import { t } from "../i18n";
-import type { ToolKind } from "../../../shared/tools";
+import { isHistoryStep, type ToolKind } from "../../../shared/tools";
 
-export type Mode = "readonly" | "ask" | "auto";
+/** "all": every action runs without confirmation, on any site (the user accepted a warning). */
+export type Mode = "readonly" | "ask" | "auto" | "all";
 
 export interface PermissionState {
   mode: Mode;
@@ -48,6 +49,7 @@ export function decide(state: PermissionState, kind: ToolKind, url: string | und
   if (isExcluded(state, url)) return { decision: "deny", reason: EXCLUDED_REASON };
   if (kind === "read") return { decision: "allow" };
   if (state.mode === "readonly") return { decision: "deny", reason: "Modalità sola lettura: le azioni sono disattivate dall'utente." };
+  if (state.mode === "all") return { decision: "allow" };
   // A script can read storage and cookies and send them anywhere: the allowlist never covers it.
   if (tool === "browser_evaluate") return { decision: "ask", canAlwaysAllow: false };
   const host = hostOf(url);
@@ -84,7 +86,15 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
     case "browser_type":
       return t("action.type", { text: String(args.text).slice(0, 60), ref: String(args.ref), host });
     case "browser_navigate":
+      if (isHistoryStep(args.url)) return t(`action.${args.url as "back" | "forward" | "reload"}`, { host });
       return t("action.navigate", { url: String(args.url) });
+    case "browser_hover":
+      return t("action.hover", { ref: String(args.ref), host });
+    case "browser_fill_form": {
+      const fields = Array.isArray(args.fields) ? (args.fields as Record<string, unknown>[]) : [];
+      const list = fields.map((f) => `${String(f?.ref)} = "${String(f?.value ?? "").slice(0, 60)}"`).join("\n");
+      return t("action.fill", { n: String(fields.length), host, list });
+    }
     case "browser_evaluate":
       // The whole script: the user approves what they can read.
       return t("action.evaluate", { code: String(args.code), host });

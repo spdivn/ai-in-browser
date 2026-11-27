@@ -36,17 +36,19 @@ async function connectMcp() {
   return client;
 }
 
-/** Replaces "$name" string values with the first ref found in the saved result `name`. */
+/** Replaces "$name" string values (also nested in arrays and objects) with the first ref found in the saved result `name`. */
 export function resolveArgs(args, saved) {
-  const out = {};
-  for (const [k, v] of Object.entries(args ?? {})) {
+  const resolve = (v) => {
     if (typeof v === "string" && v.startsWith("$")) {
       const ref = /\[(e\d+)\]/.exec(saved[v.slice(1)] ?? "")?.[1];
       if (!ref) throw new Error(`Nessun ref per ${v}`);
-      out[k] = ref;
-    } else out[k] = v;
-  }
-  return out;
+      return ref;
+    }
+    if (Array.isArray(v)) return v.map(resolve);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolve(x)]));
+    return v;
+  };
+  return resolve(args ?? {});
 }
 
 /** The steps of a scripted prompt, or undefined for free text. */

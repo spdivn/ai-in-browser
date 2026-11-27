@@ -58,6 +58,7 @@ const TOOL_STATUS: Record<string, Key> = {
 
 function setMode(mode: Mode): void {
   for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
+  $("all-warning").hidden = mode !== "all";
 }
 
 const RECONNECT_MIN_MS = 500;
@@ -770,7 +771,21 @@ for (const chip of chipEls) {
 stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 bannerRetryEl.onclick = () => post({ type: "hub.retry" });
-modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
+const allDialogEl = $<HTMLDialogElement>("all-dialog");
+const savePermMode = (mode: Mode) => chrome.storage.local.set({ perm: { ...perm, mode } });
+modeEl.onchange = (e) => {
+  const mode = (e.target as HTMLInputElement).value as Mode;
+  if (mode !== "all") return void savePermMode(mode);
+  // Approve-everything needs an explicit confirmation: until then the selector shows the current mode.
+  setMode(perm.mode);
+  allDialogEl.showModal();
+};
+$("all-confirm").onclick = () => {
+  allDialogEl.close();
+  void savePermMode("all");
+};
+$("all-cancel").onclick = () => allDialogEl.close();
+$("all-off").onclick = () => void savePermMode("ask");
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
 modelEl.onchange = () => {
   post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });

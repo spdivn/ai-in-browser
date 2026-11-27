@@ -16,6 +16,14 @@ describe("zodShape", () => {
     expect(scroll.parse({})).toEqual({});
     expect(() => scroll.parse({ direction: "left" })).toThrow();
   });
+
+  it("builds arrays of objects", () => {
+    const form = z.object(zodShape(toolByName("browser_fill_form")!));
+    const fields = [{ ref: "e1", value: "Ivan" }];
+    expect(form.parse({ fields })).toEqual({ fields });
+    expect(() => form.parse({ fields: [] })).toThrow();
+    expect(() => form.parse({ fields: [{ ref: "e1" }] })).toThrow();
+  });
 });
 
 describe("toMcpResult", () => {

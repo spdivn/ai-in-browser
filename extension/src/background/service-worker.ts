@@ -1,6 +1,6 @@
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
-import { toolByName } from "../../../shared/tools";
+import { isHistoryStep, toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { applyActionIcon } from "../icon";
@@ -130,7 +130,7 @@ async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
-  if (name === "browser_tab_new" || (name === "browser_navigate" && args.url !== "back" && args.url !== "forward")) {
+  if (name === "browser_tab_new" || (name === "browser_navigate" && !isHistoryStep(args.url))) {
     try {
       webUrl(args.url);
     } catch (e) {

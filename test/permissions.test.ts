@@ -76,4 +76,21 @@ describe("permissions", () => {
     expect(describeAction("browser_set_viewport", { width: 402 }, "https://x.it")).toBe("Impostare il viewport a 402×900 su x.it");
     expect(describeAction("browser_set_viewport", {}, "https://x.it")).toBe("Ripristinare il viewport su x.it");
   });
+  it("Tutto allows every action on any site, evaluate included, but not protected or excluded pages", () => {
+    const all = { mode: "all" as const, allowlist: [], blocklist: ["bank.it"] };
+    expect(decide(all, "action", "https://shop.example.com/", "browser_click")).toEqual({ decision: "allow" });
+    expect(decide(all, "action", "https://shop.example.com/", "browser_evaluate")).toEqual({ decision: "allow" });
+    expect(decide(all, "action", "chrome://settings", "browser_click").decision).toBe("deny");
+    expect(decide(all, "action", "https://www.bank.it/", "browser_click").decision).toBe("deny");
+  });
+  it("describes history steps, hover and every field of a form", () => {
+    expect(describeAction("browser_navigate", { url: "reload" }, "https://a.it/x")).toBe("Ricaricare a.it");
+    expect(describeAction("browser_navigate", { url: "back" }, "https://a.it/x")).toBe("Tornare indietro su a.it");
+    expect(describeAction("browser_hover", { ref: "e3" }, "https://a.it/x")).toBe("Passare il mouse su e3 in a.it");
+    const fields = [
+      { ref: "e1", value: "Ivan" },
+      { ref: "e2", value: "ciao" },
+    ];
+    expect(describeAction("browser_fill_form", { fields }, "https://a.it/x")).toBe('Compilare 2 campi su a.it:\ne1 = "Ivan"\ne2 = "ciao"');
+  });
 });
