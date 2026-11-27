@@ -92,7 +92,10 @@ const IT = {
   hostMismatch:
     "L'host installato è della versione {host}, l'estensione della {ext}: riesegui l'installer (npm run setup, oppure node host/install.js della release) e ricarica l'estensione.",
   "hostMismatch.old": "precedente",
-  hostBanner: "Host nativo non disponibile ({message}).\n\nInstallalo dal terminale nella cartella del progetto:\n  npm run setup\npoi ricarica l'estensione.",
+  hostBanner:
+    "Host nativo non disponibile ({message}).\n\nSe non è installato, dal terminale nella cartella del progetto:\n  npm run setup\n(da una release: node host/install.js), poi ricarica l'estensione.\nPer un controllo completo: npm run doctor (da una release: node host/doctor.js).",
+  retryNow: "Riprova ora",
+  "status.hostRetry": "Host non connesso, nuovo tentativo automatico…",
   allow: "Consenti",
   allowAlways: "Consenti sempre per questo sito",
   deny: "Nega",
@@ -221,7 +224,10 @@ const EN: Record<Key, string> = {
   hostMismatch:
     "The installed host is version {host}, the extension is {ext}: re-run the installer (npm run setup, or node host/install.js from the release) and reload the extension.",
   "hostMismatch.old": "an older one",
-  hostBanner: "Native host not available ({message}).\n\nInstall it from a terminal in the project folder:\n  npm run setup\nthen reload the extension.",
+  hostBanner:
+    "Native host not available ({message}).\n\nIf it is not installed, from a terminal in the project folder:\n  npm run setup\n(from a release: node host/install.js), then reload the extension.\nFor a full check: npm run doctor (from a release: node host/doctor.js).",
+  retryNow: "Retry now",
+  "status.hostRetry": "Host not connected, retrying automatically…",
   allow: "Allow",
   allowAlways: "Always allow on this site",
   deny: "Deny",

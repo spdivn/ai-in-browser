@@ -10,7 +10,8 @@ export type ConfirmChoice = "allow" | "always" | "deny";
 
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
-  | { type: "hub.disconnected"; message: string }
+  /** `retryMs`: when the service worker will try to start the host again. */
+  | { type: "hub.disconnected"; message: string; retryMs?: number }
   /** The host was installed from another version (`host` null: a host too old to report it). */
   | { type: "host.mismatch"; host: string | null; ext: string }
   | { type: "user.prompt"; text: string; images?: ImageData[] }
@@ -25,4 +26,5 @@ export type PanelToSw =
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
   | { type: "page.context" }
-  | { type: "chat.title"; title: string };
+  | { type: "chat.title"; title: string }
+  | { type: "hub.retry" };

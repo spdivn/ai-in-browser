@@ -18,6 +18,8 @@ const allowlistEl = $("allowlist");
 const allowFormEl = $<HTMLFormElement>("allow-form");
 const allowInputEl = $<HTMLInputElement>("allow-input");
 const bannerEl = $("banner");
+const bannerTextEl = $("banner-text");
+const bannerRetryEl = $<HTMLButtonElement>("banner-retry");
 const hostWarningEl = $("host-warning");
 const chatEl = $("chat");
 const messagesEl = $("messages");
@@ -330,9 +332,10 @@ function renderHostWarning(): void {
   hostWarningEl.textContent = hostMismatch ? t("hostMismatch", { host: hostMismatch.host ?? t("hostMismatch.old"), ext: hostMismatch.ext }) : "";
 }
 
-function showBanner(text: string | null): void {
+function showBanner(text: string | null, retry = false): void {
   bannerEl.hidden = !text;
-  bannerEl.textContent = text ?? "";
+  bannerTextEl.textContent = text ?? "";
+  bannerRetryEl.hidden = !retry;
 }
 
 function clearTranscript(): void {
@@ -593,9 +596,9 @@ function onMessage(m: SwToPanel): void {
       renderHostWarning();
       ready = false;
       copilotStatus = undefined;
-      setStatus(t("status.hostLost"), "error");
+      setStatus(t(m.retryMs ? "status.hostRetry" : "status.hostLost"), "error");
       setBusy(false);
-      showBanner(t("hostBanner", { message: m.message }));
+      showBanner(t("hostBanner", { message: m.message }), true);
       break;
     case "user.prompt": {
       endAgent();
@@ -737,6 +740,7 @@ for (const chip of chipEls) {
 }
 stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
+bannerRetryEl.onclick = () => post({ type: "hub.retry" });
 modeEl.onchange = (e) => chrome.storage.local.set({ perm: { ...perm, mode: (e.target as HTMLInputElement).value as Mode } });
 cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
 modelEl.onchange = () => {

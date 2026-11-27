@@ -6,6 +6,7 @@ import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
+import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
@@ -31,6 +32,8 @@ const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void 
 /** Tab-changing tools: their target legitimately differs from the confirmed page. */
 const NO_PAGE_RECHECK = new Set(["browser_navigate", "browser_tab_new", "browser_tab_close", "browser_tab_select"]);
 let execChain: Promise<unknown> = Promise.resolve();
+const hubBackoff = new Backoff();
+let hubRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
@@ -242,8 +245,11 @@ function checkHostVersion(): void {
 
 function connectHub(): void {
   if (hub) return;
+  clearTimeout(hubRetryTimer);
+  hubRetryTimer = undefined;
   const port = chrome.runtime.connectNative(HOST_NAME);
   hub = port;
+  hubBackoff.connected(Date.now());
   port.onMessage.addListener((msg: HubToExt) => void onHubMessage(msg));
   port.onDisconnect.addListener(() => {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
@@ -257,14 +263,25 @@ function connectHub(): void {
     void serialized(releaseAll);
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
     for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
-    broadcast({ type: "hub.disconnected", message: lastDisconnect });
+    // Keep trying, also with no panel open: terminal tools need the hub too.
+    hubBackoff.disconnected(Date.now());
+    const retryMs = hubBackoff.next();
+    hubRetryTimer = setTimeout(connectHub, retryMs);
+    broadcast({ type: "hub.disconnected", message: lastDisconnect, retryMs });
   });
+}
+
+/** A user is waiting (panel opened, "Riprova ora"): do not wait for the scheduled retry. */
+function connectHubNow(): void {
+  if (hub) return;
+  hubBackoff.reset();
+  connectHub();
 }
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "sidepanel") return;
   panels.add(port);
-  connectHub();
+  connectHubNow();
   if (hostMismatch) port.postMessage(hostMismatch);
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
@@ -301,6 +318,9 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       break;
     case "permission.reply":
       pending.get(m.id)?.resolve(m.optionId);
+      break;
+    case "hub.retry":
+      connectHubNow();
       break;
     case "chat.title":
       updateChats((list, id) => renameChat(list, id, m.title));

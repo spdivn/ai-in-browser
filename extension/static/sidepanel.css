@@ -408,6 +408,12 @@ button:disabled {
   white-space: pre-wrap;
   font-size: 12.5px;
 }
+#banner {
+  white-space: normal;
+}
+#banner-text {
+  white-space: pre-wrap;
+}
 
 /* Chat */
 .chat {
@@ -680,7 +686,8 @@ body:not(.debug) .activity {
   margin-top: 10px;
   flex-wrap: wrap;
 }
-.card button {
+.card button,
+.banner button {
   padding: 6px 12px;
   border-radius: 10px;
   border: 1px solid var(--border);
@@ -688,12 +695,18 @@ body:not(.debug) .activity {
   font-size: 12.5px;
   font-weight: 500;
 }
-.card button:first-child {
+.banner button {
+  display: block;
+  margin-top: 10px;
+}
+.card button:first-child,
+.banner button {
   border-color: transparent;
   background: var(--grad);
   color: var(--user-fg);
 }
-.card button:hover {
+.card button:hover,
+.banner button:hover {
   filter: brightness(1.06);
 }
 

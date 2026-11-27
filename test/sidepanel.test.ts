@@ -464,4 +464,14 @@ describe("side panel connection", () => {
     last().emit({ type: "hub.disconnected", message: "x" });
     expect(warning.hidden).toBe(true);
   });
+
+  it("offers to retry a lost host right away", () => {
+    last().emit({ type: "hub.disconnected", message: "Specified native messaging host not found.", retryMs: 1000 });
+    expect(el("status").textContent).toContain("nuovo tentativo automatico");
+    expect(el("banner-text").textContent).toContain("npm run doctor");
+    el<HTMLButtonElement>("banner-retry").click();
+    expect(last().sent).toContainEqual({ type: "hub.retry" });
+    last().emit({ type: "hub", msg: { type: "status", copilot: "idle" } });
+    expect(el("banner").hidden).toBe(true);
+  });
 });
