@@ -197,7 +197,7 @@ const IT = {
   "backup.import": "Importa",
   "backup.invalid": "Il file non è un'esportazione delle impostazioni di Copilot in Browser.",
   "backup.confirm":
-    "Importare {prompts} prompt salvati e le istruzioni di {sites} siti?\nIstruzioni sempre valide: {global}\nSiti consentiti in Auto: {allowed}\nSiti esclusi: {excluded}",
+    "Importare queste impostazioni?\nPrompt salvati: {prompts}\nIstruzioni per sito: {sites}\nIstruzioni sempre valide: {global}\nSiti consentiti in Auto: {allowed}\nSiti esclusi: {excluded}",
   "history.search": "Cerca nelle chat",
   "history.export": "Esporta chat",
   "history.pin": "Fissa",
@@ -412,7 +412,7 @@ const EN: Record<Key, string> = {
   "backup.import": "Import",
   "backup.invalid": "This file is not a Copilot in Browser settings export.",
   "backup.confirm":
-    "Import {prompts} saved prompts and instructions for {sites} sites?\nAlways-on instructions: {global}\nSites allowed in Auto: {allowed}\nExcluded sites: {excluded}",
+    "Import these settings?\nSaved prompts: {prompts}\nInstructions per site: {sites}\nAlways-on instructions: {global}\nSites allowed in Auto: {allowed}\nExcluded sites: {excluded}",
   "history.search": "Search chats",
   "history.export": "Export chat",
   "history.pin": "Pin",

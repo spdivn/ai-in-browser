@@ -1273,9 +1273,11 @@ async function importSettings(file: File): Promise<void> {
     add("msg notice error", t("backup.invalid"));
     return;
   }
+  // Prompts and instructions reach the model: the user reads all of them before accepting.
+  const lines = (items: string[]) => (items.length ? `\n${items.join("\n")}` : "—");
   const summary = t("backup.confirm", {
-    prompts: backup.savedPrompts.length,
-    sites: backup.instructions.sites.length,
+    prompts: lines(backup.savedPrompts.map((p) => `/${p.name}: ${p.text}`)),
+    sites: lines(backup.instructions.sites.map((s) => `${s.host}: ${s.text}`)),
     allowed: backup.allowlist.join(", ") || "—",
     excluded: backup.blocklist.join(", ") || "—",
     global: backup.instructions.global || "—",
