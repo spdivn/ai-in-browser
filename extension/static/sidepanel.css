@@ -68,6 +68,10 @@ svg {
   height: 18px;
   flex: none;
 }
+.logo .bot {
+  width: 22px;
+  height: 22px;
+}
 button {
   font: inherit;
   color: inherit;
@@ -132,9 +136,9 @@ button:disabled {
   height: 56px;
   border-radius: 18px;
 }
-.logo-xl svg {
-  width: 32px;
-  height: 32px;
+.logo-xl .bot {
+  width: 38px;
+  height: 38px;
 }
 .status {
   display: inline-flex;
@@ -1465,4 +1469,390 @@ select option {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.slash-list[hidden] {
+  display: none;
+}
+
+/* Robot logo: body[data-bot] is idle, thinking, writing, happy or sad (robot.ts) */
+.bot {
+  overflow: visible;
+}
+.bot :is(.bot-head, .bot-eyes, .bot-eye, .bot-mouth) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.bot-antenna {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.bot-eye {
+  transition: scale 0.3s ease-out;
+}
+.bot-mouth {
+  transition: d 0.3s ease-out;
+}
+body[data-bot="happy"] .bot-mouth {
+  d: path("M9.6 16.2Q12 18.7 14.4 16.2");
+}
+body[data-bot="sad"] .bot-mouth {
+  d: path("M10 17.9Q12 16.3 14 17.9");
+}
+body[data-bot="sad"] .bot-eye {
+  scale: 1 0.5;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A few blinks and floats after opening, then still: no endless motion at rest. */
+  .bot-eye {
+    animation: bot-blink 4s ease-in-out 1.2s 3;
+  }
+  .logo-xl {
+    animation: bot-float 3.2s ease-in-out 0.4s 3;
+  }
+  .logo:hover .bot-eye {
+    animation: bot-blink-now 0.4s ease-in-out;
+  }
+  .logo:hover .bot-head {
+    animation: bot-wave 0.7s ease-in-out;
+  }
+  body[data-bot="thinking"] .bot-eyes {
+    animation: bot-look 2.4s ease-in-out infinite;
+  }
+  .logo:hover .bot-antenna,
+  body[data-bot="thinking"] .bot-antenna {
+    animation: bot-antenna 1.2s ease-in-out infinite;
+  }
+  body:not([data-bot="thinking"]) .logo:hover .bot-antenna {
+    animation-iteration-count: 1;
+  }
+  body:is([data-bot="thinking"], [data-bot="writing"]) .bot-bulb {
+    animation: bot-bulb 0.8s ease-in-out infinite alternate;
+  }
+  body[data-bot="writing"] .bot-mouth {
+    animation: bot-talk 0.32s ease-in-out infinite alternate;
+  }
+  body:is([data-bot="thinking"], [data-bot="writing"]) .topbar .logo {
+    animation: logo-glow 1.6s ease-in-out infinite;
+  }
+  body[data-bot="happy"] .bot-head {
+    animation: bot-hop 0.5s ease-out 2;
+  }
+  body[data-bot="sad"] .bot-head {
+    animation: bot-shake 0.4s ease-in-out;
+  }
+}
+@keyframes bot-blink {
+  0%,
+  92%,
+  100% {
+    scale: 1 1;
+  }
+  96% {
+    scale: 1 0.1;
+  }
+}
+@keyframes bot-antenna {
+  25% {
+    rotate: -14deg;
+  }
+  75% {
+    rotate: 14deg;
+  }
+}
+@keyframes bot-bulb {
+  to {
+    opacity: 0.35;
+  }
+}
+@keyframes bot-blink-now {
+  50% {
+    scale: 1 0.1;
+  }
+}
+@keyframes bot-float {
+  50% {
+    translate: 0 -4px;
+  }
+}
+@keyframes bot-wave {
+  25% {
+    rotate: -10deg;
+  }
+  60% {
+    rotate: 8deg;
+  }
+}
+@keyframes bot-look {
+  0%,
+  15%,
+  50%,
+  65%,
+  100% {
+    translate: 0 0;
+  }
+  25%,
+  40% {
+    translate: -1.4px 0;
+  }
+  75%,
+  90% {
+    translate: 1.4px 0;
+  }
+}
+@keyframes bot-talk {
+  from {
+    d: path("M10 16.9Q12 16.9 14 16.9");
+  }
+  to {
+    d: path("M10.6 16.6Q12 18.9 13.4 16.6");
+  }
+}
+@keyframes bot-hop {
+  40% {
+    translate: 0 -2.5px;
+  }
+  75% {
+    translate: 0 0.5px;
+  }
+}
+@keyframes bot-shake {
+  25% {
+    translate: -1px 0;
+  }
+  75% {
+    translate: 1px 0;
+  }
+}
+@keyframes logo-glow {
+  50% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--brand-3) 30%, transparent),
+      0 4px 18px color-mix(in srgb, var(--brand-1) 55%, transparent);
+  }
+}
+
+/* Popovers and dialogs fade (and, with motion, drop or zoom) in and out of the top layer */
+#settings,
+#history,
+.dialog {
+  opacity: 0;
+  transition-property: opacity, translate, scale, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+#settings:popover-open,
+#history:popover-open,
+.dialog[open] {
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+#settings::backdrop,
+#history::backdrop,
+.dialog::backdrop {
+  background-color: transparent;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.18s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+#settings:popover-open::backdrop,
+#history:popover-open::backdrop {
+  background-color: rgb(0 0 0 / 0.15);
+  @starting-style {
+    background-color: transparent;
+  }
+}
+.dialog[open]::backdrop {
+  background-color: rgb(0 0 0 / 0.4);
+  @starting-style {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #settings,
+  #history {
+    transform-origin: top right;
+    translate: 0 -8px;
+    scale: 0.97;
+  }
+  #settings:popover-open,
+  #history:popover-open {
+    translate: 0 0;
+    scale: 1;
+    @starting-style {
+      translate: 0 -8px;
+      scale: 0.97;
+    }
+  }
+  .dialog {
+    scale: 0.94;
+  }
+  .dialog[open] {
+    scale: 1;
+    @starting-style {
+      scale: 0.94;
+    }
+  }
+  #history:popover-open .chat-list li {
+    animation: rise 0.25s ease-out backwards;
+  }
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    #history:popover-open .chat-list li {
+      animation-delay: min(calc(sibling-index() * 25ms), 300ms);
+    }
+  }
+}
+
+/* Elements that appear: the command menu, banners, image thumbnails, the send/stop button */
+.slash-list,
+.banner,
+.thumbs li,
+.round-btn {
+  @starting-style {
+    opacity: 0;
+  }
+}
+.slash-list,
+.banner,
+.thumbs li {
+  transition:
+    opacity 0.15s ease-out,
+    translate 0.15s ease-out,
+    scale 0.15s ease-out;
+}
+.slash-list li {
+  transition: background-color 0.12s;
+}
+.round-btn {
+  transition:
+    transform 0.15s,
+    opacity 0.15s,
+    scale 0.15s ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .slash-list {
+    @starting-style {
+      translate: 0 6px;
+    }
+  }
+  .banner {
+    @starting-style {
+      translate: 0 -6px;
+    }
+  }
+  .thumbs li,
+  .round-btn {
+    @starting-style {
+      scale: 0.6;
+    }
+  }
+  .round-btn:active:not(:disabled) {
+    scale: 0.9;
+  }
+
+  /* Welcome suggestions come in one after the other */
+  .welcome .chip {
+    animation: rise 0.35s ease-out backwards;
+    animation-delay: 0.15s;
+  }
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .welcome .chip {
+      animation-delay: calc(0.1s + sibling-index() * 70ms);
+    }
+  }
+  @supports not (animation-delay: calc(sibling-index() * 0.1s)) {
+    .welcome .chip:nth-child(2) {
+      animation-delay: 0.24s;
+    }
+    .welcome .chip:nth-child(3) {
+      animation-delay: 0.31s;
+    }
+  }
+
+  /* Messages slide in from their side */
+  .msg.user {
+    animation: from-right 0.22s ease-out;
+  }
+  .msg.agent {
+    animation: from-left 0.22s ease-out;
+  }
+
+  /* A confirmation asks for attention, then leaves smoothly */
+  .card {
+    animation:
+      rise 0.2s ease-out,
+      card-glow 1.2s ease-in-out 0.2s 2;
+  }
+  .card.leaving {
+    animation: leave 0.18s ease-in forwards;
+  }
+
+  .copy[data-copied] {
+    animation: pop 0.3s ease-out;
+  }
+  .status.ready::before {
+    animation: ping 0.9s ease-out;
+  }
+}
+.card.leaving {
+  pointer-events: none;
+}
+.copy[data-copied] {
+  opacity: 1;
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--border));
+}
+@keyframes from-right {
+  from {
+    opacity: 0;
+    translate: 12px 0;
+    scale: 0.97;
+  }
+}
+@keyframes from-left {
+  from {
+    opacity: 0;
+    translate: -8px 0;
+  }
+}
+@keyframes card-glow {
+  50% {
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--brand-3) 35%, transparent),
+      var(--shadow);
+  }
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.98;
+  }
+}
+@keyframes pop {
+  40% {
+    scale: 1.12;
+  }
+}
+@keyframes ping {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+::view-transition-group(root) {
+  animation-duration: 0.3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

@@ -3,7 +3,7 @@ import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName } from "../../../shared/tools";
 import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
-import { applyActionIcon } from "../icon";
+import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
@@ -60,8 +60,14 @@ chrome.storage.onChanged.addListener((changes) => {
 });
 
 function paintActionIcon(theme: Partial<ThemeSettings> | undefined): void {
+  iconPainter.theme(theme);
   applyActionIcon(theme).catch((e) => console.warn("setIcon non riuscito", e));
 }
+
+// While the panel's Copilot works, the toolbar robot looks around (unless a panel asked for reduced motion).
+const iconPainter = actionIconPainter();
+const iconAnimator = new IconAnimator((look) => iconPainter.show(look));
+let reduceMotion = false;
 // Chrome resets the icon to the manifest one on restart: repaint it every time the worker starts.
 void chrome.storage.local
   .get("theme")
@@ -237,6 +243,7 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       hostVersion = msg.version;
       break;
     case "status":
+      if (msg.copilot !== "ready") iconAnimator.stop();
       if (msg.copilot === "idle") checkHostVersion();
       if (msg.copilot !== "ready") void hideOverlay();
       lastStatus = msg;
@@ -256,6 +263,7 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       break;
     case "prompt.done":
     case "prompt.error":
+      iconAnimator.stop();
       void hideOverlay();
       // Queued, so that a running tool call (e.g. from the terminal) is not detached halfway.
       void serialized(releaseAll);
@@ -284,6 +292,7 @@ function connectHub(): void {
   port.onDisconnect.addListener(() => {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
+    iconAnimator.stop();
     lastStatus = undefined;
     lastModels = undefined;
     lastCommands = undefined;
@@ -347,6 +356,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
         record({ type: "user.prompt", text, ...(images.length ? { images } : {}) });
         noteChat(text || t("image.chat"));
+        if (!reduceMotion) iconAnimator.start();
       }
       hub.postMessage(m.msg);
       break;
@@ -358,6 +368,10 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       break;
     case "hub.retry":
       connectHubNow();
+      break;
+    case "motion":
+      reduceMotion = m.reduce;
+      if (reduceMotion) iconAnimator.stop();
       break;
     case "chat.title":
       updateChats((list, id) => renameChat(list, id, m.title));

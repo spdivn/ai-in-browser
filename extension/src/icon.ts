@@ -1,17 +1,18 @@
 import { DEFAULT_THEME, iconColors, type ThemeSettings } from "./sidepanel/theme";
 
-// The panel logo (#i-copilot in sidepanel.html), on the 24 grid.
-const FACE = "M4 13.5c0-4.4 3.6-7.5 8-7.5s8 3.1 8 7.5V17c0 1.7-3.6 3-8 3s-8-1.3-8-3z";
+// The panel robot (.bot in sidepanel.html), on the 24 grid.
+const OUTLINE = "M12 6.4V4M2.4 11.6v3.8M21.6 11.6v3.8";
+const HEAD: [number, number, number, number, number] = [4.2, 6.6, 15.6, 12.9, 4.6];
 const EYES: [number, number][] = [
-  [6.5, 10],
-  [13, 10],
+  [7.4, 10.2],
+  [13.3, 10.2],
 ];
-const MOUTH = "M10 17.2h4";
+const MOUTH = "M10 16.9h4";
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
-/** Paints the logo: the theme gradient in a rounded square and the Copilot face on top. */
-export function paintIcon(g: Ctx, size: number, theme: ThemeSettings): void {
+/** Paints the logo: the theme gradient in a rounded square and the Copilot face on top, its eyes moved by `look` units. */
+export function paintIcon(g: Ctx, size: number, theme: ThemeSettings, look = 0): void {
   const { from, to, fg } = iconColors(theme);
   g.save();
   g.scale(size / 128, size / 128);
@@ -22,34 +23,94 @@ export function paintIcon(g: Ctx, size: number, theme: ThemeSettings): void {
   g.beginPath();
   g.roundRect(0, 0, 128, 128, 30);
   g.fill();
-  // Face centred, about 65% of the square wide.
+  // Robot centred, about 75% of the square wide (antenna included).
   g.translate(64, 64);
-  g.scale(5.2, 5.2);
-  g.translate(-12, -13);
+  g.scale(4.6, 4.6);
+  g.translate(-12, -11.5);
   g.strokeStyle = fg;
   // Thicker lines at toolbar size, or they fade into the gradient.
   g.lineWidth = size <= 32 ? 2.6 : 2;
   g.lineCap = "round";
   g.lineJoin = "round";
-  g.stroke(new Path2D(FACE));
-  for (const [x, y] of EYES) {
-    g.beginPath();
-    g.roundRect(x, y, 4.5, 4, 1.6);
-    g.stroke();
-  }
+  g.fillStyle = fg;
+  g.stroke(new Path2D(OUTLINE));
+  g.beginPath();
+  g.roundRect(...HEAD);
+  g.stroke();
+  g.beginPath();
+  g.arc(12, 2.8, 1.3, 0, Math.PI * 2);
+  for (const [x, y] of EYES) g.roundRect(x + look, y, 3.3, 4.3, 1.65);
+  g.fill();
   g.stroke(new Path2D(MOUTH));
   g.restore();
 }
 
-/** Repaints the toolbar icon in the theme colors. */
-export async function applyActionIcon(theme: Partial<ThemeSettings> | undefined): Promise<void> {
+function iconImages(theme: Partial<ThemeSettings> | undefined, look: number): Record<number, ImageData> {
   const t = { ...DEFAULT_THEME, ...theme };
   const imageData: Record<number, ImageData> = {};
   for (const n of [16, 24, 32, 48]) {
     const cv = new OffscreenCanvas(n, n);
     const g = cv.getContext("2d")!;
-    paintIcon(g, n, t);
+    paintIcon(g, n, t, look);
     imageData[n] = g.getImageData(0, 0, n, n);
   }
-  await chrome.action.setIcon({ imageData });
+  return imageData;
+}
+
+/** Repaints the toolbar icon in the theme colors. */
+export async function applyActionIcon(theme: Partial<ThemeSettings> | undefined): Promise<void> {
+  await chrome.action.setIcon({ imageData: iconImages(theme, 0) });
+}
+
+/** Where the eyes look in each frame while Copilot works: left, then right, with pauses in the middle. */
+export const LOOK_FRAMES = [0, -1.2, -1.2, 0, 1.2, 1.2];
+export const FRAME_MS = 350;
+
+/** Cycles the frames while running; `stop()` shows the resting frame again. */
+export class IconAnimator {
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private frame = 0;
+
+  constructor(private readonly show: (look: number) => void) {}
+
+  running(): boolean {
+    return this.timer !== undefined;
+  }
+
+  start(): void {
+    if (this.timer) return;
+    this.frame = 0;
+    this.timer = setInterval(() => {
+      this.frame = (this.frame + 1) % LOOK_FRAMES.length;
+      this.show(LOOK_FRAMES[this.frame]!);
+    }, FRAME_MS);
+  }
+
+  stop(): void {
+    if (!this.timer) return;
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.show(0);
+  }
+}
+
+/** The toolbar icon with its eyes moved: frames are cached per theme, so a tick costs one setIcon. */
+export function actionIconPainter(): { theme(theme: Partial<ThemeSettings> | undefined): void; show(look: number): void } {
+  let current: Partial<ThemeSettings> | undefined;
+  let cache = new Map<number, Record<number, ImageData>>();
+  return {
+    theme(theme) {
+      current = theme;
+      cache = new Map();
+    },
+    show(look) {
+      try {
+        let images = cache.get(look);
+        if (!images) cache.set(look, (images = iconImages(current, look)));
+        chrome.action.setIcon({ imageData: images }).catch(() => {});
+      } catch (e) {
+        console.warn("setIcon non riuscito", e);
+      }
+    },
+  };
 }

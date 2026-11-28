@@ -285,6 +285,33 @@ describe("side panel connection", () => {
     expect(el<HTMLButtonElement>("send").disabled).toBe(false);
   });
 
+  it("moves the robot through its states during a turn", () => {
+    const bot = () => document.body.dataset.bot;
+    const chunk = (text: string) => ({
+      type: "hub",
+      msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+    });
+    last().emit({ type: "user.prompt", text: "ciao" });
+    expect(bot()).toBe("thinking");
+    last().emit(chunk("eccomi"));
+    expect(bot()).toBe("writing");
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    expect(bot()).toBe("happy");
+    vi.advanceTimersByTime(1600);
+    expect(bot()).toBe("idle");
+
+    last().emit({ type: "user.prompt", text: "ancora" });
+    last().emit({ type: "hub", msg: { type: "prompt.error", message: "boom" } });
+    expect(bot()).toBe("sad");
+    vi.advanceTimersByTime(2500);
+    expect(bot()).toBe("idle");
+
+    last().emit({ type: "hub", msg: { type: "status", copilot: "exited" } });
+    expect(bot()).toBe("sad");
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    expect(bot()).toBe("idle");
+  });
+
   it("adds a site to the allowlist from the settings panel", async () => {
     const set = (globalThis as any).chrome.storage.local.set;
     const input = el<HTMLInputElement>("allow-input");

@@ -41,8 +41,9 @@ export class Panel {
     private ext: ExtEnv,
   ) {}
 
+  /** Pending confirmation cards; one that is fading out after a reply no longer counts. */
   get cards() {
-    return this.page.locator("#requests .card");
+    return this.page.locator("#requests .card:not(.leaving)");
   }
 
   async setMode(mode: "readonly" | "ask" | "auto"): Promise<void> {

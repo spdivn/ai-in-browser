@@ -12,6 +12,7 @@ import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type U
 import { renameChat, type ChatEntry } from "../chats";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
+import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
@@ -27,6 +28,12 @@ const hostWarningEl = $("host-warning");
 const chatEl = $("chat");
 const messagesEl = $("messages");
 const thinkingEl = $("thinking");
+// jsdom-like environments have no matchMedia: treat them as "no preference".
+const reducedMotion: Pick<MediaQueryList, "matches" | "addEventListener"> = window.matchMedia?.("(prefers-reduced-motion: reduce)") ?? {
+  matches: false,
+  addEventListener: () => {},
+};
+reducedMotion.addEventListener("change", () => post({ type: "motion", reduce: reducedMotion.matches }));
 const thinkingTextEl = $("thinking-text");
 const debugEl = $<HTMLInputElement>("debug");
 const modelEl = $<HTMLSelectElement>("model");
@@ -287,13 +294,17 @@ function setTheme(t: ThemeSettings): void {
   colorToEl.value = t.custom.to;
 }
 
-function saveTheme(t: ThemeSettings): void {
-  setTheme(t);
+function saveTheme(t: ThemeSettings, crossFade = true): void {
+  // A cross-fade between the old and new colors; not while dragging a color picker, which fires on every move.
+  if (crossFade && document.startViewTransition && !reducedMotion.matches) document.startViewTransition(() => setTheme(t));
+  else setTheme(t);
   void chrome.storage.local.set({ theme: t });
 }
 
 function setBusy(b: boolean): void {
   busy = b;
+  if (b) setBot("thinking");
+  else if (botState() === "thinking" || botState() === "writing") setBot("idle");
   if (b) setStatus(thinkingTextEl.textContent || t("thinking"), "busy");
   else {
     thinkingTextEl.textContent = t("thinking");
@@ -399,7 +410,10 @@ function renderUpdate(v: UpdateView): void {
       onTitle(title);
     }
     if (pending || !body) return;
-    if (busy) setStatus(t("status.writing"), "busy");
+    if (busy) {
+      setStatus(t("status.writing"), "busy");
+      if (botState() !== "writing") setBot("writing");
+    }
     agentEl ??= add("msg agent");
     renderAnswer(agentEl, body);
     refreshComposer();
@@ -419,6 +433,7 @@ function renderUpdate(v: UpdateView): void {
     if (v.status) el.dataset.lastStatus = v.status;
     pill(el, el.dataset.title!, el.dataset.lastStatus);
     setActivity(el.dataset.title!);
+    if (busy) setBot("thinking");
   } else if (v.kind === "plan") {
     const ul = document.createElement("ul");
     ul.className = "plan";
@@ -445,7 +460,11 @@ function copyButton(getText: () => string, aria: Key): HTMLButtonElement {
     navigator.clipboard.writeText(getText()).then(
       () => {
         b.dataset.label = t("copied");
-        setTimeout(() => (b.dataset.label = t("copy")), 1500);
+        b.dataset.copied = "";
+        setTimeout(() => {
+          b.dataset.label = t("copy");
+          delete b.dataset.copied;
+        }, 1500);
       },
       () => {},
     );
@@ -703,6 +722,8 @@ function onHub(msg: HubToExt): void {
       if (msg.copilot === "starting") clearTranscript();
       recover(msg.copilot);
       if (!ready) setBusy(false);
+      if (msg.copilot === "error" || msg.copilot === "exited") setBot("sad");
+      else if (botState() === "sad") setBot("idle");
       refreshComposer();
       break;
     case "session.info":
@@ -733,11 +754,13 @@ function onHub(msg: HubToExt): void {
       endAgent();
       setBusy(false);
       if (msg.stopReason !== "end_turn") add("msg notice", t("interrupted", { reason: msg.stopReason }));
+      else setBot("happy", 1600);
       break;
     case "prompt.error":
       endAgent();
       setBusy(false);
       add("msg notice error", t("error", { message: msg.message }));
+      setBot("sad", 2500);
       break;
   }
 }
@@ -767,8 +790,19 @@ function addCard(id: string, description: string, buttons: { label: string; onCl
 }
 
 function removeCard(id: string): void {
-  cards.get(id)?.remove();
+  const card = cards.get(id);
   cards.delete(id);
+  if (card) void removeAnimated(card);
+}
+
+/** Lets the element play its `.leaving` exit animation (if any) before it leaves the DOM. */
+async function removeAnimated(el: HTMLElement): Promise<void> {
+  // Out of reach while it fades: its buttons must not take a second click or focus.
+  el.inert = true;
+  el.classList.add("leaving");
+  const animations = el.getAnimations?.() ?? [];
+  if (animations.length) await Promise.race([Promise.allSettled(animations.map((a) => a.finished)), new Promise((r) => setTimeout(r, 500))]);
+  el.remove();
 }
 
 function resolvePageContext(r: { context?: PageContext; error?: string }): void {
@@ -785,6 +819,7 @@ function connect(): void {
   connectedAt = Date.now();
   p.onMessage.addListener(onMessage);
   p.onDisconnect.addListener(() => onDisconnect(p));
+  p.postMessage({ type: "motion", reduce: reducedMotion.matches } satisfies PanelToSw);
 }
 
 /** The service worker went away (idle timeout, crash, update): reset and reconnect. */
@@ -1052,7 +1087,7 @@ setTheme(theme);
 schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
 contrastEl.onchange = () => saveTheme({ ...theme, contrast: contrastEl.checked });
 themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputElement).value });
-customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } });
+customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } }, false);
 langEl.onchange = () => chrome.storage.local.set({ lang: langEl.value });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 for (const { form, input, add } of SITE_LISTS) {

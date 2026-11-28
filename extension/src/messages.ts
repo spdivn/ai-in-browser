@@ -28,4 +28,6 @@ export type PanelToSw =
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
   | { type: "page.context" }
   | { type: "chat.title"; title: string }
-  | { type: "hub.retry" };
+  | { type: "hub.retry" }
+  /** The panel's reduced-motion preference: the toolbar icon only animates without it. */
+  | { type: "motion"; reduce: boolean };
