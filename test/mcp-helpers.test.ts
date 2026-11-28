@@ -14,7 +14,7 @@ describe("zodShape", () => {
     expect(z.object(zodShape(toolByName("browser_tab_select")!)).parse({ tabId: 3 })).toEqual({ tabId: 3 });
     const scroll = z.object(zodShape(toolByName("browser_scroll")!));
     expect(scroll.parse({})).toEqual({});
-    expect(() => scroll.parse({ direction: "left" })).toThrow();
+    expect(() => scroll.parse({ direction: "sideways" })).toThrow();
   });
 
   it("builds arrays of objects", () => {

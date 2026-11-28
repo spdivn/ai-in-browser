@@ -24,6 +24,12 @@ const ref: ParamSpec = { type: "string", description: "Element ref like e12 from
 export const HISTORY_STEPS = ["back", "forward", "reload"];
 export const isHistoryStep = (url: unknown): boolean => HISTORY_STEPS.includes(url as string);
 
+export const CLICK_BUTTONS = ["left", "double", "right"];
+export const SCROLL_DIRECTIONS = ["up", "down", "top", "bottom", "left", "right"];
+export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"];
+
+const filter: ParamSpec = { type: "string", description: "Keep only the lines containing this text (case-insensitive)", optional: true };
+
 export const MAX_FORM_FIELDS = 20;
 export const MAX_WAIT_SECONDS = 30;
 
@@ -35,7 +41,19 @@ export const TOOLS: ToolSpec[] = [
     description: "Make a tab the target of subsequent browser_* tools (stays in the background; the user's active tab is not changed).",
     params: { tabId: { type: "number", description: "Tab id from browser_tabs_list" } },
   },
-  { name: "browser_get_page_text", kind: "read", description: "Return title, URL and visible text of the target tab (max 20000 chars).", params: {} },
+  {
+    name: "browser_get_page_text",
+    kind: "read",
+    description: "Return title, URL and visible text of the target tab (max 20000 chars per call; offset reads the rest of long pages).",
+    params: { offset: { type: "number", description: "Start at this character (default 0)", optional: true } },
+  },
+  {
+    name: "browser_get_links",
+    kind: "read",
+    description: "List the links of the target tab as text and URL.",
+    params: { filter },
+  },
+  { name: "browser_get_tables", kind: "read", description: "Return the tables of the target tab as markdown.", params: {} },
   {
     name: "browser_read_page",
     kind: "read",
@@ -52,16 +70,24 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "browser_screenshot",
     kind: "read",
-    description: "JPEG screenshot of the target tab: the visible area, or the whole page with area 'full'.",
-    params: { area: { type: "string", description: "visible (default) or full", enum: ["visible", "full"], optional: true } },
+    description: "JPEG screenshot of the target tab: the visible area, the whole page with area 'full', or one element with ref.",
+    params: {
+      area: { type: "string", description: "visible (default) or full", enum: ["visible", "full"], optional: true },
+      ref: { ...ref, optional: true },
+    },
   },
-  { name: "browser_console", kind: "read", description: "Console messages, uncaught exceptions and browser log entries of the target tab.", params: {} },
+  {
+    name: "browser_console",
+    kind: "read",
+    description: "Console messages, uncaught exceptions and browser log entries of the target tab.",
+    params: { filter },
+  },
   {
     name: "browser_network",
     kind: "read",
     description:
       "Network requests of the target tab (method, status, type, URL). Recording starts with the first browser_console, browser_network or browser_set_viewport call: reload the page afterwards to see its load requests.",
-    params: {},
+    params: { filter },
   },
   {
     name: "browser_evaluate",
@@ -98,7 +124,28 @@ export const TOOLS: ToolSpec[] = [
       timeout: { type: "number", description: `Seconds, default 10, max ${MAX_WAIT_SECONDS}`, optional: true },
     },
   },
-  { name: "browser_click", kind: "action", description: "Click an element by ref.", params: { ref } },
+  {
+    name: "browser_click",
+    kind: "action",
+    description: "Click an element by ref; button 'double' double-clicks and 'right' opens the page's context menu (trusted input).",
+    params: { ref, button: { type: "string", description: "left (default), double or right", enum: CLICK_BUTTONS, optional: true } },
+  },
+  {
+    name: "browser_drag",
+    kind: "action",
+    description: "Drag an element and drop it onto another (trusted input, pointer events and HTML5 drag and drop).",
+    params: { ref, toRef: { type: "string", description: "Ref of the drop target" } },
+  },
+  {
+    name: "browser_dialog",
+    kind: "action",
+    description:
+      "Set how to answer the alert/confirm/prompt dialogs of the target tab until the end of the answer. Call it BEFORE the action that opens the dialog; its message then shows in browser_console.",
+    params: {
+      action: { type: "string", description: "accept or dismiss", enum: ["accept", "dismiss"] },
+      text: { type: "string", description: "Text to enter in a prompt dialog", optional: true },
+    },
+  },
   {
     name: "browser_hover",
     kind: "action",
@@ -127,14 +174,17 @@ export const TOOLS: ToolSpec[] = [
   {
     name: "browser_press_key",
     kind: "action",
-    description: "Press a keyboard key in the target tab (trusted input).",
-    params: { key: { type: "string", description: "Key name", enum: KEYS } },
+    description: `Press a keyboard key in the target tab (trusted input), optionally with modifiers, e.g. key 'a' with modifiers 'Control'.`,
+    params: {
+      key: { type: "string", description: `A letter, a digit, or one of: ${KEYS.join(", ")}` },
+      modifiers: { type: "string", description: `Joined with +: ${MODIFIERS.join(", ")}`, optional: true },
+    },
   },
   {
     name: "browser_scroll",
     kind: "action",
-    description: "Scroll the page up/down, or scroll an element (ref) into view.",
-    params: { direction: { type: "string", description: "up or down", enum: ["up", "down"], optional: true }, ref: { ...ref, optional: true } },
+    description: "Scroll the page one screen up/down/left/right, to its top or bottom, or scroll an element (ref) into view.",
+    params: { direction: { type: "string", description: "Default down", enum: SCROLL_DIRECTIONS, optional: true }, ref: { ...ref, optional: true } },
   },
   {
     name: "browser_tab_new",

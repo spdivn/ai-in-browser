@@ -23,6 +23,13 @@ interface Session {
   console: string[];
   network: NetworkEntry[];
   viewport?: Viewport;
+  dialog?: DialogAnswer;
+}
+
+/** How to answer the dialogs a held tab opens. */
+export interface DialogAnswer {
+  accept: boolean;
+  promptText?: string;
 }
 
 export type Send = <T = any>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -66,6 +73,13 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
   const log = (line: string) => push(s.console, line.slice(0, MAX_LINE));
   const request = () => [...s.network].reverse().find((r) => r.id === params.requestId);
   switch (method) {
+    case "Page.javascriptDialogOpening": {
+      const answer = s.dialog;
+      const outcome = !answer ? "senza risposta" : answer.accept ? "accettata" : "annullata";
+      log(`[dialog] ${params.type}: ${params.message} → ${outcome}`);
+      if (answer) void sender(source.tabId!)("Page.handleJavaScriptDialog", { ...answer }).catch(() => {});
+      break;
+    }
     case "Page.frameNavigated":
       // New document in the main frame: drop the old page's entries. Its own requests are already in, under its loaderId.
       if (!params.frame.parentId) {
@@ -137,6 +151,31 @@ export async function withDebugger<T>(tabId: number, fn: (send: Send) => Promise
   }
 }
 
+/** Listens for one CDP event of a tab (attached by the caller): `get` waits at most `ms` for it. */
+export function watchEvent<T = any>(tabId: number, method: string): { get: (ms: number) => Promise<T | undefined>; stop: () => void } {
+  let found: T | undefined;
+  let notify: ((v: T) => void) | undefined;
+  const listener = (source: chrome.debugger.Debuggee, name: string, params: any) => {
+    if (source.tabId !== tabId || name !== method) return;
+    found = params as T;
+    notify?.(found);
+  };
+  chrome.debugger.onEvent.addListener(listener as any);
+  return {
+    get: (ms) =>
+      found !== undefined
+        ? Promise.resolve(found)
+        : new Promise((resolve) => {
+            const timer = setTimeout(() => resolve(undefined), ms);
+            notify = (v) => {
+              clearTimeout(timer);
+              resolve(v);
+            };
+          }),
+    stop: () => chrome.debugger.onEvent.removeListener(listener as any),
+  };
+}
+
 /** Keeps the debugger attached to the tab until releaseAll (or 5 idle minutes) and starts recording. */
 export async function hold(tabId: number): Promise<Send> {
   listen();
@@ -162,6 +201,12 @@ export const viewportOf = (tabId: number): Viewport | undefined => held.get(tabI
 export function rememberViewport(tabId: number, viewport: Viewport | undefined): void {
   const s = held.get(tabId);
   if (s) s.viewport = viewport;
+}
+
+/** Answers the dialogs of a held tab from now on. */
+export function answerDialogs(tabId: number, answer: DialogAnswer): void {
+  const s = held.get(tabId);
+  if (s) s.dialog = answer;
 }
 
 /** Detaches every held session; this also drops the emulated viewport. */

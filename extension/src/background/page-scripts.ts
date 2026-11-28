@@ -111,13 +111,100 @@ export function readPage(): string {
   return out.length > MAX ? out.slice(0, MAX - marker.length) + marker : out;
 }
 
-export function getPageText(): { url: string; title: string; text: string } {
+/** `next`: where the following call should start, when the page did not fit. */
+export function getPageText(offset = 0): { url: string; title: string; text: string; selection: string; total: number; next?: number } {
   const MAX = 20000;
   const root = (document.body ?? document.documentElement) as HTMLElement;
   const raw = (root.innerText || root.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
   const marker = "\n… (troncato)";
-  const text = raw.length > MAX ? raw.slice(0, MAX - marker.length) + marker : raw;
-  return { url: location.href, title: document.title, text };
+  const from = Math.max(0, Math.floor(offset) || 0);
+  const cut = raw.length - from > MAX;
+  const end = cut ? from + MAX - marker.length : raw.length;
+  return {
+    url: location.href,
+    title: document.title,
+    text: raw.slice(from, end) + (cut ? marker : ""),
+    selection: String(window.getSelection?.() ?? "").slice(0, MAX),
+    total: raw.length,
+    ...(cut ? { next: end } : {}),
+  };
+}
+
+export function getLinks(filter: string | null): string {
+  const MAX = 200;
+  const needle = (filter ?? "").toLowerCase();
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  let more = false;
+  for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+    if (!/^https?:/i.test(a.href)) continue;
+    const label = (a.getAttribute("aria-label") || a.textContent || a.title || "").replace(/\s+/g, " ").trim().slice(0, 100);
+    const line = `${label || "(senza testo)"} -> ${a.href}`;
+    if (seen.has(line) || !line.toLowerCase().includes(needle)) continue;
+    seen.add(line);
+    if (lines.length >= MAX) {
+      more = true;
+      break;
+    }
+    lines.push(line);
+  }
+  if (more) lines.push("… (troncato: usa filter)");
+  return lines.join("\n") || "Nessun link trovato.";
+}
+
+export function getTables(): string {
+  const MAX = 20000;
+  const cell = (c: Element) => (c.textContent ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|").slice(0, 200);
+  const out: string[] = [];
+  const tables = Array.from(document.querySelectorAll("table")).filter((t) => !t.closest("[hidden],[aria-hidden=true]"));
+  tables.forEach((table, i) => {
+    const rows = Array.from(table.rows).map((r) => Array.from(r.cells).map(cell));
+    const width = Math.max(0, ...rows.map((r) => r.length));
+    if (!width) return;
+    const line = (r: string[]) => `| ${Array.from({ length: width }, (_, c) => r[c] ?? "").join(" | ")} |`;
+    const caption = table.caption ? `: ${cell(table.caption)}` : "";
+    out.push([`Tabella ${i + 1}${caption}`, line(rows[0]!), line(Array(width).fill("---")), ...rows.slice(1).map(line)].join("\n"));
+  });
+  const text = out.join("\n\n");
+  if (!text) return "Nessuna tabella trovata.";
+  return text.length > MAX ? `${text.slice(0, MAX)}\n… (troncato)` : text;
+}
+
+/** The element's box in document CSS px, after scrolling it into view. */
+export function refRect(ref: string): { ok: true; x: number; y: number; width: number; height: number } | { ok: false; error: string } {
+  const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
+    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  el.scrollIntoView?.({ block: "center" });
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return { ok: false, error: `L'elemento ${ref} non è visibile.` };
+  return { ok: true, x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height };
+}
+
+/** Centres of two elements in the same viewport, for a trusted drag. */
+export function dragPoints(
+  from: string,
+  to: string,
+): { ok: true; from: { x: number; y: number }; to: { x: number; y: number } } | { ok: false; error: string } {
+  const refs = (window as unknown as RefWindow).__cibRefs;
+  const find = (ref: string) => {
+    const el = refs?.get(ref);
+    return el && el.isConnected && el.getAttribute("data-cib-ref") === ref ? el : undefined;
+  };
+  const a = find(from);
+  const b = find(to);
+  if (!a || !b) return { ok: false, error: `Ref non valido o scaduto (${a ? to : from}): richiama browser_read_page.` };
+  a.scrollIntoView?.({ block: "center" });
+  b.scrollIntoView?.({ block: "nearest" });
+  const centre = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
+  const points = { from: centre(a), to: centre(b) };
+  const inside = (p: { x: number; y: number }) => p.x >= 0 && p.y >= 0 && p.x <= window.innerWidth && p.y <= window.innerHeight;
+  if (!inside(points.from) || !inside(points.to))
+    return { ok: false, error: "I due elementi non stanno insieme nella finestra: scorri o ingrandisci il viewport." };
+  return { ok: true, ...points };
 }
 
 export function findElements(query: string): string {
@@ -298,8 +385,16 @@ export function scrollPage(direction: string, ref?: string | null): PageResult {
     el.scrollIntoView?.({ block: "center" });
     return { ok: true, text: `Elemento ${ref} visibile.` };
   }
-  window.scrollBy(0, (direction === "up" ? -1 : 1) * Math.round(window.innerHeight * 0.8));
-  return { ok: true, text: `Scroll ${direction === "up" ? "su" : "giù"} (y=${Math.round(window.scrollY)}).` };
+  const page = Math.round(window.innerHeight * 0.8);
+  const side = Math.round(window.innerWidth * 0.8);
+  if (direction === "top") window.scrollTo(window.scrollX, 0);
+  else if (direction === "bottom") window.scrollTo(window.scrollX, document.documentElement.scrollHeight);
+  else if (direction === "left") window.scrollBy(-side, 0);
+  else if (direction === "right") window.scrollBy(side, 0);
+  else window.scrollBy(0, direction === "up" ? -page : page);
+  const names: Record<string, string> = { up: "su", down: "giù", top: "in cima", bottom: "in fondo", left: "a sinistra", right: "a destra" };
+  const where = direction === "left" || direction === "right" ? `x=${Math.round(window.scrollX)}` : `y=${Math.round(window.scrollY)}`;
+  return { ok: true, text: `Scroll ${names[direction] ?? "giù"} (${where}).` };
 }
 
 /**

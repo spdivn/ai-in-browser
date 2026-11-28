@@ -17,6 +17,8 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
       return { label: t("overlay.click"), ref: refOf(args), click: true };
     case "browser_type":
       return { label: t("overlay.type"), ref: refOf(args), click: true };
+    case "browser_drag":
+      return { label: t("overlay.drag"), ref: refOf(args), click: true };
     case "browser_hover":
       return { label: t("overlay.hover"), ref: refOf(args), click: false };
     case "browser_fill_form": {
@@ -28,10 +30,12 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
     case "browser_scroll": {
       const ref = refOf(args);
       if (ref) return { label: t("overlay.scroll"), ref, click: false };
-      return { label: t(args.direction === "up" ? "overlay.scrollUp" : "overlay.scrollDown"), ref: null, click: false };
+      const up = args.direction === "up" || args.direction === "top";
+      const side = args.direction === "left" || args.direction === "right";
+      return { label: t(side ? "overlay.scroll" : up ? "overlay.scrollUp" : "overlay.scrollDown"), ref: null, click: false };
     }
     case "browser_press_key":
-      return { label: t("overlay.key", { key: String(args.key) }), ref: null, click: false };
+      return { label: t("overlay.key", { key: args.modifiers ? `${args.modifiers}+${args.key}` : String(args.key) }), ref: null, click: false };
     case "browser_navigate":
       return {
         label: t(
@@ -42,6 +46,8 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
       };
     case "browser_read_page":
     case "browser_get_page_text":
+    case "browser_get_links":
+    case "browser_get_tables":
       return { label: t("overlay.read"), ref: null, click: false };
     case "browser_find":
       return { label: t("overlay.find"), ref: null, click: false };

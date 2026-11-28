@@ -81,8 +81,17 @@ export function addToBlocklist(state: PermissionState, host: string): Permission
 export function describeAction(name: string, args: Record<string, unknown>, url: string | undefined): string {
   const host = hostOf(url) ?? "browser";
   switch (name) {
-    case "browser_click":
-      return t("action.click", { ref: String(args.ref), host });
+    case "browser_click": {
+      const key = args.button === "double" ? "action.doubleClick" : args.button === "right" ? "action.rightClick" : "action.click";
+      return t(key, { ref: String(args.ref), host });
+    }
+    case "browser_drag":
+      return t("action.drag", { ref: String(args.ref), to: String(args.toRef), host });
+    case "browser_dialog": {
+      if (args.action !== "accept") return t("action.dialogDismiss", { host });
+      // The whole text: the user approves what will be submitted.
+      return args.text === undefined ? t("action.dialogAccept", { host }) : t("action.dialogText", { text: String(args.text), host });
+    }
     case "browser_type":
       return t("action.type", { text: String(args.text).slice(0, 60), ref: String(args.ref), host });
     case "browser_navigate":
@@ -101,7 +110,7 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
     case "browser_set_viewport":
       return args.width === undefined ? t("action.viewportReset", { host }) : t("action.viewport", { size: `${args.width}×${args.height ?? 900}`, host });
     case "browser_press_key":
-      return t("action.key", { key: String(args.key), host });
+      return t("action.key", { key: args.modifiers ? `${args.modifiers}+${args.key}` : String(args.key), host });
     case "browser_scroll":
       return t("action.scroll", { host });
     case "browser_tab_new":

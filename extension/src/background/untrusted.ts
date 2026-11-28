@@ -3,6 +3,8 @@ import type { ToolResult } from "../../../shared/protocol";
 /** Tools whose text comes from the page (or its title, logs and requests), which a malicious site controls. */
 const PAGE_TOOLS = new Set([
   "browser_get_page_text",
+  "browser_get_links",
+  "browser_get_tables",
   "browser_read_page",
   "browser_find",
   "browser_console",

@@ -1,17 +1,21 @@
 import type { ToolResult } from "../../../shared/protocol";
-import { MAX_FORM_FIELDS, MAX_WAIT_SECONDS, isHistoryStep } from "../../../shared/tools";
+import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
 import type { PageContext } from "../messages";
-import { consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, withDebugger, type Send } from "./debugger";
+import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
 import { redactText } from "./redact";
 import {
   clickRef,
+  dragPoints,
   editableText,
   findElements,
   fullPageMetrics,
+  getLinks,
   getPageText,
+  getTables,
   readPage,
   refPoint,
+  refRect,
   scrollPage,
   selectEditable,
   typeRef,
@@ -100,14 +104,120 @@ function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Prom
   });
 }
 
-async function pressKey(tabId: number, key: string): Promise<void> {
-  const code = KEY_CODES[key];
+/** CDP's modifier bit for each name in MODIFIERS. */
+const MODIFIER_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+/** Editing shortcuts the browser itself would run: synthetic key events need the command named. */
+const EDIT_COMMANDS: Record<string, string> = { a: "selectAll", c: "copy", x: "cut", z: "undo" };
+
+function parseModifiers(raw: unknown): number {
+  const names = String(raw ?? "")
+    .split("+")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return names.reduce((bits, name) => {
+    const bit = MODIFIER_BITS[name];
+    if (bit === undefined) throw new Error(`Modificatore non supportato: ${name} (usa ${MODIFIERS.join(", ")}).`);
+    return bits | bit;
+  }, 0);
+}
+
+async function pressKey(tabId: number, key: string, rawModifiers: unknown): Promise<void> {
+  const modifiers = parseModifiers(rawModifiers);
+  const char = /^[a-zA-Z0-9]$/.test(key) ? key : undefined;
+  const code = KEYS.includes(key) ? KEY_CODES[key] : char?.toUpperCase().charCodeAt(0);
   if (code === undefined) throw new Error(`Tasto non supportato: ${key}`);
   await withDebugger(tabId, async (send) => {
-    const base = { key, code: key, windowsVirtualKeyCode: code };
-    await send("Input.dispatchKeyEvent", { ...base, type: "keyDown", ...(key === "Enter" ? { text: "\r" } : {}) });
+    const physical = char ? (/\d/.test(char) ? `Digit${char}` : `Key${char.toUpperCase()}`) : key;
+    const base = { key, code: physical, windowsVirtualKeyCode: code, ...(modifiers ? { modifiers } : {}) };
+    // With Control/Alt/Meta a key is a shortcut: it types nothing.
+    const shortcut = (modifiers & ~MODIFIER_BITS.Shift) !== 0;
+    const typed = shortcut ? undefined : key === "Enter" ? "\r" : char;
+    const command = modifiers & (MODIFIER_BITS.Control | MODIFIER_BITS.Meta) ? EDIT_COMMANDS[key.toLowerCase()] : undefined;
+    await send("Input.dispatchKeyEvent", { ...base, type: "keyDown", ...(typed ? { text: typed } : {}), ...(command ? { commands: [command] } : {}) });
     await send("Input.dispatchKeyEvent", { ...base, type: "keyUp" });
   });
+}
+
+/** Double and right clicks need trusted mouse events: element.click() cannot produce them. */
+async function mouseClick(tabId: number, ref: string, button: "double" | "right"): Promise<ToolResult> {
+  const p = await runInTab(tabId, refPoint, [ref]);
+  if (!p.ok) return { ok: false, error: p.error };
+  await withDebugger(tabId, async (send) => {
+    const at = { x: p.x, y: p.y, button: button === "right" ? "right" : "left" };
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y });
+    for (const clickCount of button === "double" ? [1, 2] : [1]) {
+      await send("Input.dispatchMouseEvent", { ...at, type: "mousePressed", clickCount });
+      await send("Input.dispatchMouseEvent", { ...at, type: "mouseReleased", clickCount });
+    }
+  });
+  return text(button === "double" ? `Doppio click su ${ref}.` : `Click destro su ${ref}.`);
+}
+
+const DRAG_STEPS = 5;
+
+async function drag(tabId: number, from: string, to: string): Promise<ToolResult> {
+  const p = await runInTab(tabId, dragPoints, [from, to]);
+  if (!p.ok) return { ok: false, error: p.error };
+  await withDebugger(tabId, async (send) => {
+    // An HTML5 draggable does not follow synthetic mouse moves: Chrome hands us its data and we drop it.
+    const intercepted = watchEvent<{ data: unknown }>(tabId, "Input.dragIntercepted");
+    try {
+      await send("Input.setInterceptDrags", { enabled: true });
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...p.from });
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", ...p.from, button: "left", clickCount: 1 });
+      for (let i = 1; i <= DRAG_STEPS; i++) {
+        const at = (a: number, b: number) => Math.round(a + ((b - a) * i) / DRAG_STEPS);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at(p.from.x, p.to.x), y: at(p.from.y, p.to.y), button: "left", buttons: 1 });
+      }
+      const dragged = await intercepted.get(200);
+      if (dragged) {
+        for (const type of ["dragEnter", "dragOver", "drop"]) await send("Input.dispatchDragEvent", { type, ...p.to, data: dragged.data });
+      }
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...p.to, button: "left", clickCount: 1 });
+    } finally {
+      intercepted.stop();
+      await send("Input.setInterceptDrags", { enabled: false }).catch(() => {});
+    }
+  });
+  await sleep(300);
+  return text(`Trascinato ${from} su ${to}.`);
+}
+
+/**
+ * Chrome only lets a debugger answer a dialog it saw open: the answer is set before the action that opens it,
+ * on a held session. A dialog already open on a held tab is answered at once.
+ */
+async function setDialogAnswer(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const answer = { accept: args.action === "accept", ...(args.text === undefined ? {} : { promptText: String(args.text) }) };
+  const send = await hold(tabId);
+  answerDialogs(tabId, answer);
+  const verb = answer.accept ? "accettata" : "annullata";
+  try {
+    await within(send("Page.handleJavaScriptDialog", { ...answer }), SCRIPT_TIMEOUT_MS, "La finestra di dialogo non risponde.");
+    return text(`Finestra di dialogo ${verb}.`);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!/no dialog/i.test(msg)) throw e;
+  }
+  return text(`Le prossime finestre di dialogo della pagina saranno ${answer.accept ? "accettate" : "annullate"} fino alla fine della risposta.`);
+}
+
+async function captureElement(tabId: number, ref: string): Promise<ToolResult> {
+  const r = await runInTab(tabId, refRect, [ref]);
+  if (!r.ok) return { ok: false, error: r.error };
+  await sleep(100);
+  const clip = { x: r.x, y: r.y, width: Math.min(r.width, MAX_SHOT_PX), height: Math.min(r.height, MAX_SHOT_PX), scale: 1 };
+  return withDebugger(tabId, async (send) => {
+    const shot = send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 80, captureBeyondViewport: true, clip });
+    const { data } = await within(shot, SCRIPT_TIMEOUT_MS, "Screenshot non riuscito: tempo scaduto.");
+    return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data }] };
+  });
+}
+
+/** Keeps the lines containing `filter`, ignoring case. */
+function matching(lines: string[], filter: unknown): string[] {
+  const needle = String(filter ?? "").toLowerCase();
+  return needle ? lines.filter((l) => l.toLowerCase().includes(needle)) : lines;
 }
 
 /** Types like a real keyboard (trusted input): rich editors (Teams, CKEditor, ProseMirror…) ignore synthetic DOM edits. */
@@ -379,9 +489,14 @@ export async function executeTool(
         return text(`Tab ${tab.id} selezionata (in background): ${tab.title}`);
       }
       case "browser_get_page_text": {
-        const p = await runInTab<PageContext>(await tid(), getPageText);
-        return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}`);
+        const p = await runInTab(await tid(), getPageText, [Number(args.offset ?? 0)]);
+        const more = p.next === undefined ? "" : `\n(${p.total} caratteri in tutto: continua con offset=${p.next})`;
+        return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}${more}`);
       }
+      case "browser_get_links":
+        return text(redactText(await runInTab(await tid(), getLinks, [args.filter ? String(args.filter) : null])));
+      case "browser_get_tables":
+        return text(await runInTab(await tid(), getTables));
       case "browser_read_page":
         return text(await runInTab(await tid(), readPage));
       case "browser_find":
@@ -389,6 +504,7 @@ export async function executeTool(
       case "browser_screenshot": {
         const id = await tid();
         await hideOverlay(true, id);
+        if (args.ref) return await captureElement(id, String(args.ref));
         if (args.area === "full") return await captureFullPage(id);
         const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
@@ -400,13 +516,13 @@ export async function executeTool(
       case "browser_console": {
         const id = await tid();
         await hold(id);
-        return text(redactText(tail(consoleLines(id))) || "Nessun messaggio in console.");
+        return text(redactText(tail(matching(consoleLines(id), args.filter))) || "Nessun messaggio in console.");
       }
       case "browser_network": {
         const id = await tid();
         await hold(id);
         return text(
-          redactText(tail(networkLines(id))) ||
+          redactText(tail(matching(networkLines(id), args.filter))) ||
             "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.",
         );
       }
@@ -425,10 +541,17 @@ export async function executeTool(
       case "browser_click": {
         const id = await tid();
         const before = (await chrome.tabs.get(id)).url;
-        const r = await runInTab(id, clickRef, [String(args.ref)]);
+        const r =
+          args.button === "double" || args.button === "right"
+            ? await mouseClick(id, String(args.ref), args.button)
+            : fromPage(await runInTab(id, clickRef, [String(args.ref)]));
         await sleep(500);
-        return await noteNavigation(id, before, fromPage(r), excluded);
+        return await noteNavigation(id, before, r, excluded);
       }
+      case "browser_drag":
+        return await drag(await tid(), String(args.ref), String(args.toRef));
+      case "browser_dialog":
+        return await setDialogAnswer(await tid(), args);
       case "browser_hover":
         return await hover(await tid(), String(args.ref));
       case "browser_type":
@@ -440,9 +563,10 @@ export async function executeTool(
       case "browser_press_key": {
         const id = await tid();
         const before = (await chrome.tabs.get(id)).url;
-        await pressKey(id, String(args.key));
+        await pressKey(id, String(args.key), args.modifiers);
         await sleep(300);
-        return await noteNavigation(id, before, text(`Tasto ${args.key} premuto.`), excluded);
+        const combo = args.modifiers ? `${args.modifiers}+${args.key}` : String(args.key);
+        return await noteNavigation(id, before, text(`Tasto ${combo} premuto.`), excluded);
       }
       case "browser_scroll":
         return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
