@@ -6,6 +6,15 @@ export type PageResult = { ok: true; text: string } | { ok: false; error: string
 type RefWindow = { __cibSeq?: number; __cibRefs?: Map<string, Element> };
 
 export function readPage(): string {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
   // Passwords, card data and one-time codes: the value is never returned.
   const isSecret = (el: Element): boolean =>
     el instanceof HTMLInputElement &&
@@ -28,7 +37,8 @@ export function readPage(): string {
         .slice(0, 80),
     );
   const isHidden = (el: Element): boolean => {
-    if (el.closest("[hidden],[aria-hidden=true]")) return true;
+    // closest() stops at a shadow root: check the hosts too.
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;
@@ -41,7 +51,7 @@ export function readPage(): string {
     if (aria?.trim()) return aria;
     if (el instanceof HTMLInputElement && BUTTON_INPUTS.includes(el.type)) return el.value;
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-      const byFor = el.id ? Array.from(document.querySelectorAll("label")).find((l) => l.htmlFor === el.id) : undefined;
+      const byFor = el.id ? Array.from((el.getRootNode() as Document).querySelectorAll("label")).find((l) => l.htmlFor === el.id) : undefined;
       const lab = byFor ?? el.closest("label");
       const t = lab ? textOf(lab) : "";
       if (t) return t;
@@ -75,7 +85,7 @@ export function readPage(): string {
   const root = document.body ?? document.documentElement;
   const lines = [`Title: ${q(document.title)}`, `URL: ${location.href}`, ""];
   let count = 0;
-  for (const el of Array.from(root.querySelectorAll(`h1,h2,h3,h4,h5,h6,${INTERACTIVE}`))) {
+  for (const el of deepAll(root, `h1,h2,h3,h4,h5,h6,${INTERACTIVE}`)) {
     if (count >= 500) {
       lines.push("… (troncato)");
       break;
@@ -113,9 +123,26 @@ export function readPage(): string {
 
 /** `next`: where the following call should start, when the page did not fit. */
 export function getPageText(offset = 0): { url: string; title: string; text: string; selection: string; total: number; next?: number } {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
+  // innerText stops at shadow roots: add what each of them shows.
+  const deepText = (from: HTMLElement): string => {
+    const own = (el: Element) => (/^(STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName) ? "" : ((el as HTMLElement).innerText ?? el.textContent ?? ""));
+    const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot ? Array.from(h.shadowRoot.children, own) : []));
+    return [from.innerText || from.textContent || "", ...shadows].filter((t) => t.trim()).join("\n");
+  };
   const MAX = 20000;
   const root = (document.body ?? document.documentElement) as HTMLElement;
-  const raw = (root.innerText || root.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
+  const raw = deepText(root)
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   const marker = "\n… (troncato)";
   const from = Math.max(0, Math.floor(offset) || 0);
   const cut = raw.length - from > MAX;
@@ -131,12 +158,21 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
 }
 
 export function getLinks(filter: string | null): string {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
   const MAX = 200;
   const needle = (filter ?? "").toLowerCase();
   const seen = new Set<string>();
   const lines: string[] = [];
   let more = false;
-  for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))) {
+  for (const a of deepAll(document, "a[href]") as HTMLAnchorElement[]) {
     if (!/^https?:/i.test(a.href)) continue;
     const label = (a.getAttribute("aria-label") || a.textContent || a.title || "").replace(/\s+/g, " ").trim().slice(0, 100);
     const line = `${label || "(senza testo)"} -> ${a.href}`;
@@ -153,10 +189,19 @@ export function getLinks(filter: string | null): string {
 }
 
 export function getTables(): string {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
   const MAX = 20000;
   const cell = (c: Element) => (c.textContent ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|").slice(0, 200);
   const out: string[] = [];
-  const tables = Array.from(document.querySelectorAll("table")).filter((t) => !t.closest("[hidden],[aria-hidden=true]"));
+  const tables = (deepAll(document, "table") as HTMLTableElement[]).filter((t) => !t.closest("[hidden],[aria-hidden=true]"));
   tables.forEach((table, i) => {
     const rows = Array.from(table.rows).map((r) => Array.from(r.cells).map(cell));
     const width = Math.max(0, ...rows.map((r) => r.length));
@@ -208,6 +253,15 @@ export function dragPoints(
 }
 
 export function findElements(query: string): string {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
   const w = window as unknown as RefWindow;
   const refs = (w.__cibRefs ??= new Map());
   const q = (s: unknown) =>
@@ -218,7 +272,8 @@ export function findElements(query: string): string {
         .slice(0, 80),
     );
   const isHidden = (el: Element): boolean => {
-    if (el.closest("[hidden],[aria-hidden=true]")) return true;
+    // closest() stops at a shadow root: check the hosts too.
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;
@@ -229,13 +284,14 @@ export function findElements(query: string): string {
   const root = document.body ?? document.documentElement;
   let matches: Element[] = [];
   try {
-    matches = Array.from(root.querySelectorAll(query)).filter((el) => !isHidden(el));
+    root.querySelector(query); // throws if it is not a selector, even on an empty page
+    matches = deepAll(root, query).filter((el) => !isHidden(el));
   } catch {
     /* not a CSS selector: fall back to text search */
   }
   if (matches.length === 0) {
     const needle = query.toLowerCase();
-    matches = Array.from(root.querySelectorAll("*")).filter(
+    matches = deepAll(root, "*").filter(
       (el) =>
         !["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"].includes(el.tagName) &&
         textOf(el).toLowerCase().includes(needle) &&
@@ -434,8 +490,24 @@ export function refPoint(ref: string): { ok: true; x: number; y: number } | { ok
 
 /** Whether the page shows `text` and/or a visible element matching `selector` (state "gone": shows neither). */
 export function waitCheck(text: string | null, selector: string | null, state: string): { met: boolean; error?: string } {
+  // Elements of the page and of its open shadow roots, in document order.
+  const deepAll = (from: ParentNode, selector: string): Element[] => {
+    const out: Element[] = [];
+    for (const el of Array.from(from.querySelectorAll("*"))) {
+      if (el.matches(selector)) out.push(el);
+      if (el.shadowRoot) out.push(...deepAll(el.shadowRoot, selector));
+    }
+    return out;
+  };
+  // innerText stops at shadow roots: add what each of them shows.
+  const deepText = (from: HTMLElement): string => {
+    const own = (el: Element) => (/^(STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName) ? "" : ((el as HTMLElement).innerText ?? el.textContent ?? ""));
+    const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot ? Array.from(h.shadowRoot.children, own) : []));
+    return [from.innerText || from.textContent || "", ...shadows].filter((t) => t.trim()).join("\n");
+  };
   const isHidden = (el: Element): boolean => {
-    if (el.closest("[hidden],[aria-hidden=true]")) return true;
+    // closest() stops at a shadow root: check the hosts too.
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;
@@ -445,11 +517,12 @@ export function waitCheck(text: string | null, selector: string | null, state: s
   const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   const root = (document.body ?? document.documentElement) as HTMLElement;
   let present = true;
-  if (text) present = norm(root.innerText || root.textContent || "").includes(norm(text));
+  if (text) present = norm(deepText(root)).includes(norm(text));
   if (selector) {
     let els: Element[];
     try {
-      els = Array.from(root.querySelectorAll(selector));
+      root.querySelector(selector);
+      els = deepAll(root, selector);
     } catch {
       return { met: false, error: `Selettore CSS non valido: ${selector}` };
     }

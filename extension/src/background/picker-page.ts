@@ -23,16 +23,21 @@ export function pickElement(hint: string): Promise<PickedElement | null> {
 
     const selectorOf = (el: Element): string => {
       const parts: string[] = [];
-      for (let n: Element | null = el; n && n !== document.documentElement; n = n.parentElement) {
+      let n: Element | null = el;
+      for (; n && n !== document.documentElement; n = n.parentElement) {
         if (n.id) {
           parts.unshift(`#${CSS.escape(n.id)}`);
           break;
         }
         const tag = n.tagName.toLowerCase();
-        const same = n.parentElement ? Array.from(n.parentElement.children).filter((c) => c.tagName === n!.tagName) : [];
+        const current: Element = n;
+        const siblings = current.parentNode ? Array.from((current.parentNode as ParentNode).children) : [];
+        const same = siblings.filter((c) => c.tagName === current.tagName);
         parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(n) + 1})` : tag);
       }
-      return parts.join(" > ");
+      // ">>>" marks the step from a shadow root to its host.
+      const host = (el.getRootNode() as Partial<ShadowRoot>).host;
+      return host ? `${selectorOf(host)} >>> ${parts.join(" > ")}` : parts.join(" > ");
     };
     const describe = (el: Element): PickedElement => {
       // Typed values (passwords, tokens in hidden fields) and scripts stay in the page.
@@ -45,8 +50,10 @@ export function pickElement(hint: string): Promise<PickedElement | null> {
       return { selector: selectorOf(el), text: text.slice(0, 500), html: copy.outerHTML.replace(/\s+/g, " ").slice(0, 1000) };
     };
 
+    // Inside a shadow root e.target is only the host.
+    const targetOf = (e: Event) => (e.composedPath?.()[0] ?? e.target) as Element;
     const move = (e: Event) => {
-      const r = (e.target as Element).getBoundingClientRect();
+      const r = targetOf(e).getBoundingClientRect();
       box.style.display = "block";
       box.style.left = `${r.left - 2}px`;
       box.style.top = `${r.top - 2}px`;
@@ -60,7 +67,7 @@ export function pickElement(hint: string): Promise<PickedElement | null> {
     };
     const click = (e: Event) => {
       swallow(e);
-      finish(describe(e.target as Element));
+      finish(describe(targetOf(e)));
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;

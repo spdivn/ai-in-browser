@@ -266,6 +266,39 @@ async function noteNavigation(tabId: number, before: string | undefined, r: Tool
   return text(`${first}\nLa pagina è cambiata: ${where}. I ref precedenti non valgono più.`);
 }
 
+/** Tabs opened by `openerId` while an action runs. */
+function watchNewTabs(openerId: number): { ids: number[]; stop: () => void } {
+  const ids: number[] = [];
+  const listener = (tab: chrome.tabs.Tab) => {
+    if (tab.openerTabId === openerId && tab.id !== undefined) ids.push(tab.id);
+  };
+  chrome.tabs.onCreated?.addListener(listener);
+  return { ids, stop: () => chrome.tabs.onCreated?.removeListener(listener) };
+}
+
+/** Runs an action, then reports where it led: another page in this tab, or new tabs (which join the group). */
+async function followAction(tabId: number, excluded: (url?: string) => boolean, pause: number, action: () => Promise<ToolResult>): Promise<ToolResult> {
+  const before = (await chrome.tabs.get(tabId)).url;
+  const opened = watchNewTabs(tabId);
+  try {
+    const result = await action();
+    await sleep(pause);
+    const r = await noteNavigation(tabId, before, result, excluded);
+    if (!r.ok || opened.ids.length === 0) return r;
+    const lines = [r.content[0]?.type === "text" ? r.content[0].text : ""];
+    for (const id of opened.ids) {
+      await joinGroup(id);
+      await waitForLoad(id, true, 5000);
+      const tab = await chrome.tabs.get(id).catch(() => undefined);
+      if (tab)
+        lines.push(`Si è aperta la tab ${id}: ${excluded(tab.url) ? "(sito escluso)" : `${tab.title} (${tab.url})`}. Usa browser_tab_select per lavorarci.`);
+    }
+    return text(lines.join("\n"));
+  } finally {
+    opened.stop();
+  }
+}
+
 async function hover(tabId: number, ref: string): Promise<ToolResult> {
   const p = await runInTab(tabId, refPoint, [ref]);
   if (!p.ok) return { ok: false, error: p.error };
@@ -547,13 +580,11 @@ export async function executeTool(
       }
       case "browser_click": {
         const id = await tid();
-        const before = (await chrome.tabs.get(id)).url;
-        const r =
+        return await followAction(id, excluded, 500, async () =>
           args.button === "double" || args.button === "right"
             ? await mouseClick(id, String(args.ref), args.button)
-            : fromPage(await runInTab(id, clickRef, [String(args.ref)]));
-        await sleep(500);
-        return await noteNavigation(id, before, r, excluded);
+            : fromPage(await runInTab(id, clickRef, [String(args.ref)])),
+        );
       }
       case "browser_drag":
         return await drag(await tid(), String(args.ref), String(args.toRef));
@@ -569,11 +600,10 @@ export async function executeTool(
         return await waitFor(await tid(), args);
       case "browser_press_key": {
         const id = await tid();
-        const before = (await chrome.tabs.get(id)).url;
-        await pressKey(id, String(args.key), args.modifiers);
-        await sleep(300);
-        const combo = args.modifiers ? `${args.modifiers}+${args.key}` : String(args.key);
-        return await noteNavigation(id, before, text(`Tasto ${combo} premuto.`), excluded);
+        return await followAction(id, excluded, 300, async () => {
+          await pressKey(id, String(args.key), args.modifiers);
+          return text(`Tasto ${args.modifiers ? `${args.modifiers}+${args.key}` : args.key} premuto.`);
+        });
       }
       case "browser_scroll":
         return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : null]));
