@@ -23,6 +23,10 @@
         <path d="M12 19V5M5 12l7-7 7 7" />
       </symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></symbol>
+      <symbol id="i-pick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M4 15v4a1 1 0 0 0 1 1h4" />
+        <path d="m12 12 9 3.5-4 1.5-1.5 4z" />
+      </symbol>
       <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="4" width="18" height="16" rx="2.5" />
         <circle cx="9" cy="10" r="1.8" />
@@ -202,6 +206,47 @@
         <button type="submit" data-i18n="save">Salva</button>
       </form>
       <ul id="prompt-list" class="allowlist"></ul>
+      <label class="field"
+        ><span data-i18n="instructions">Istruzioni sempre valide</span>
+        <textarea
+          id="instructions"
+          rows="2"
+          maxlength="4000"
+          placeholder="es. Rispondi sempre in italiano"
+          data-i18n-placeholder="instructions.placeholder"
+        ></textarea>
+      </label>
+      <div class="field" data-i18n="instructions.sites">Istruzioni per sito</div>
+      <form id="site-form" class="allow-form prompt-form">
+        <input
+          id="site-host"
+          placeholder="es. jira.example.com"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Sito"
+          data-i18n-placeholder="allowlist.placeholder"
+          data-i18n-aria="instructions.host"
+        />
+        <textarea
+          id="site-text"
+          rows="2"
+          maxlength="4000"
+          placeholder="Istruzioni per questo sito"
+          aria-label="Istruzioni per questo sito"
+          data-i18n-placeholder="instructions.text"
+          data-i18n-aria="instructions.text"
+        ></textarea>
+        <button type="submit" data-i18n="save">Salva</button>
+      </form>
+      <ul id="site-list" class="allowlist"></ul>
+      <div class="field log-head">
+        <span data-i18n="backup">Impostazioni salvate su file</span>
+        <span>
+          <button id="settings-export" type="button" data-i18n="backup.export">Esporta</button>
+          <button id="settings-import" type="button" data-i18n="backup.import">Importa</button>
+        </span>
+        <input id="settings-file" type="file" accept="application/json,.json" hidden />
+      </div>
       <div class="field" data-i18n="appearance">Aspetto</div>
       <label class="field inline"
         ><span data-i18n="scheme">Modalità</span>
@@ -314,6 +359,7 @@
       <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
       <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
       <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Comandi e prompt salvati" data-i18n-aria="menu.aria"></ul>
+      <ul id="mentions" class="mentions" hidden aria-label="Schede allegate" data-i18n-aria="mention.attached"></ul>
       <textarea
         id="input"
         rows="1"
@@ -337,6 +383,18 @@
           data-i18n-aria="image.add"
         >
           <svg><use href="#i-image" /></svg>
+        </button>
+        <button
+          type="button"
+          id="pick"
+          class="toggle"
+          aria-pressed="false"
+          title="Seleziona un elemento della pagina"
+          aria-label="Seleziona un elemento della pagina"
+          data-i18n-title="pick"
+          data-i18n-aria="pick"
+        >
+          <svg><use href="#i-pick" /></svg>
         </button>
         <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden />
         <span class="hint" data-i18n="hint">Invio per inviare · Shift+Invio a capo</span>

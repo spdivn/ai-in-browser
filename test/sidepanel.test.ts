@@ -369,6 +369,31 @@ describe("side panel connection", () => {
     });
   });
 
+  const promptTexts = () => (sentOfType("prompt")[0] as { msg: { blocks: { text?: string }[] } }).msg.blocks.map((b) => b.text ?? "");
+
+  it("runs a context menu action, keeping a draft instead of sending over it", async () => {
+    last().emit({ type: "composer.run", prompt: "Spiega.", quote: "riga" });
+    await vi.waitFor(() => expect(sentOfType("prompt")).toHaveLength(1));
+    expect(promptTexts()[0]).toBe("> riga\n\nSpiega.");
+
+    el<HTMLTextAreaElement>("input").value = "bozza";
+    last().emit({ type: "composer.run", prompt: "Riassumi", tab: { id: 7, title: "Doc" } });
+    expect(sentOfType("prompt")).toHaveLength(1);
+    expect(el<HTMLTextAreaElement>("input").value).toBe("Riassumi\n\nbozza");
+    expect(el("mentions").textContent).toContain("@Doc");
+  });
+
+  it("imports settings only after confirmation", async () => {
+    const file = new File([JSON.stringify({ app: "copilot-in-browser", allowlist: ["ok.it"] })], "s.json");
+    const input = el<HTMLInputElement>("settings-file");
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(el("requests").textContent).toContain("ok.it"));
+    expect(chrome.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ perm: expect.anything() }));
+    el("requests").querySelector("button")!.click();
+    expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ perm: expect.objectContaining({ mode: "ask", allowlist: ["ok.it"] }) }));
+  });
+
   it("moves the robot through its states during a turn", () => {
     const bot = () => document.body.dataset.bot;
     const chunk = (text: string) => ({

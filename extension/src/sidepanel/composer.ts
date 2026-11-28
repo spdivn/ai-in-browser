@@ -17,3 +17,9 @@ export function quote(text: string): string {
     .map((line) => (line ? `> ${line}` : ">"))
     .join("\n");
 }
+
+/** The `@word` being typed right before the caret: it picks a tab to attach. */
+export function mentionAt(value: string, caret: number): { start: number; query: string } | undefined {
+  const m = /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
+  return m ? { start: m.index + m[1]!.length, query: m[2]! } : undefined;
+}

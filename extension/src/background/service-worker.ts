@@ -13,7 +13,7 @@ import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
 import { markUntrusted } from "./untrusted";
-import { executeTool, getPageContext, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
+import { executeTool, getPageContext, pickOnActiveTab, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 2000;
@@ -43,8 +43,15 @@ const hubBackoff = new Backoff();
 let hubRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
 const SELECTION_MENU = "ask-selection";
-/** A selection sent from the context menu before any panel was connected to receive it. */
-let pendingQuote: string | undefined;
+/** What a context menu action sent before any panel was connected to receive it. */
+let pendingFromMenu: SwToPanel | undefined;
+const MENUS = [
+  { id: SELECTION_MENU, title: "menu.askSelection", contexts: ["selection"] },
+  { id: "explain-selection", title: "menu.explain", contexts: ["selection"] },
+  { id: "translate-selection", title: "menu.translate", contexts: ["selection"] },
+  { id: "summarize-page", title: "menu.summarize", contexts: ["page"] },
+  { id: "ask-link", title: "menu.askLink", contexts: ["link"] },
+] as const;
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
@@ -57,7 +64,7 @@ const permReady = chrome.storage.local
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.lang) {
     setLang(resolveLang(changes.lang.newValue));
-    chrome.contextMenus?.update(SELECTION_MENU, { title: t("menu.askSelection") }, () => void chrome.runtime.lastError);
+    for (const m of MENUS) chrome.contextMenus?.update(m.id, { title: t(m.title) }, () => void chrome.runtime.lastError);
   }
   if (changes.perm?.newValue) {
     const next = changes.perm.newValue as PermissionState;
@@ -360,9 +367,9 @@ chrome.runtime.onConnect.addListener((port) => {
   if (lastCommands) port.postMessage({ type: "hub", msg: lastCommands } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
-  if (pendingQuote) {
-    port.postMessage({ type: "composer.insert", text: pendingQuote } satisfies SwToPanel);
-    pendingQuote = undefined;
+  if (pendingFromMenu) {
+    port.postMessage(pendingFromMenu);
+    pendingFromMenu = undefined;
   }
   port.onDisconnect.addListener(() => panels.delete(port));
   port.onMessage.addListener((m: PanelToSw) => void onPanelMessage(port, m));
@@ -409,6 +416,15 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
     case "chat.title":
       updateChats((list, id) => renameChat(list, id, m.title));
       break;
+    case "pick":
+      try {
+        await permReady;
+        const element = await pickOnActiveTab((url) => isExcluded(permState, url), t("pick.hint"));
+        port.postMessage({ type: "pick.result", element } satisfies SwToPanel);
+      } catch (e) {
+        port.postMessage({ type: "pick.result", error: errorText(e) } satisfies SwToPanel);
+      }
+      break;
     case "page.context":
       try {
         await permReady;
@@ -427,15 +443,39 @@ chrome.notifications.onClicked.addListener((id) => void chrome.notifications.cle
 chrome.runtime.onStartup.addListener(connectHub);
 chrome.runtime.onInstalled.addListener(() => {
   connectHub();
-  void permReady.then(() =>
-    chrome.contextMenus.create({ id: SELECTION_MENU, title: t("menu.askSelection"), contexts: ["selection"] }, () => void chrome.runtime.lastError),
-  );
+  void permReady.then(() => {
+    for (const m of MENUS) chrome.contextMenus.create({ id: m.id, title: t(m.title), contexts: [...m.contexts] }, () => void chrome.runtime.lastError);
+  });
 });
+
+/** The panel message for a context menu click. */
+function menuMessage(info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab | undefined): SwToPanel | undefined {
+  if (isExcluded(permState, info.pageUrl) || isExcluded(permState, info.linkUrl)) return { type: "notice", text: t("menu.excluded") };
+  const quote = info.selectionText;
+  switch (info.menuItemId) {
+    case SELECTION_MENU:
+      return quote ? { type: "composer.insert", text: quote } : undefined;
+    case "explain-selection":
+      return quote ? { type: "composer.run", prompt: t("menu.explain.prompt"), quote } : undefined;
+    case "translate-selection":
+      return quote ? { type: "composer.run", prompt: t("menu.translate.prompt"), quote } : undefined;
+    case "summarize-page":
+      return tab?.id === undefined ? undefined : { type: "composer.run", prompt: t("chip.summary.prompt"), tab: { id: tab.id, title: tab.title ?? "" } };
+    case "ask-link":
+      return info.linkUrl ? { type: "composer.insert", text: info.linkUrl } : undefined;
+    default:
+      return undefined;
+  }
+}
+
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== SELECTION_MENU || !info.selectionText) return;
   // open() must run within the click's user gesture, before any await.
   if (tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-  if (panels.size > 0) broadcast({ type: "composer.insert", text: info.selectionText });
-  else pendingQuote = info.selectionText;
+  void permReady.then(() => {
+    const message = menuMessage(info, tab);
+    if (!message) return;
+    if (panels.size > 0) broadcast(message);
+    else pendingFromMenu = message;
+  });
 });
 connectHub();

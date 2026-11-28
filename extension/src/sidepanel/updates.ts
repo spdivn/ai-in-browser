@@ -13,8 +13,13 @@ const TITLE_REQUESTS: Record<Lang, string> = {
   it: `${TITLE_MARKER} inizia la risposta con <title>titolo di 2-5 parole per questa chat, nella lingua dell'utente</title> e poi rispondi normalmente.]`,
   en: `${TITLE_MARKER_EN} start your answer with <title>a 2-5 word title for this chat, in the user's language</title> and then answer normally.]`,
 };
+/** Starts the user's custom instructions, sent once per session; hidden like the page. */
+export const INSTRUCTIONS_MARKER = "[Istruzioni dell'utente per questa chat:";
+const INSTRUCTIONS_MARKER_EN = "[The user's instructions for this chat:";
+export const instructionsBlock = (text: string): string => `${getLang() === "en" ? INSTRUCTIONS_MARKER_EN : INSTRUCTIONS_MARKER}\n${text}]`;
+
 /** Both languages: a chat may be resumed after switching language. */
-const MARKERS = [PAGE_MARKER, PAGE_MARKER_EN, TITLE_MARKER, TITLE_MARKER_EN];
+const MARKERS = [PAGE_MARKER, PAGE_MARKER_EN, TITLE_MARKER, TITLE_MARKER_EN, INSTRUCTIONS_MARKER, INSTRUCTIONS_MARKER_EN];
 
 export const pageMarker = (): string => (getLang() === "en" ? PAGE_MARKER_EN : PAGE_MARKER);
 export const titleRequest = (): string => TITLE_REQUESTS[getLang()];

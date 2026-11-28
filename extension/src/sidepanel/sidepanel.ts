@@ -1,14 +1,16 @@
 import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
-import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Mode, type PermissionState } from "../background/permissions";
+import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
-import { pushHistory, quote } from "./composer";
-import { expandSlash, isValidName, savePrompt, type SavedPrompt } from "./saved-prompts";
-import { isCopilotCommand, menuEntries, type MenuEntry } from "./command-menu";
+import { mentionAt, pushHistory, quote } from "./composer";
+import { NO_INSTRUCTIONS, dueInstructions, saveSiteInstruction, type Instructions } from "./instructions";
+import { exportBackup, mergeBackup, parseBackup, type Backup } from "./settings-io";
+import { expandSlash, fillVariables, isValidName, needsPage, savePrompt, type SavedPrompt } from "./saved-prompts";
+import { isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import type { ActivityEntry } from "../background/activity-log";
 import { overlayView } from "../background/overlay-labels";
-import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
+import { describeUpdate, instructionsBlock, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, searchChats, togglePin, type ChatEntry } from "../chats";
 import { download, fileName } from "./download";
 import { transcript } from "./transcript";
@@ -44,6 +46,20 @@ const chatListEl = $("chat-list");
 const chatSearchEl = $<HTMLInputElement>("chat-search");
 /** The chat whose title is being edited in the list. */
 let renaming: string | undefined;
+const MAX_MENTIONS = 5;
+/** Tabs whose content goes with the next prompt, picked with `@`. */
+let mentions: { id: number; title: string }[] = [];
+let instructions: Instructions = NO_INSTRUCTIONS;
+/** Instructions already sent in this session. */
+let sentInstructions = new Set<string>();
+/** A context menu action waiting for Copilot to be ready. */
+let pendingRun: Extract<SwToPanel, { type: "composer.run" }> | undefined;
+const mentionsEl = $("mentions");
+const pickEl = $<HTMLButtonElement>("pick");
+const instructionsEl = $<HTMLTextAreaElement>("instructions");
+const siteListEl = $("site-list");
+const siteHostEl = $<HTMLInputElement>("site-host");
+const siteTextEl = $<HTMLTextAreaElement>("site-text");
 /** The blocks of the last prompt sent from this panel, for "regenerate". */
 let lastBlocks: PromptBlock[] | undefined;
 const activityErrorsEl = $<HTMLInputElement>("activity-errors");
@@ -130,8 +146,10 @@ let recall = -1;
 let draft = "";
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "activityLog"])
+  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "activityLog", "instructions"])
   .then((r) => {
+    instructions = (r.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
+    renderInstructions();
     savedPrompts = (r.savedPrompts as SavedPrompt[] | undefined) ?? [];
     renderPrompts();
     activityLog = (r.activityLog as ActivityEntry[] | undefined) ?? [];
@@ -372,6 +390,8 @@ function applyLang(lang: Lang): void {
   setTheme(theme);
   renderChats();
   renderAllowlist();
+  renderInstructions();
+  renderMentions();
   renderCopilotStatus();
   renderHostWarning();
   for (const el of document.querySelectorAll<HTMLElement>("[data-label-key]")) {
@@ -399,6 +419,7 @@ function clearTranscript(): void {
   chatEl.classList.remove("has-messages");
   toolEls.clear();
   lastBlocks = undefined;
+  sentInstructions = new Set();
   endAgent();
   setBusy(false);
 }
@@ -631,7 +652,7 @@ function renderSlash(reset = true): void {
       li.dataset.kind = entry.kind;
       const name = document.createElement("span");
       name.className = "cmd-name";
-      name.textContent = `/${entry.name}`;
+      name.textContent = `${entry.kind === "tab" ? "@" : "/"}${entry.name}`;
       li.append(name);
       if (entry.hint) {
         const hint = document.createElement("span");
@@ -658,7 +679,64 @@ function renderSlash(reset = true): void {
   slashListEl.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
 }
 
+function renderMentions(): void {
+  mentionsEl.hidden = mentions.length === 0;
+  mentionsEl.replaceChildren(
+    ...mentions.map((m) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = `@${m.title}`;
+      const rm = chatButton("mention-del", "✕", t("remove.named", { name: m.title }), () => {
+        mentions = mentions.filter((x) => x !== m);
+        renderMentions();
+        inputEl.focus();
+      });
+      li.append(name, rm);
+      return li;
+    }),
+  );
+}
+
+function addMention(id: number, title: string): void {
+  if (mentions.some((m) => m.id === id)) return;
+  if (mentions.length >= MAX_MENTIONS) {
+    add("msg notice error", t("mention.max", { n: MAX_MENTIONS }));
+    return;
+  }
+  mentions = [...mentions, { id, title }];
+  renderMentions();
+}
+
+/** Lists the open tabs while an `@word` is being typed. */
+async function renderTabMenu(): Promise<void> {
+  const at = mentionAt(inputEl.value, inputEl.selectionStart);
+  if (!at || menuDismissed || !chrome.tabs) return;
+  const typed = inputEl.value;
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  // The input moved on while the tabs were being listed.
+  if (inputEl.value !== typed) return;
+  menu = tabEntries(
+    tabs.filter((tab) => !isExcluded(perm, tab.url)),
+    at.query,
+  );
+  menuIndex = 0;
+  renderSlash(false);
+}
+
 function completeSlash(entry: MenuEntry): void {
+  if (entry.kind === "tab") {
+    const caret = inputEl.selectionStart;
+    const at = mentionAt(inputEl.value, caret);
+    if (at) {
+      inputEl.value = inputEl.value.slice(0, at.start) + inputEl.value.slice(caret);
+      inputEl.setSelectionRange(at.start, at.start);
+    }
+    addMention(entry.tabId!, entry.name);
+    inputEl.focus();
+    menu = [];
+    renderSlash(false);
+    return;
+  }
   inputEl.value = `/${entry.name} `;
   inputEl.focus();
   inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
@@ -681,7 +759,7 @@ function menuKey(e: KeyboardEvent): boolean {
   if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey) {
     const entry = menu[menuIndex]!;
     // A complete name sends on Enter; otherwise Enter and Tab complete it.
-    if (e.key === "Enter" && inputEl.value === `/${entry.name}`) return false;
+    if (e.key === "Enter" && entry.kind !== "tab" && inputEl.value === `/${entry.name}`) return false;
     completeSlash(entry);
     return true;
   }
@@ -831,6 +909,7 @@ function onHub(msg: HubToExt): void {
       // The service worker drops its history on session.start: mirror that in every open panel.
       if (msg.copilot === "starting") clearTranscript();
       recover(msg.copilot);
+      if (ready && pendingRun) runFromMenu(pendingRun);
       if (!ready) setBusy(false);
       if (msg.copilot === "error" || msg.copilot === "exited") setBot("sad");
       else if (botState() === "sad") setBot("idle");
@@ -941,6 +1020,7 @@ function onDisconnect(p: chrome.runtime.Port): void {
   if (p !== port || !portAlive) return;
   portAlive = false;
   ready = false;
+  pickEl.setAttribute("aria-pressed", "false");
   resolvePageContext({ error: t("page.lost") });
   // The new service worker replays its own history and pending requests on connect.
   clearTranscript();
@@ -1030,54 +1110,187 @@ function onMessage(m: SwToPanel): void {
     case "composer.insert":
       insertQuote(m.text);
       break;
+    case "composer.run":
+      runFromMenu(m);
+      break;
+    case "notice":
+      add("msg notice", m.text);
+      break;
+    case "pick.result":
+      pickEl.setAttribute("aria-pressed", "false");
+      if (m.element) onPicked(m.element);
+      else if (m.error) add("msg notice error", t("error", { message: m.error }));
+      break;
   }
 }
 
-function requestPageContext(): Promise<{ context?: PageContext; error?: string }> {
+function requestPageContext(tabId?: number): Promise<{ context?: PageContext; error?: string }> {
   return new Promise((resolve) => {
     pageContextResolver = resolve;
-    post({ type: "page.context" });
+    post(tabId === undefined ? { type: "page.context" } : { type: "page.context", tabId });
   });
+}
+
+/** Inline text: a resource block becomes a temp file that Copilot would read with shell tools. */
+const pageBlock = (page: PageContext): PromptBlock => ({
+  type: "text",
+  text: `${pageMarker()}\n${t("page.title")}: ${page.title}\nURL: ${page.url}\n\n${page.text}`,
+});
+
+/** Fills {{url}}, {{title}}, {{selection}} and {{date}}; undefined (with a notice) if the page cannot be read. */
+async function withVariables(text: string): Promise<string | undefined> {
+  const values: Record<string, string> = { date: new Date().toLocaleDateString(getLang()) };
+  if (needsPage(text)) {
+    const r = await requestPageContext();
+    if (!r.context) {
+      add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
+      return undefined;
+    }
+    Object.assign(values, { url: r.context.url, title: r.context.title, selection: r.context.selection ?? "" });
+  }
+  return fillVariables(text, values);
+}
+
+/** The custom instructions this prompt still has to carry, for the site the user is looking at. */
+async function instructionsToSend(): Promise<{ text: string; keys: string[] } | undefined> {
+  if (!instructions.global.trim() && instructions.sites.length === 0) return undefined;
+  const [tab] = (await chrome.tabs?.query({ active: true, lastFocusedWindow: true }).catch(() => [])) ?? [];
+  return dueInstructions(instructions, hostOf(tab?.url), sentInstructions);
 }
 
 async function submit(): Promise<void> {
   const typed = inputEl.value.trim();
   const command = isCopilotCommand(typed, savedPrompts, copilotCommands);
-  const text = command ? typed : expandSlash(typed, savedPrompts);
+  const expanded = command ? typed : expandSlash(typed, savedPrompts);
   // A Copilot command goes alone: no images, page or title request, which would turn it into a normal prompt.
   const images = command ? [] : pendingImages;
-  if ((!text && images.length === 0) || !ready || busy || submitting) return;
+  const tabs = command ? [] : mentions;
+  if ((!expanded && images.length === 0 && tabs.length === 0) || !ready || busy || submitting) return;
   submitting = true;
   refreshComposer();
   try {
+    // Only saved prompts have variables: braces the user types stay as typed.
+    const text = expanded === typed ? typed : await withVariables(expanded);
+    if (text === undefined) return;
     // The user's words (if any) come first: the service worker shows the first block as the prompt.
-    const blocks: PromptBlock[] = text ? [{ type: "text", text }] : [];
+    const first = text || (images.length ? "" : t("mention.prompt"));
+    const blocks: PromptBlock[] = first ? [{ type: "text", text: first }] : [];
     for (const img of images) blocks.push({ type: "image", ...img });
     if (attachEl.checked && !command) {
       const r = await requestPageContext();
-      if (r.context) {
-        // Inline text: a resource block becomes a temp file that Copilot would read with shell tools.
-        blocks.push({ type: "text", text: `${pageMarker()}\n${t("page.title")}: ${r.context.title}\nURL: ${r.context.url}\n\n${r.context.text}` });
-      } else {
-        add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
-      }
+      if (r.context) blocks.push(pageBlock(r.context));
+      else add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
     }
+    for (const tab of tabs) {
+      const r = await requestPageContext(tab.id);
+      if (r.context) blocks.push(pageBlock(r.context));
+      else add("msg notice error", t("page.attachFailed", { error: `${tab.title}: ${String(r.error)}` }));
+    }
+    const due = command ? undefined : await instructionsToSend();
+    if (due) blocks.push({ type: "text", text: instructionsBlock(due.text) });
     // Until the model names the chat, ask it for a title (hidden from the answer by splitTitle).
     if (!command && !chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: titleRequest() });
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
       lastBlocks = blocks;
+      for (const key of due?.keys ?? []) sentInstructions.add(key);
       if (typed) rememberPrompt(typed);
       inputEl.value = "";
       renderSlash();
       pendingImages = pendingImages.filter((p) => !images.includes(p));
       renderThumbs();
+      mentions = mentions.filter((m) => !tabs.includes(m));
+      renderMentions();
     }
   } finally {
     submitting = false;
     refreshComposer();
   }
+}
+
+/** Sends a context menu action, or leaves it in the composer if the user is already writing there. */
+function runFromMenu(m: Extract<SwToPanel, { type: "composer.run" }>): void {
+  if (!ready) {
+    pendingRun = m;
+    return;
+  }
+  pendingRun = undefined;
+  const text = m.quote ? `${quote(m.quote)}\n\n${m.prompt}` : m.prompt;
+  if (m.tab) addMention(m.tab.id, m.tab.title);
+  const draftInProgress = inputEl.value.trim() !== "";
+  inputEl.value = draftInProgress ? `${text}\n\n${inputEl.value}` : text;
+  recall = -1;
+  inputEl.focus();
+  if (!draftInProgress && !busy) composerEl.requestSubmit();
+}
+
+function onPicked(element: { selector: string; text: string; html: string }): void {
+  insertQuote([t("pick.quote"), `${t("pick.selector")}: ${element.selector}`, `${t("pick.text")}: ${element.text}`, `HTML: ${element.html}`].join("\n"));
+}
+
+function storeInstructions(next: Instructions): void {
+  instructions = next;
+  renderInstructions();
+  void chrome.storage.local.set({ instructions }).catch(() => {});
+}
+
+function renderInstructions(): void {
+  if (document.activeElement !== instructionsEl) instructionsEl.value = instructions.global;
+  siteListEl.replaceChildren(
+    ...instructions.sites.map((site) => {
+      const li = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = site.host;
+      const text = document.createElement("span");
+      text.className = "prompt-text";
+      text.textContent = site.text;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = t("remove");
+      rm.setAttribute("aria-label", t("remove.named", { name: site.host }));
+      rm.onclick = () => storeInstructions({ ...instructions, sites: instructions.sites.filter((s) => s !== site) });
+      li.append(name, text, rm);
+      return li;
+    }),
+  );
+}
+
+const currentBackup = (): Backup => ({
+  savedPrompts,
+  instructions,
+  allowlist: perm.allowlist,
+  blocklist: perm.blocklist ?? [],
+  theme,
+  lang: getLang(),
+});
+
+/** Nothing is applied before the user confirms what the file adds (it can allow sites). */
+async function importSettings(file: File): Promise<void> {
+  const backup = parseBackup(await file.text());
+  (document.getElementById("settings") as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  if (!backup) {
+    add("msg notice error", t("backup.invalid"));
+    return;
+  }
+  const summary = t("backup.confirm", {
+    prompts: backup.savedPrompts.length,
+    sites: backup.instructions.sites.length,
+    allowed: backup.allowlist.join(", ") || "—",
+    excluded: backup.blocklist.join(", ") || "—",
+    global: backup.instructions.global || "—",
+  });
+  removeCard("import");
+  addCard("import", summary, [
+    {
+      label: t("backup.import"),
+      onClick: () => {
+        const merged = mergeBackup({ savedPrompts, instructions, perm }, backup);
+        void chrome.storage.local.set({ ...merged, ...(backup.theme ? { theme: backup.theme } : {}), ...(backup.lang ? { lang: backup.lang } : {}) });
+      },
+    },
+    { label: t("cancel"), onClick: () => {} },
+  ]);
 }
 
 /** The two site lists of the settings: allowed in Auto mode, and excluded from every tool. */
@@ -1108,6 +1321,7 @@ function renderAllowlist(): void {
 inputEl.addEventListener("input", () => {
   menuDismissed = false;
   renderSlash();
+  void renderTabMenu();
 });
 promptFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1127,6 +1341,31 @@ $("activity-clear").onclick = () => {
   void chrome.storage.local.set({ activityLog: [] }).catch(() => {});
 };
 chatSearchEl.oninput = () => renderChats();
+pickEl.onclick = () => {
+  pickEl.setAttribute("aria-pressed", "true");
+  post({ type: "pick" });
+};
+instructionsEl.onchange = () => storeInstructions({ ...instructions, global: instructionsEl.value.trim() });
+$<HTMLFormElement>("site-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const raw = siteHostEl.value.trim();
+  const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
+  const text = siteTextEl.value.trim();
+  const valid = !!host && host.includes(".") && !/\s/.test(raw);
+  siteHostEl.setAttribute("aria-invalid", String(!valid));
+  if (!valid || !text) return;
+  storeInstructions(saveSiteInstruction(instructions, host, text));
+  siteHostEl.value = "";
+  siteTextEl.value = "";
+});
+const settingsFileEl = $<HTMLInputElement>("settings-file");
+$("settings-export").onclick = () => download("copilot-settings.json", exportBackup(currentBackup()), "application/json");
+$("settings-import").onclick = () => settingsFileEl.click();
+settingsFileEl.onchange = () => {
+  const [file] = settingsFileEl.files ?? [];
+  settingsFileEl.value = "";
+  if (file) void importSettings(file);
+};
 $("chat-export").onclick = () => {
   const title = chatTitleEl.textContent || "Copilot";
   download(fileName(title, "md"), transcript(messagesEl, title, t("export.you")), "text/markdown");
@@ -1252,6 +1491,10 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.chats) {
     chats = (changes.chats.newValue as ChatEntry[] | undefined) ?? [];
     renderChats();
+  }
+  if (changes.instructions) {
+    instructions = (changes.instructions.newValue as Instructions | undefined) ?? NO_INSTRUCTIONS;
+    renderInstructions();
   }
   if (changes.savedPrompts) {
     savedPrompts = (changes.savedPrompts.newValue as SavedPrompt[] | undefined) ?? [];

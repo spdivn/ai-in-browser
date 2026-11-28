@@ -21,3 +21,13 @@ export function expandSlash(input: string, list: readonly SavedPrompt[]): string
   const rest = m[2]?.trim();
   return rest ? `${saved.text}\n\n${rest}` : saved.text;
 }
+
+const PAGE_VARIABLE = /\{\{(url|title|selection)\}\}/;
+
+/** Whether the text needs the page: {{url}}, {{title}} or {{selection}}. */
+export const needsPage = (text: string) => PAGE_VARIABLE.test(text);
+
+/** Replaces {{url}}, {{title}}, {{selection}} and {{date}}; other braces stay as written. */
+export function fillVariables(text: string, values: Record<string, string>): string {
+  return text.replace(/\{\{(url|title|selection|date)\}\}/g, (whole, name: string) => values[name] ?? whole);
+}

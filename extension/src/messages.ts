@@ -1,3 +1,4 @@
+import type { PickedElement } from "./background/picker-page";
 import type { ExtToHub, HubToExt, ImageData, PermissionOption } from "../../shared/protocol";
 
 export interface PageContext {
@@ -22,7 +23,11 @@ export type SwToPanel =
   | { type: "request.resolved"; id: string }
   | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
   | { type: "page.context.result"; context?: PageContext; error?: string }
-  | { type: "composer.insert"; text: string };
+  | { type: "composer.insert"; text: string }
+  /** A context menu action: send `prompt` (with the quoted text and the tab's content) as soon as possible. */
+  | { type: "composer.run"; prompt: string; quote?: string; tab?: { id: number; title: string } }
+  | { type: "notice"; text: string }
+  | { type: "pick.result"; element?: PickedElement; error?: string };
 
 export type PanelToSw =
   | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
@@ -30,6 +35,8 @@ export type PanelToSw =
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
   /** Of the target tab, or of `tabId`. */
   | { type: "page.context"; tabId?: number }
+  /** Let the user pick an element on the active tab. */
+  | { type: "pick" }
   | { type: "chat.title"; title: string }
   | { type: "hub.retry" }
   /** The panel's reduced-motion preference: the toolbar icon only animates without it. */

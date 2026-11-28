@@ -2,7 +2,9 @@ import type { CommandInfo } from "../../../shared/commands";
 import type { SavedPrompt } from "./saved-prompts";
 
 export interface MenuEntry {
-  kind: "saved" | "command";
+  kind: "saved" | "command" | "tab";
+  /** For "tab": the tab to attach. */
+  tabId?: number;
   name: string;
   detail: string;
   hint?: string;
@@ -45,4 +47,15 @@ export function menuEntries(input: string, saved: readonly SavedPrompt[], comman
 export function isCopilotCommand(text: string, saved: readonly SavedPrompt[], commands: readonly CommandInfo[]): boolean {
   const name = LEADING.exec(text)?.[1];
   return !!name && !saved.some((p) => p.name === name) && commands.some((c) => c.name === name);
+}
+
+export const MAX_TAB_ENTRIES = 8;
+
+/** Open web tabs matching what follows `@`, by title or address. */
+export function tabEntries(tabs: readonly { id?: number; title?: string; url?: string }[], query: string): MenuEntry[] {
+  const q = query.toLowerCase();
+  return tabs
+    .filter((t) => t.id !== undefined && /^https?:/i.test(t.url ?? "") && `${t.title} ${t.url}`.toLowerCase().includes(q))
+    .slice(0, MAX_TAB_ENTRIES)
+    .map((t) => ({ kind: "tab", tabId: t.id!, name: t.title || t.url!, detail: t.url! }));
 }

@@ -5,6 +5,7 @@ import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewpo
 import { hideOverlay } from "./overlay";
 import { EXCLUDED_REASON } from "./permissions";
 import { redactText } from "./redact";
+import { pickElement, type PickedElement } from "./picker-page";
 import {
   clickRef,
   dragPoints,
@@ -592,4 +593,15 @@ export async function executeTool(
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** The element the user clicks on the active tab, or undefined if they gave up. */
+export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint: string): Promise<PickedElement | undefined> {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error("Nessuna tab attiva.");
+  if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
+  // No time limit here: the user takes their time, and the script gives up by itself.
+  const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElement, args: [hint] });
+  const element = res?.result as PickedElement | null | undefined;
+  return element ? { selector: element.selector, text: redactText(element.text), html: redactText(element.html) } : undefined;
 }
