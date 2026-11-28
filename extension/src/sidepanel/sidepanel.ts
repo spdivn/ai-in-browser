@@ -3,12 +3,14 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Mode,
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { pushHistory, quote } from "./composer";
+import { expandSlash, isValidName, matchSlash, savePrompt, type SavedPrompt } from "./saved-prompts";
+import type { ActivityEntry } from "../background/activity-log";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, type ChatEntry } from "../chats";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
-import { localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
+import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,12 +101,18 @@ const cards = new Map<string, HTMLElement>();
 
 /** Sent prompts recalled with ↑/↓; `recall` is -1 while editing the draft. */
 let promptHistory: string[] = [];
+let savedPrompts: SavedPrompt[] = [];
+let activityLog: ActivityEntry[] = [];
 let recall = -1;
 let draft = "";
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory"])
+  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "activityLog"])
   .then((r) => {
+    savedPrompts = (r.savedPrompts as SavedPrompt[] | undefined) ?? [];
+    renderPrompts();
+    activityLog = (r.activityLog as ActivityEntry[] | undefined) ?? [];
+    renderActivity();
     if (Array.isArray(r.promptHistory)) promptHistory = r.promptHistory.filter((p): p is string => typeof p === "string");
     applyLang(resolveLang(r.lang));
     setTheme({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined) });
@@ -478,6 +486,86 @@ function recallPrompt(e: KeyboardEvent): boolean {
   return false;
 }
 
+const promptListEl = $("prompt-list");
+const promptFormEl = $<HTMLFormElement>("prompt-form");
+const promptNameEl = $<HTMLInputElement>("prompt-name");
+const promptTextEl = $<HTMLTextAreaElement>("prompt-text");
+const slashListEl = $("slash-list");
+const activityLogEl = $("activity-log");
+const activityEmptyEl = $("activity-empty");
+
+function storePrompts(list: SavedPrompt[]): void {
+  savedPrompts = list;
+  renderPrompts();
+  void chrome.storage.local.set({ savedPrompts }).catch(() => {});
+}
+
+function renderPrompts(): void {
+  promptListEl.replaceChildren(
+    ...savedPrompts.map((p) => {
+      const li = document.createElement("li");
+      const name = document.createElement("strong");
+      name.textContent = `/${p.name}`;
+      const text = document.createElement("span");
+      text.className = "prompt-text";
+      text.textContent = p.text;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = t("remove");
+      rm.setAttribute("aria-label", t("remove.named", { name: `/${p.name}` }));
+      rm.onclick = () => storePrompts(savedPrompts.filter((q) => q.name !== p.name));
+      li.append(name, text, rm);
+      return li;
+    }),
+  );
+  renderSlash();
+}
+
+/** Lists the saved prompts matching a lone `/name` being typed. */
+function renderSlash(): void {
+  const matches = matchSlash(inputEl.value, savedPrompts);
+  slashListEl.hidden = matches.length === 0;
+  slashListEl.replaceChildren(
+    ...matches.map((p) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = `/${p.name} — ${p.text}`;
+      b.onclick = () => completeSlash(p);
+      li.append(b);
+      return li;
+    }),
+  );
+}
+
+function completeSlash(p: SavedPrompt): void {
+  inputEl.value = `/${p.name} `;
+  inputEl.focus();
+  inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+  renderSlash();
+}
+
+const ACTIVITY_ICON: Record<ActivityEntry["status"], string> = { done: "✔", denied: "⛔", error: "✖" };
+
+function renderActivity(): void {
+  activityEmptyEl.hidden = activityLog.length > 0;
+  activityLogEl.replaceChildren(
+    ...activityLog
+      .slice()
+      .reverse()
+      .map((e) => {
+        const li = document.createElement("li");
+        li.dataset.status = e.status;
+        const time = document.createElement("time");
+        time.dateTime = new Date(e.at).toISOString();
+        time.textContent = new Date(e.at).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" });
+        li.append(time, ` ${ACTIVITY_ICON[e.status]} ${e.name}${e.host ? ` · ${e.host}` : ""}${e.detail ? ` — ${e.detail}` : ""}`);
+        return li;
+      }),
+  );
+}
+
 /** Starts or resumes a session. `auto` marks a restart after a crash, which the recovery budget limits. */
 async function startSession(resumeId?: string, auto = false): Promise<void> {
   recovering = auto;
@@ -736,7 +824,8 @@ function requestPageContext(): Promise<{ context?: PageContext; error?: string }
 }
 
 async function submit(): Promise<void> {
-  const text = inputEl.value.trim();
+  const typed = inputEl.value.trim();
+  const text = expandSlash(typed, savedPrompts);
   const images = pendingImages;
   if ((!text && images.length === 0) || !ready || busy || submitting) return;
   submitting = true;
@@ -759,8 +848,9 @@ async function submit(): Promise<void> {
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
-      if (text) rememberPrompt(text);
+      if (typed) rememberPrompt(typed);
       inputEl.value = "";
+      renderSlash();
       pendingImages = pendingImages.filter((p) => !images.includes(p));
       renderThumbs();
     }
@@ -795,6 +885,24 @@ function renderAllowlist(): void {
   }
 }
 
+inputEl.addEventListener("input", renderSlash);
+promptFormEl.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = promptNameEl.value.trim().replace(/^\//, "");
+  const text = promptTextEl.value.trim();
+  const valid = isValidName(name);
+  promptNameEl.setAttribute("aria-invalid", String(!valid));
+  promptNameEl.title = valid ? "" : t("prompts.badName");
+  if (!valid || !text) return;
+  storePrompts(savePrompt(savedPrompts, name, text));
+  promptNameEl.value = "";
+  promptTextEl.value = "";
+});
+$("activity-clear").onclick = () => {
+  activityLog = [];
+  renderActivity();
+  void chrome.storage.local.set({ activityLog: [] }).catch(() => {});
+};
 composerEl.addEventListener("submit", (e) => {
   e.preventDefault();
   void submit();
@@ -830,6 +938,14 @@ inputEl.addEventListener("keydown", (e) => {
   if (recallPrompt(e)) {
     e.preventDefault();
     return;
+  }
+  if (e.key === "Tab" && !e.shiftKey && !slashListEl.hidden) {
+    const first = matchSlash(inputEl.value, savedPrompts)[0];
+    if (first) {
+      e.preventDefault();
+      completeSlash(first);
+      return;
+    }
   }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
@@ -899,6 +1015,14 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.chats) {
     chats = (changes.chats.newValue as ChatEntry[] | undefined) ?? [];
     renderChats();
+  }
+  if (changes.savedPrompts) {
+    savedPrompts = (changes.savedPrompts.newValue as SavedPrompt[] | undefined) ?? [];
+    renderPrompts();
+  }
+  if (changes.activityLog) {
+    activityLog = (changes.activityLog.newValue as ActivityEntry[] | undefined) ?? [];
+    renderActivity();
   }
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;

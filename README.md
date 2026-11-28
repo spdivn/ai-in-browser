@@ -84,9 +84,11 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
   - sites allowed in Auto mode: add them with the input field or remove them;
   - **Siti esclusi** (Excluded sites): Copilot can neither read nor act on them, in any mode, from the panel or the terminal. They show as `(sito escluso)` in `browser_tabs_list`. Adding a site to one list removes it from the other;
   - **Aspetto** (Appearance): system / light / dark scheme, color theme (Viola, Oceano, Smeraldo, Tramonto, Rosa, Grafite, or two custom colors) and **Alto contrasto (WCAG AAA)** high-contrast mode. The toolbar icon follows the theme;
-  - **Modalità debug** (Debug mode): shows the technical steps in the chat (Copilot tool calls and `browser_*` tools), hidden otherwise.
+  - **Modalità debug** (Debug mode): shows the technical steps in the chat (Copilot tool calls and `browser_*` tools), hidden otherwise;
+  - **Prompt salvati** (Saved prompts): a name and a text (up to 50; saving an existing name replaces it). Typing `/name` in the input sends the saved text, and text after the name is appended below it (`/riassunto in inglese`). While typing `/…` the matching prompts are listed above the input: click one or press **Tab** to complete;
+  - **Registro attività** (Activity log): the last 200 `browser_*` calls, from the panel and from the terminal, with time, site and outcome (✔ done, ⛔ denied, ✖ error, with the reason). Arguments (typed text, scripts) are not stored. **Svuota** clears it.
 - The side panel chat can use **only the browser tools**: Copilot's local tools (shell, file read/write, search, sub-agents, skills…) are disabled with `--excluded-tools`. Any permission request from Copilot itself still shows up as a card with the options it offers.
-- Settings, mode, theme, model and recent chats are stored in `chrome.storage.local`.
+- Settings, mode, theme, model, recent chats, sent prompts (for ↑), saved prompts and the activity log are stored in `chrome.storage.local`.
 - **Automatic recovery**: if the host stops (browser service worker restarted, hub crashed) the extension reconnects by itself (retries after 1, 2, 4… up to 20 s; **Riprova ora** retries at once). If the hub or Copilot dies, the panel resumes the current chat (`session/load`) and says "Sessione ripristinata dopo un'interruzione"; if that chat can no longer be resumed it starts a new session. At most 3 automatic restarts in 2 minutes, then the error stays visible. Pending confirmation cards and tool activity are not restored.
 - **Version warning**: if the installed host comes from another version than the extension, a line under the header asks to re-run the installer and reload the extension.
 
@@ -172,7 +174,7 @@ adds a real prompt to `copilot --acp` (requires `copilot login`; authentication 
 `npm run test:e2e` builds, then starts Playwright's Chromium with the extension in a throwaway profile and `HOME` (your profile is not touched). A fake `copilot --acp` (`e2e/fake-copilot.mjs`) replaces the model: the prompt typed in the panel is a JSON list of tool calls, which it runs through the real `browser-mcp` and hub. The tests cover the three modes and the confirmation cards, protected pages, screenshots without the overlay, viewport/console/network, background tabs, a call from the terminal and the automatic recovery after killing the hub or Copilot. Once: `npx playwright install chromium`. `HEADED=1` shows the browser; failures keep a trace and `hub.log` in `test-results/`.
 
 ### Manual end-to-end check
-Steps 3–5, 9, 10, 14–15 (and the copy, prompt recall and menu registration of 20) are also covered by `npm run test:e2e`; the others (real model, images, chat history, themes, debugger bar, notifications) are manual only.
+Steps 3–5, 9, 10, 14–15 (and the copy, prompt recall and menu registration of 20, and 21) are also covered by `npm run test:e2e`; the others (real model, images, chat history, themes, debugger bar, notifications) are manual only.
 
 1. `npm run setup`, reload the extension, open the side panel: status **Pronto**.
 2. Serve the fixture: `python3 -m http.server 8765 -d test/fixtures` (or `npx --yes http-server test/fixtures -p 8765`) and open `http://localhost:8765/form.html`.
@@ -194,6 +196,7 @@ Steps 3–5, 9, 10, 14–15 (and the copy, prompt recall and menu registration o
 18. "Open the menu and wait for its items, then fill Nome and Messaggio" on a page with a hover menu → `browser_hover` opens the menu, `browser_wait_for` finds the items, `browser_fill_form` shows one card with both values.
 19. Choose **⚠️ Tutto** → warning dialog; **Annulla** keeps the previous mode, **Attiva** shows the red line; actions and scripts run without cards; **Disattiva** returns to Chiedi.
 20. Select text on a page, right-click → **Chiedi a Copilot sulla selezione** → the panel opens with the quote in the input; **Alt+Shift+C** opens the panel; **Copia** on an answer and on a code block; **↑** recalls the last prompt.
+21. Settings → **Prompt salvati**: save `riassunto` = "Riassumi questa pagina"; type `/ri`, press Tab, Enter → the saved text is sent. After a few actions, **Registro attività** lists them with their outcome.
 
 ### Releases
 ```bash

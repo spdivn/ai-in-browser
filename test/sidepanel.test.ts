@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
 import { pushHistory, quote } from "../extension/src/sidepanel/composer";
+import { expandSlash, isValidName, matchSlash, savePrompt } from "../extension/src/sidepanel/saved-prompts";
+import { appendActivity } from "../extension/src/background/activity-log";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
@@ -62,6 +64,40 @@ describe("composer helpers", () => {
   it("quotes a selection line by line, cutting long ones", () => {
     expect(quote(" uno\r\n\ndue ")).toBe("> uno\n>\n> due");
     expect(quote("x".repeat(20_000))).toHaveLength(2 + 10_000 + 1);
+  });
+});
+
+describe("saved prompts", () => {
+  const list = [
+    { name: "riassunto", text: "Riassumi la pagina" },
+    { name: "rischi", text: "Elenca i rischi" },
+  ];
+
+  it("expands /name, appending what follows it", () => {
+    expect(expandSlash("/riassunto", list)).toBe("Riassumi la pagina");
+    expect(expandSlash("/riassunto  in inglese\nbreve", list)).toBe("Riassumi la pagina\n\nin inglese\nbreve");
+    expect(expandSlash("/ignoto x", list)).toBe("/ignoto x");
+    expect(expandSlash("ciao /riassunto", list)).toBe("ciao /riassunto");
+  });
+
+  it("matches a name being typed, validates names and replaces by name", () => {
+    expect(matchSlash("/ri", list).map((p) => p.name)).toEqual(["riassunto", "rischi"]);
+    expect(matchSlash("/ria", list).map((p) => p.name)).toEqual(["riassunto"]);
+    expect(matchSlash("/riassunto ", list)).toEqual([]);
+    expect(matchSlash("ri", list)).toEqual([]);
+    expect(["città_2", "a-b"].every(isValidName)).toBe(true);
+    expect(["", "a b", "x".repeat(31), "a/b"].some(isValidName)).toBe(false);
+    expect(savePrompt(list, "riassunto", "nuovo")).toEqual([list[1], { name: "riassunto", text: "nuovo" }]);
+  });
+});
+
+describe("activity log", () => {
+  it("keeps the last 200 entries", () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({ at: i, name: "browser_click", status: "done" as const }));
+    const next = appendActivity(full, { at: 200, name: "browser_type", status: "denied" });
+    expect(next).toHaveLength(200);
+    expect(next[0]!.at).toBe(1);
+    expect(next.at(-1)!.name).toBe("browser_type");
   });
 });
 
@@ -483,6 +519,54 @@ describe("side panel connection", () => {
     last().emit({ type: "composer.insert", text: "riga 1\nriga 2" });
     expect(input.value).toBe("> riga 1\n> riga 2\n\nspiega");
     expect(input.selectionStart).toBe("> riga 1\n> riga 2\n\n".length);
+  });
+
+  it("saves a prompt, completes it with Tab and sends it expanded", async () => {
+    el<HTMLInputElement>("prompt-name").value = "a b";
+    el<HTMLTextAreaElement>("prompt-text").value = "Riassumi";
+    el("prompt-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(el("prompt-name").getAttribute("aria-invalid")).toBe("true");
+    el<HTMLInputElement>("prompt-name").value = "/riassunto";
+    el("prompt-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ savedPrompts: [{ name: "riassunto", text: "Riassumi" }] });
+    expect(el("prompt-list").textContent).toContain("/riassunto");
+
+    const input = el<HTMLTextAreaElement>("input");
+    input.value = "/ria";
+    input.dispatchEvent(new Event("input"));
+    expect(el("slash-list").hidden).toBe(false);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true }));
+    expect(input.value).toBe("/riassunto ");
+    expect(el("slash-list").hidden).toBe(true);
+    input.value += "in inglese";
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
+    expect(blocks[0]).toEqual({ type: "text", text: "Riassumi\n\nin inglese" });
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ promptHistory: ["/riassunto in inglese"] });
+
+    el("prompt-list").querySelector("button")!.click();
+    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ savedPrompts: [] });
+  });
+
+  it("shows the activity log newest first and clears it", () => {
+    const onChanged = (chrome.storage.onChanged.addListener as any).mock.calls.at(-1)[0];
+    expect(el("activity-empty").hidden).toBe(false);
+    onChanged({
+      activityLog: {
+        newValue: [
+          { at: Date.UTC(2026, 10, 28, 8, 0), name: "browser_click", status: "done", host: "a.it" },
+          { at: Date.UTC(2026, 10, 28, 8, 1), name: "browser_type", status: "denied", host: "a.it", detail: "Negato dall'utente" },
+        ],
+      },
+    });
+    const items = [...el("activity-log").querySelectorAll("li")].map((li) => li.textContent);
+    expect(items[0]).toContain("⛔ browser_type · a.it — Negato dall'utente");
+    expect(items[1]).toContain("✔ browser_click · a.it");
+    expect(el("activity-empty").hidden).toBe(true);
+    el("activity-clear").click();
+    expect(el("activity-log").children).toHaveLength(0);
+    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ activityLog: [] });
   });
 
   it("does not ask again for a title once the chat has one", async () => {

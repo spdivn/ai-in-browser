@@ -1366,3 +1366,80 @@ select option {
 [data-contrast="high"] .field.check input[type="checkbox"]:checked::before {
   background: var(--user-fg);
 }
+
+.prompt-form {
+  flex-wrap: wrap;
+}
+.prompt-form textarea {
+  order: 3;
+  flex-basis: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+.allowlist .prompt-text {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-head {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+.log-head button {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 11px;
+}
+.activity-log {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+.activity-log li {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.activity-log time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.slash-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slash-list button {
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-list button:hover,
+.slash-list button:focus-visible {
+  background: var(--code-bg);
+}

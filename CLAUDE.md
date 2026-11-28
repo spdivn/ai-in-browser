@@ -35,7 +35,7 @@ side panel <--port--> service worker <--Native Messaging--> hub (Node) <--ACP/st
 
 - **Hub** (`host/src/hub.ts`, logic in `hub-core.ts`): started by Chrome. Runs the panel's Copilot session (`acp-session.ts`) and an IPC server (`ipc-server.ts`) for tool calls.
 - **browser-mcp** (`host/src/browser-mcp.ts`): thin proxy that registers `TOOLS` and forwards each call to the hub. Executes nothing itself.
-- **Service worker** (`extension/src/background/service-worker.ts`): the only place tools are authorized and executed, so panel and terminal calls follow the same rules. Flow: validate, resolve target tab, `permissions.decide()`, optional confirmation card, serialized execution with a re-check that the tab's host has not changed.
+- **Service worker** (`extension/src/background/service-worker.ts`): the only place tools are authorized and executed, so panel and terminal calls follow the same rules. Flow: validate, resolve target tab, `permissions.decide()`, optional confirmation card, serialized execution with a re-check that the tab's host has not changed. Report every tool outcome through `activity()`: it updates the panels and appends to the activity log (never the arguments).
 - The panel session is launched with Copilot's local tools disabled (`EXCLUDED_TOOLS` in `acp-session.ts`): it only has the browser tools.
 
 The service worker's death closes the native port, which ends the hub and copilot. The service worker reconnects to the host with `Backoff` (`background/backoff.ts`), and the panel resumes `currentChat` through `session/load`, limited by `RecoveryBudget` (`sidepanel/recovery.ts`). The hub sends `host.info` with its version before the first `status idle`.

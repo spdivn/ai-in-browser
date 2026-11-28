@@ -149,6 +149,29 @@
         <button type="submit" data-i18n="add">Aggiungi</button>
       </form>
       <ul id="blocklist" class="allowlist"></ul>
+      <div class="field" data-i18n="prompts">Prompt salvati: scrivi /nome nel messaggio</div>
+      <form id="prompt-form" class="allow-form prompt-form">
+        <input
+          id="prompt-name"
+          placeholder="nome"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="30"
+          aria-label="Nome del prompt"
+          data-i18n-placeholder="prompts.name"
+          data-i18n-aria="prompts.name.aria"
+        />
+        <textarea
+          id="prompt-text"
+          rows="2"
+          placeholder="Testo del prompt"
+          aria-label="Testo del prompt"
+          data-i18n-placeholder="prompts.text"
+          data-i18n-aria="prompts.text"
+        ></textarea>
+        <button type="submit" data-i18n="save">Salva</button>
+      </form>
+      <ul id="prompt-list" class="allowlist"></ul>
       <div class="field" data-i18n="appearance">Aspetto</div>
       <label class="field inline"
         ><span data-i18n="scheme">Modalità</span>
@@ -165,6 +188,12 @@
         <label><span data-i18n="color2">Colore 2</span> <input id="color-to" type="color" /></label>
       </div>
       <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
+      <div class="field log-head">
+        <span data-i18n="activity">Registro attività</span>
+        <button id="activity-clear" type="button" data-i18n="activity.clear">Svuota</button>
+      </div>
+      <ol id="activity-log" class="activity-log"></ol>
+      <p id="activity-empty" class="chat-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>
     </div>
 
     <div id="banner" class="banner" hidden>
@@ -227,6 +256,7 @@
       <select id="model" class="model-select" hidden aria-label="Modello" title="Modello AI" data-i18n-aria="model" data-i18n-title="model.title"></select>
       <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
       <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
+      <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Prompt salvati" data-i18n-aria="prompts.list"></ul>
       <textarea id="input" rows="1" placeholder="Chiedi a Copilot…" data-i18n-placeholder="input.placeholder"></textarea>
       <div class="composer-bar">
         <label class="toggle" title="Allega URL, titolo e testo della pagina corrente" data-i18n-title="attach.title">

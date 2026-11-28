@@ -6,6 +6,7 @@ import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
+import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
@@ -134,6 +135,22 @@ async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
   return !tab || hostOf(tab.url) !== hostOf(target.url);
 }
 
+let logChain: Promise<unknown> = Promise.resolve();
+
+/** Shows a tool step in the panels and, once finished, appends it to the activity log (without arguments: they may be private). */
+function activity(name: string, status: "running" | ActivityEntry["status"], detail?: string, url?: string): void {
+  record({ type: "tool.activity", name, status, detail });
+  if (status === "running") return;
+  const host = hostOf(url);
+  const entry: ActivityEntry = { at: Date.now(), name, status, ...(host ? { host } : {}), ...(detail ? { detail: detail.slice(0, 300) } : {}) };
+  logChain = logChain
+    .then(async () => {
+      const r = await chrome.storage.local.get("activityLog");
+      await chrome.storage.local.set({ activityLog: appendActivity((r.activityLog as ActivityEntry[] | undefined) ?? [], entry) });
+    })
+    .catch(() => {});
+}
+
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
@@ -141,7 +158,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     try {
       webUrl(args.url);
     } catch (e) {
-      record({ type: "tool.activity", name, status: "denied", detail: errorText(e) });
+      activity(name, "denied", errorText(e));
       return { ok: false, error: errorText(e) };
     }
   }
@@ -149,14 +166,14 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   try {
     target = await resolveTarget(name, args);
   } catch (e) {
-    record({ type: "tool.activity", name, status: "error", detail: errorText(e) });
+    activity(name, "error", errorText(e));
     return { ok: false, error: errorText(e) };
   }
   const url = target.url;
   await permReady;
   const d = decide(permState, spec.kind, url, name);
   if (d.decision === "deny") {
-    record({ type: "tool.activity", name, status: "denied", detail: d.reason });
+    activity(name, "denied", d.reason, url);
     return { ok: false, error: d.reason };
   }
   let confirmed = false;
@@ -169,7 +186,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       "deny",
     );
     if (choice === "deny") {
-      record({ type: "tool.activity", name, status: "denied", detail: "Negato dall'utente" });
+      activity(name, "denied", "Negato dall'utente", url);
       return { ok: false, error: "L'utente ha negato l'azione." };
     }
     const host = hostOf(url);
@@ -185,15 +202,15 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       const error = confirmed
         ? "La pagina è cambiata dopo la conferma; ripeti browser_read_page."
         : "La pagina è cambiata prima dell'esecuzione; ripeti browser_read_page.";
-      record({ type: "tool.activity", name, status: "error", detail: error });
+      activity(name, "error", error, url);
       return { ok: false, error };
     }
-    record({ type: "tool.activity", name, status: "running" });
+    activity(name, "running");
     const view = overlayView(name, args);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
     armIdle();
-    record({ type: "tool.activity", name, status: result.ok ? "done" : "error", detail: result.ok ? undefined : result.error });
+    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url);
     return result;
   });
 }
