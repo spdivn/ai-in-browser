@@ -1,3 +1,5 @@
+import { highlight } from "./highlight";
+
 // Minimal, XSS-safe markdown: builds DOM nodes, untrusted text only ever lands in text nodes.
 const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|(?<!\w)_([^_\s][^_\n]*?)_(?!\w)/g;
 
@@ -159,7 +161,7 @@ export function renderMarkdown(src: string): DocumentFragment {
     const nl = part.indexOf("\n");
     const pre = document.createElement("pre");
     const code = document.createElement("code");
-    code.textContent = (nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, "");
+    highlight(code, (nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, ""), nl >= 0 ? part.slice(0, nl).trim() : "");
     pre.appendChild(code);
     frag.appendChild(pre);
   });

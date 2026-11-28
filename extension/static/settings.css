@@ -6,7 +6,7 @@ body.settings-page {
   padding: 24px 16px 48px;
   overflow: auto;
 }
-.settings-page #settings {
+#settings-root {
   max-width: 640px;
   margin: 0 auto;
 }
@@ -62,4 +62,9 @@ body.settings-page {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+#settings-root .prompt-text {
+  flex: 1;
+  min-width: 0;
 }

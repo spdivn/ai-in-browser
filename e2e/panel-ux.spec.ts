@@ -9,7 +9,7 @@ test("Panel UX: answers can be copied, sent prompts recalled, and the selection 
   await expect(answer).toHaveText("ECHO ciao mondo");
 
   await answer.hover();
-  const copy = answer.locator(":scope > .copy");
+  const copy = answer.locator(".msg-actions .copy");
   await copy.click();
   await expect(copy).toHaveAttribute("data-label", "Copiato");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("ECHO ciao **mondo**");

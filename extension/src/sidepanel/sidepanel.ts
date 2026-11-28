@@ -73,6 +73,8 @@ const composerEl = $<HTMLFormElement>("composer");
 const thumbsEl = $("thumbs");
 const imageFileEl = $<HTMLInputElement>("image-file");
 const chipEls = [...document.querySelectorAll<HTMLButtonElement>(".chip")];
+const welcomePromptsEl = $("welcome-prompts");
+const MAX_WELCOME_PROMPTS = 4;
 
 const TOOL_STATUS: Record<string, Key> = {
   pending: "tool.pending",
@@ -143,6 +145,7 @@ const settingsReady = chrome.storage.local
     instructions = (r.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
     savedPrompts = (r.savedPrompts as SavedPrompt[] | undefined) ?? [];
     renderSlash();
+    renderWelcomePrompts();
     selectionEl.checked = r.selectionButton !== false;
     if (Array.isArray(r.promptHistory)) promptHistory = r.promptHistory.filter((p): p is string => typeof p === "string");
     applyLang(resolveLang(r.lang));
@@ -262,7 +265,7 @@ function refreshComposer(): void {
   sendEl.disabled = !ready || busy || submitting;
   stopEl.hidden = !busy;
   sendEl.hidden = busy;
-  for (const c of chipEls) c.disabled = sendEl.disabled;
+  for (const c of document.querySelectorAll<HTMLButtonElement>(".chip")) c.disabled = sendEl.disabled;
   thinkingEl.hidden = !busy || agentEl !== null;
   if (!thinkingEl.hidden) scrollToEnd();
 }
@@ -536,7 +539,7 @@ function offerRetry(under: Element | null | undefined): void {
   dropRetry();
   const blocks = lastBlocks;
   if (!blocks || !under) return;
-  under.append(
+  (under.querySelector(".msg-actions") ?? under).append(
     labelButton("retry", "retry", () => {
       if (!ready || busy || submitting) return;
       dropRetry();
@@ -549,7 +552,10 @@ function renderAnswer(el: HTMLElement, body: string): void {
   el.dataset.source = body;
   el.replaceChildren(renderMarkdown(body));
   for (const code of el.querySelectorAll("pre > code")) code.parentElement!.append(copyButton(() => code.textContent ?? "", "copy.code"));
-  el.append(copyButton(() => body, "copy.answer"));
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  actions.append(copyButton(() => body, "copy.answer"));
+  el.append(actions);
 }
 
 /** Puts quoted page text at the top of the composer, keeping what the user already wrote below it. */
@@ -746,6 +752,25 @@ function menuKey(e: KeyboardEvent): boolean {
     return true;
   }
   return false;
+}
+
+/** The user's own prompts, one click away on the welcome screen. */
+function renderWelcomePrompts(): void {
+  welcomePromptsEl.replaceChildren(
+    ...savedPrompts.slice(-MAX_WELCOME_PROMPTS).map((p) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = `⭐ /${p.name}`;
+      chip.title = p.text;
+      chip.disabled = sendEl.disabled;
+      chip.onclick = () => {
+        inputEl.value = `/${p.name}`;
+        composerEl.requestSubmit();
+      };
+      return chip;
+    }),
+  );
 }
 
 /** Starts or resumes a session. `auto` marks a restart after a crash, which the recovery budget limits. */
@@ -1228,6 +1253,7 @@ savePromptFormEl.addEventListener("submit", (e) => {
   savePromptNameEl.value = "";
   savePromptFormEl.hidden = true;
   renderSlash();
+  renderWelcomePrompts();
   add("msg notice", t("prompts.saved", { name }));
 });
 pickEl.onclick = () => {
@@ -1348,6 +1374,7 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.savedPrompts) {
     savedPrompts = (changes.savedPrompts.newValue as SavedPrompt[] | undefined) ?? [];
     renderSlash();
+    renderWelcomePrompts();
   }
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;

@@ -25,7 +25,7 @@ describe("renderMarkdown", () => {
   });
 
   it("renders fences, including an unclosed fence while streaming", () => {
-    expect(html("a\n```js\nx<1\n```\nb").innerHTML).toBe("a<br><pre><code>x&lt;1</code></pre><br>b");
+    expect(html("a\n```\nx<1\n```\nb").innerHTML).toBe("a<br><pre><code>x&lt;1</code></pre><br>b");
     expect(html("```\ncode").innerHTML).toBe("<pre><code>code</code></pre>");
   });
 
@@ -69,6 +69,29 @@ describe("renderMarkdown tables", () => {
   it("leaves lines with a pipe alone without a separator row", () => {
     expect(html("a | b\nc").querySelector("table")).toBeNull();
     expect(html("a | b\n---").querySelector("table")).toBeNull();
+  });
+});
+
+describe("code highlighting", () => {
+  const code = (src: string) => html(src).querySelector("code")!;
+
+  it("marks tokens by language without changing the text or creating markup", () => {
+    const el = code('```js\nconst a = "<img>"; // 1\nreturn 42\n```');
+    expect(el.textContent).toBe('const a = "<img>"; // 1\nreturn 42');
+    expect([...el.querySelectorAll("span")].map((s) => `${s.className}:${s.textContent}`)).toEqual([
+      "tok-keyword:const",
+      'tok-string:"<img>"',
+      "tok-comment:// 1",
+      "tok-keyword:return",
+      "tok-number:42",
+    ]);
+    expect(el.querySelector("img")).toBeNull();
+    expect(code("```py\nif x: # no\n```").querySelector(".tok-comment")!.textContent).toBe("# no");
+    expect(code('```html\n<a href="x">\n```').querySelector(".tok-string")!.textContent).toBe('"x"');
+  });
+
+  it("leaves unknown languages plain", () => {
+    expect(code("```\nconst a = 1\n```").querySelector("span")).toBeNull();
   });
 });
 
@@ -420,6 +443,14 @@ describe("side panel connection", () => {
     expect(chips()).toHaveLength(0);
   });
 
+  it("offers saved prompts on the welcome screen", async () => {
+    const [onChanged] = (chrome.storage.onChanged.addListener as any).mock.calls.at(-1);
+    onChanged({ savedPrompts: { newValue: [{ name: "report", text: "Fai il report" }] } });
+    document.querySelector<HTMLButtonElement>("#welcome-prompts .chip")!.click();
+    await vi.waitFor(() => expect(sentOfType("prompt")).toHaveLength(1));
+    expect(promptTexts()[0]).toBe("Fai il report");
+  });
+
   it("moves the robot through its states during a turn", () => {
     const bot = () => document.body.dataset.bot;
     const chunk = (text: string) => ({
@@ -633,7 +664,7 @@ describe("side panel connection", () => {
     expect(answer.textContent).toBe("Ecco:let a = 1;");
     answer.querySelector<HTMLButtonElement>("pre .copy")!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("let a = 1;"));
-    const copyAll = answer.querySelector<HTMLButtonElement>(":scope > .copy")!;
+    const copyAll = answer.querySelector<HTMLButtonElement>(".msg-actions .copy")!;
     copyAll.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(body));
     expect(copyAll.dataset.label).toBe("Copiato");

@@ -628,12 +628,31 @@ button:disabled {
 .copy::after {
   content: attr(data-label);
 }
-.msg.agent > .copy {
-  top: auto;
-  bottom: -10px;
-  right: 8px;
+.msg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
 }
-.msg.agent:hover > .copy,
+.msg-actions .copy,
+.msg-actions .retry {
+  position: static;
+  display: inline-block;
+  margin: 0;
+  padding: 2px 8px;
+  opacity: 0.75;
+}
+.msg-actions .copy:hover,
+.msg-actions .retry:hover,
+.msg-actions button:focus-visible {
+  opacity: 1;
+}
+.msg-actions .copy::after {
+  content: "⧉ " attr(data-label);
+}
+.msg-actions .retry::after {
+  content: "↻ " attr(data-label);
+}
 pre:hover > .copy,
 .copy:focus-visible {
   opacity: 1;
@@ -2090,4 +2109,58 @@ body[data-bot="sad"] .bot-eye {
 .steps li[data-status="error"],
 .steps li[data-status="denied"] {
   color: var(--err);
+}
+
+/* The composer bar never truncates: on narrow panels the hint gives way to the buttons. */
+.composer {
+  container-type: inline-size;
+}
+.composer .hint {
+  overflow: hidden;
+  white-space: nowrap;
+}
+@container (max-width: 460px) {
+  .composer .hint {
+    visibility: hidden;
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* A slimmer permission selector leaves more room to the chat */
+.segmented {
+  margin-top: 6px;
+  padding: 2px;
+}
+.segmented span {
+  padding: 3px 2px;
+  font-size: 11.5px;
+}
+
+.chips.mine {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 4px;
+}
+.chips.mine:empty {
+  display: none;
+}
+
+/* Code highlighting */
+.tok-keyword {
+  color: light-dark(#7c3aed, #c4a7ff);
+}
+.tok-string {
+  color: light-dark(#0a6b2d, #7ee2a0);
+}
+.tok-number {
+  color: light-dark(#b45309, #ffc078);
+}
+.tok-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+[data-contrast="high"] [class^="tok-"] {
+  color: inherit;
 }

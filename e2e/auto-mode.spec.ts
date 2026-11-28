@@ -15,6 +15,9 @@ test("Auto: 'Consenti sempre' allowlists the site, the next action needs no card
 
   const settings = await panel.openSettings("permissions");
   await expect(settings.locator("#allowlist")).toContainText("127.0.0.1");
+  // The section is really on screen (text assertions alone pass on an invisible page).
+  await expect(settings.locator("#settings-root")).toHaveCSS("opacity", "1");
+  await expect(settings.locator("#allow-input")).toBeVisible();
   await panel.page.keyboard.press("Escape");
 
   await page.locator("#out").evaluate((el) => (el.textContent = ""));

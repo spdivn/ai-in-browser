@@ -34,7 +34,7 @@ for (const b of tabs) {
     showTab(b.dataset.tab!);
   };
 }
-$("settings")
+$("settings-root")
   .querySelector("nav")!
   .addEventListener("keydown", (e) => {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;

@@ -49,7 +49,7 @@ export function overlayShow(
   :host, * { pointer-events: none !important; }
   .frame { position: fixed; inset: 0; box-shadow: inset 0 0 0 2px rgba(137,87,229,.85), inset 0 0 28px rgba(137,87,229,.35); }
   .frame::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; background: linear-gradient(90deg,#6e40c9,#bf8bff,#6e40c9); }
-  .pill { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  .pill { position: fixed; width: max-content; max-width: calc(100vw - 16px); top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
     padding: 10px 20px 12px; border-radius: 0 0 14px 14px; background: linear-gradient(135deg,#6e40c9,#8957e5);
     color: #fff; font: 600 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(110,64,201,.45); }
   .pill .stop { pointer-events: auto !important; border: 0; border-radius: 8px; padding: 4px 10px; background: #fff;

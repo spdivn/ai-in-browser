@@ -59,6 +59,9 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - Slash commands Copilot announces (`available_commands_update`) reach the panel as a `commands` message. The ones the panel must not offer or run are in `BLOCKED_COMMANDS` (`shared/commands.ts`); the hub refuses them even if typed.
 - The robot logo is inline SVG in `sidepanel.html`, driven by `body[data-bot]` (`robot.ts`) and CSS; `paintIcon` in `icon.ts` draws the same robot on canvas for the toolbar icon and the `icon*.png` files, so change both together. New motion goes inside `@media (prefers-reduced-motion: no-preference)`, and idle animations must stop on their own (finite iterations).
 - Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
+- `extension/src/content/selection-button.ts` is the only content script (built as a classic script). `chrome.runtime.onMessage` in the worker serves it and the overlay's Stop button.
+- The settings page (`settings.html`, `src/settings/`) and the panel only talk through `chrome.storage.local`. Do not reuse popover ids (`settings`, `history`) there: their CSS hides the element until opened, and text assertions still pass.
+- `targets-page.ts` is serialized too.
 - Refs `f<frameId>e<n>` point inside iframes (`frames.ts`). A tool that takes a ref must route it with `parseRef` (or refuse it with `topRef`); `resolveTarget` makes the frame's URL govern the permission.
 - `tab-group.ts` gathers every tab a tool, attachment or the picker uses in the "AI Pilot" group: call `joinGroup` wherever a new path touches a tab.
 - Functions in `picker-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).
