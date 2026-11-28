@@ -751,3 +751,9 @@ export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint:
   const element = res?.result as PickedElement | null | undefined;
   return element ? { selector: element.selector, text: redactText(element.text), html: redactText(element.html) } : undefined;
 }
+
+/** What the user has selected on a tab ("" when nothing, or when the page cannot be scripted). */
+export async function selectedText(tabId: number): Promise<string> {
+  const { selection } = await runInTab(tabId, getPageText);
+  return selection.trim();
+}

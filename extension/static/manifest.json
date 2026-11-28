@@ -15,6 +15,13 @@
     "page": "settings.html",
     "open_in_tab": true
   },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["selection-button.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "side_panel": {
     "default_path": "sidepanel.html"
   },
@@ -37,6 +44,12 @@
         "default": "Alt+Shift+C"
       },
       "description": "Apri Copilot in Browser"
+    },
+    "add-selection": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Aggiungi il testo selezionato al prompt"
     }
   }
 }

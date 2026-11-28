@@ -2051,3 +2051,7 @@ body[data-bot="sad"] .bot-eye {
   background: var(--surface-2);
   color: var(--fg);
 }
+
+.mentions li.snippet {
+  border: 1px solid color-mix(in srgb, var(--brand-2) 45%, var(--border));
+}

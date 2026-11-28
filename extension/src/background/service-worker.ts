@@ -1,7 +1,7 @@
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName } from "../../../shared/tools";
-import type { ConfirmChoice, PanelToSw, SwToPanel } from "../messages";
+import type { ConfirmChoice, PanelToSw, Selection, SelectionMessage, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
@@ -15,7 +15,7 @@ import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
 import { markUntrusted } from "./untrusted";
-import { executeTool, getPageContext, pickOnActiveTab, resolveTarget, webUrl, type ToolTarget } from "./tool-executor";
+import { executeTool, getPageContext, pickOnActiveTab, resolveTarget, selectedText, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 const HISTORY_LIMIT = 2000;
@@ -457,17 +457,40 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+const MAX_SELECTION = 10_000;
+const selectionOf = (text: string, tab: chrome.tabs.Tab | undefined, url?: string): Selection => ({
+  text: text.slice(0, MAX_SELECTION),
+  title: tab?.title ?? "",
+  url: url ?? tab?.url ?? "",
+});
+
+/** Hands a message to the panel, or keeps it until one connects. */
+function toPanel(message: SwToPanel): void {
+  if (panels.size > 0) broadcast(message);
+  else pendingFromMenu = message;
+}
+
+/** open() must run within the user's gesture, before any await. */
+function openPanel(tab: chrome.tabs.Tab | undefined): void {
+  if (tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+}
+
+function selectionMessage(action: SelectionMessage["action"], selection: Selection): SwToPanel {
+  if (isExcluded(permState, selection.url)) return { type: "notice", text: t("menu.excluded") };
+  return action === "explain" ? { type: "composer.run", prompt: t("menu.explain.prompt"), selection } : { type: "selection.add", selection };
+}
+
 /** The panel message for a context menu click. */
 function menuMessage(info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab | undefined): SwToPanel | undefined {
   if (isExcluded(permState, info.pageUrl) || isExcluded(permState, info.linkUrl)) return { type: "notice", text: t("menu.excluded") };
-  const quote = info.selectionText;
+  const selection = info.selectionText ? selectionOf(info.selectionText, tab, info.pageUrl) : undefined;
   switch (info.menuItemId) {
     case SELECTION_MENU:
-      return quote ? { type: "composer.insert", text: quote } : undefined;
+      return selection && { type: "selection.add", selection };
     case "explain-selection":
-      return quote ? { type: "composer.run", prompt: t("menu.explain.prompt"), quote } : undefined;
+      return selection && { type: "composer.run", prompt: t("menu.explain.prompt"), selection };
     case "translate-selection":
-      return quote ? { type: "composer.run", prompt: t("menu.translate.prompt"), quote } : undefined;
+      return selection && { type: "composer.run", prompt: t("menu.translate.prompt"), selection };
     case "summarize-page":
       return tab?.id === undefined ? undefined : { type: "composer.run", prompt: t("chip.summary.prompt"), tab: { id: tab.id, title: tab.title ?? "" } };
     case "ask-link":
@@ -478,13 +501,27 @@ function menuMessage(info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  // open() must run within the click's user gesture, before any await.
-  if (tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  openPanel(tab);
   void permReady.then(() => {
     const message = menuMessage(info, tab);
-    if (!message) return;
-    if (panels.size > 0) broadcast(message);
-    else pendingFromMenu = message;
+    if (message) toPanel(message);
+  });
+});
+
+// The button next to selected text. Only our content script can send this (web pages cannot).
+chrome.runtime.onMessage.addListener((m: SelectionMessage, sender) => {
+  if (sender.id !== chrome.runtime.id || !sender.tab || m?.type !== "selection" || !m.text) return;
+  openPanel(sender.tab);
+  void permReady.then(() => toPanel(selectionMessage(m.action, selectionOf(String(m.text), sender.tab, sender.url))));
+});
+
+// Alt+Shift+S: the same, from the keyboard.
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command !== "add-selection" || tab?.id === undefined) return;
+  openPanel(tab);
+  void permReady.then(async () => {
+    const text = await selectedText(tab.id!).catch(() => "");
+    if (text) toPanel(selectionMessage("add", selectionOf(text, tab)));
   });
 });
 connectHub();

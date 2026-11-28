@@ -36,5 +36,15 @@ await build({
   define,
 });
 
+// Content scripts are classic scripts, not modules.
+await build({
+  entryPoints: { "selection-button": "extension/src/content/selection-button.ts" },
+  bundle: true,
+  format: "iife",
+  target: "chrome116",
+  outdir: "dist/extension",
+  define,
+});
+
 await cp("extension/static", "dist/extension", { recursive: true });
 console.log("Build completata: dist/host, dist/extension");

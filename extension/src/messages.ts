@@ -11,6 +11,20 @@ export interface PageContext {
 /** "turn": allow further actions on the same site until the panel's answer ends. */
 export type ConfirmChoice = "allow" | "turn" | "always" | "deny";
 
+/** Text the user selected on a page, attached to the next prompt. */
+export interface Selection {
+  text: string;
+  title: string;
+  url: string;
+}
+
+/** From the selection button (content script) to the service worker. */
+export interface SelectionMessage {
+  type: "selection";
+  action: "add" | "explain";
+  text: string;
+}
+
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
   /** `retryMs`: when the service worker will try to start the host again. */
@@ -25,7 +39,8 @@ export type SwToPanel =
   | { type: "page.context.result"; context?: PageContext; error?: string }
   | { type: "composer.insert"; text: string }
   /** A context menu action: send `prompt` (with the quoted text and the tab's content) as soon as possible. */
-  | { type: "composer.run"; prompt: string; quote?: string; tab?: { id: number; title: string } }
+  | { type: "composer.run"; prompt: string; selection?: Selection; tab?: { id: number; title: string } }
+  | { type: "selection.add"; selection: Selection }
   | { type: "notice"; text: string }
   | { type: "pick.result"; element?: PickedElement; error?: string };
 

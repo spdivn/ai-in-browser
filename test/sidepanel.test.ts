@@ -372,9 +372,11 @@ describe("side panel connection", () => {
   const promptTexts = () => (sentOfType("prompt")[0] as { msg: { blocks: { text?: string }[] } }).msg.blocks.map((b) => b.text ?? "");
 
   it("runs a context menu action, keeping a draft instead of sending over it", async () => {
-    last().emit({ type: "composer.run", prompt: "Spiega.", quote: "riga" });
+    last().emit({ type: "composer.run", prompt: "Spiega.", selection: { text: "riga", title: "T", url: "https://a.it/" } });
     await vi.waitFor(() => expect(sentOfType("prompt")).toHaveLength(1));
-    expect(promptTexts()[0]).toBe("> riga\n\nSpiega.");
+    expect(promptTexts()[0]).toBe("Spiega.");
+    expect(promptTexts()[1]).toContain("URL: https://a.it/]\n> riga");
+    expect(stripPage(promptTexts().join("\n"))).toBe("Spiega.");
 
     el<HTMLTextAreaElement>("input").value = "bozza";
     last().emit({ type: "composer.run", prompt: "Riassumi", tab: { id: 7, title: "Doc" } });
@@ -400,6 +402,22 @@ describe("side panel connection", () => {
     (chrome.runtime as any).openOptionsPage = vi.fn(async () => {});
     el("open-settings").click();
     expect(chrome.runtime.openOptionsPage).toHaveBeenCalled();
+  });
+
+  it("attaches page selections as removable chips, sent with the next prompt", async () => {
+    const selection = { text: "primo   pezzo", title: "T", url: "https://a.it/" };
+    last().emit({ type: "selection.add", selection });
+    last().emit({ type: "selection.add", selection });
+    last().emit({ type: "selection.add", selection: { ...selection, text: "secondo" } });
+    const chips = () => [...document.querySelectorAll("#mentions .snippet")];
+    expect(chips().map((c) => c.querySelector("span")!.textContent)).toEqual(["❝ primo pezzo", "❝ secondo"]);
+    chips()[1]!.querySelector("button")!.click();
+    expect(chips()).toHaveLength(1);
+
+    await submit("");
+    expect(promptTexts()[0]).toBe("Guarda il testo selezionato.");
+    expect(promptTexts()[1]).toContain("> primo   pezzo");
+    expect(chips()).toHaveLength(0);
   });
 
   it("moves the robot through its states during a turn", () => {

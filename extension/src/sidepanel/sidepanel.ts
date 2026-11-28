@@ -1,6 +1,6 @@
 import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
 import { DEFAULT_PERMISSIONS, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
-import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
+import type { ConfirmChoice, PageContext, PanelToSw, Selection, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { mentionAt, pushHistory, quote } from "./composer";
 import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
@@ -9,7 +9,7 @@ import { expandSlash, fillVariables, needsPage, type SavedPrompt } from "./saved
 import { isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import { overlayView } from "../background/overlay-labels";
-import { describeUpdate, instructionsBlock, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
+import { describeUpdate, instructionsBlock, pageMarker, selectionBlock, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, searchChats, togglePin, type ChatEntry } from "../chats";
 import { download, fileName } from "./download";
 import { transcript } from "./transcript";
@@ -50,6 +50,9 @@ let mentions: { id: number; title: string }[] = [];
 let instructions: Instructions = NO_INSTRUCTIONS;
 /** Instructions already sent in this session. */
 let sentInstructions = new Set<string>();
+const MAX_SNIPPETS = 5;
+/** Page selections that go with the next prompt. */
+let snippets: Selection[] = [];
 /** A context menu action waiting for Copilot to be ready. */
 let pendingRun: Extract<SwToPanel, { type: "composer.run" }> | undefined;
 const mentionsEl = $("mentions");
@@ -606,8 +609,23 @@ function renderSlash(reset = true): void {
 }
 
 function renderMentions(): void {
-  mentionsEl.hidden = mentions.length === 0;
+  mentionsEl.hidden = mentions.length === 0 && snippets.length === 0;
+  const chips = snippets.map((s) => {
+    const li = document.createElement("li");
+    li.className = "snippet";
+    li.title = `${s.title}\n${s.text.slice(0, 600)}`;
+    const text = document.createElement("span");
+    text.textContent = `❝ ${s.text.replace(/\s+/g, " ").slice(0, 80)}`;
+    const rm = chatButton("mention-del", "✕", t("selection.remove"), () => {
+      snippets = snippets.filter((x) => x !== s);
+      renderMentions();
+      inputEl.focus();
+    });
+    li.append(text, rm);
+    return li;
+  });
   mentionsEl.replaceChildren(
+    ...chips,
     ...mentions.map((m) => {
       const li = document.createElement("li");
       const name = document.createElement("span");
@@ -630,6 +648,16 @@ function addMention(id: number, title: string): void {
     return;
   }
   mentions = [...mentions, { id, title }];
+  renderMentions();
+}
+
+function addSnippet(selection: Selection): void {
+  if (snippets.some((s) => s.text === selection.text && s.url === selection.url)) return;
+  if (snippets.length >= MAX_SNIPPETS) {
+    add("msg notice error", t("selection.max", { n: MAX_SNIPPETS }));
+    return;
+  }
+  snippets = [...snippets, selection];
   renderMentions();
 }
 
@@ -1015,6 +1043,10 @@ function onMessage(m: SwToPanel): void {
     case "composer.insert":
       insertQuote(m.text);
       break;
+    case "selection.add":
+      addSnippet(m.selection);
+      inputEl.focus();
+      break;
     case "composer.run":
       runFromMenu(m);
       break;
@@ -1070,7 +1102,8 @@ async function submit(): Promise<void> {
   // A Copilot command goes alone: no images, page or title request, which would turn it into a normal prompt.
   const images = command ? [] : pendingImages;
   const tabs = command ? [] : mentions;
-  if ((!expanded && images.length === 0 && tabs.length === 0) || !ready || busy || submitting) return;
+  const selections = command ? [] : snippets;
+  if ((!expanded && images.length === 0 && tabs.length === 0 && selections.length === 0) || !ready || busy || submitting) return;
   submitting = true;
   refreshComposer();
   try {
@@ -1078,7 +1111,7 @@ async function submit(): Promise<void> {
     const text = expanded === typed ? typed : await withVariables(expanded);
     if (text === undefined) return;
     // The user's words (if any) come first: the service worker shows the first block as the prompt.
-    const first = text || (images.length ? "" : t("mention.prompt"));
+    const first = text || (images.length ? "" : t(selections.length ? "selection.prompt" : "mention.prompt"));
     const blocks: PromptBlock[] = first ? [{ type: "text", text: first }] : [];
     for (const img of images) blocks.push({ type: "image", ...img });
     if (attachEl.checked && !command) {
@@ -1086,6 +1119,7 @@ async function submit(): Promise<void> {
       if (r.context) blocks.push(pageBlock(r.context));
       else add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
     }
+    for (const s of selections) blocks.push({ type: "text", text: selectionBlock(s.url, quote(s.text)) });
     for (const tab of tabs) {
       const r = await requestPageContext(tab.id);
       if (r.context) blocks.push(pageBlock(r.context));
@@ -1106,6 +1140,7 @@ async function submit(): Promise<void> {
       pendingImages = pendingImages.filter((p) => !images.includes(p));
       renderThumbs();
       mentions = mentions.filter((m) => !tabs.includes(m));
+      snippets = snippets.filter((s) => !selections.includes(s));
       renderMentions();
     }
   } finally {
@@ -1121,7 +1156,8 @@ function runFromMenu(m: Extract<SwToPanel, { type: "composer.run" }>): void {
     return;
   }
   pendingRun = undefined;
-  const text = m.quote ? `${quote(m.quote)}\n\n${m.prompt}` : m.prompt;
+  const text = m.prompt;
+  if (m.selection) addSnippet(m.selection);
   if (m.tab) addMention(m.tab.id, m.tab.title);
   const draftInProgress = inputEl.value.trim() !== "";
   inputEl.value = draftInProgress ? `${text}\n\n${inputEl.value}` : text;
