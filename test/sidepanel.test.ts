@@ -384,11 +384,23 @@ describe("side panel connection", () => {
   });
 
   it("imports settings only after confirmation", async () => {
-    const file = new File([JSON.stringify({ app: "copilot-in-browser", allowlist: ["ok.it"] })], "s.json");
+    const file = new File(
+      [
+        JSON.stringify({
+          app: "copilot-in-browser",
+          allowlist: ["ok.it"],
+          savedPrompts: [{ name: "p", text: "TESTO PROMPT" }],
+          instructions: { sites: [{ host: "a.it", text: "TESTO SITO" }] },
+        }),
+      ],
+      "s.json",
+    );
     const input = el<HTMLInputElement>("settings-file");
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     input.dispatchEvent(new Event("change"));
     await vi.waitFor(() => expect(el("requests").textContent).toContain("ok.it"));
+    expect(el("requests").textContent).toContain("/p: TESTO PROMPT");
+    expect(el("requests").textContent).toContain("a.it: TESTO SITO");
     expect(chrome.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ perm: expect.anything() }));
     el("requests").querySelector("button")!.click();
     expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ perm: expect.objectContaining({ mode: "ask", allowlist: ["ok.it"] }) }));
