@@ -53,6 +53,41 @@ const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 const QUOTE = /^>\s?(.*)$/;
 
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+const cells = (line: string): string[] =>
+  line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, "")
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, "|"));
+
+const startsTable = (lines: string[], i: number): boolean =>
+  lines[i].includes("|") && lines[i + 1] !== undefined && lines[i + 1].includes("|") && TABLE_RULE.test(lines[i + 1]);
+
+/** Appends the table starting at `lines[i]`; returns the index of the first line after it. */
+function appendTable(parent: Node, lines: string[], i: number): number {
+  const head = cells(lines[i]);
+  const align = cells(lines[i + 1]).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : ""));
+  const table = document.createElement("table");
+  const row = (section: HTMLElement, tag: "th" | "td", values: string[]) => {
+    const tr = section.appendChild(document.createElement("tr"));
+    head.forEach((_, c) => {
+      const cell = tr.appendChild(document.createElement(tag));
+      if (align[c]) cell.style.textAlign = align[c];
+      appendInline(cell, values[c] ?? "");
+    });
+  };
+  row(table.appendChild(document.createElement("thead")), "th", head);
+  const body = table.appendChild(document.createElement("tbody"));
+  for (i += 2; i < lines.length && lines[i].includes("|"); i++) row(body, "td", cells(lines[i]));
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  wrap.appendChild(table);
+  parent.appendChild(wrap);
+  return i;
+}
+
 function listKind(line: string): "ul" | "ol" | null {
   return BULLET.test(line) ? "ul" : NUMBERED.test(line) ? "ol" : null;
 }
@@ -69,7 +104,10 @@ function appendBlocks(parent: Node, text: string): void {
     const line = lines[i];
     const heading = HEADING.exec(line);
     const kind = listKind(line);
-    if (heading) {
+    if (startsTable(lines, i)) {
+      flush();
+      i = appendTable(parent, lines, i);
+    } else if (heading) {
       flush();
       const h = document.createElement(heading[1].length <= 2 ? "h3" : "h4");
       appendInline(h, heading[2]);
@@ -110,7 +148,7 @@ function appendBlocks(parent: Node, text: string): void {
   flush();
 }
 
-/** Renders text, `code`, **bold**, *italic*, http(s) links, headings, lists, quotes and ``` fences (an unclosed fence is rendered while streaming). */
+/** Renders text, `code`, **bold**, *italic*, http(s) links, headings, lists, quotes, tables and ``` fences (an unclosed fence is rendered while streaming). */
 export function renderMarkdown(src: string): DocumentFragment {
   const frag = document.createDocumentFragment();
   src.split("```").forEach((part, i) => {

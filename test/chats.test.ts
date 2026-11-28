@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CHATS, recordChat, renameChat } from "../extension/src/chats";
+import { MAX_CHATS, recordChat, renameChat, searchChats, togglePin } from "../extension/src/chats";
 
 describe("recordChat", () => {
   it("adds a new chat titled with the first prompt line, newest first", () => {
@@ -49,5 +49,24 @@ describe("renameChat", () => {
     expect(recordChat(list, "a", "altro", 5)[0]).toEqual({ id: "a", title: "Storia del Colosseo", updatedAt: 5, named: true });
     expect(renameChat(list, "zzz", "X")).toBe(list);
     expect(renameChat(list, "b", "   ")).toBe(list);
+  });
+});
+
+describe("pinned chats", () => {
+  const chat = (id: string, extra = {}) => ({ id, title: `Chat ${id}`, updatedAt: 1, ...extra });
+
+  it("survive the cap and come first in the list", () => {
+    const full = Array.from({ length: MAX_CHATS }, (_, i) => chat(String(i)));
+    const pinned = togglePin(full, String(MAX_CHATS - 1));
+    const next = recordChat(pinned, "new", "ciao", 2);
+    expect(next).toHaveLength(MAX_CHATS);
+    expect(next.map((c) => c.id)).toContain(String(MAX_CHATS - 1));
+    expect(next.map((c) => c.id)).not.toContain(String(MAX_CHATS - 2));
+    expect(searchChats(next, "")[0]!.id).toBe(String(MAX_CHATS - 1));
+    expect(togglePin(pinned, String(MAX_CHATS - 1)).at(-1)!.pinned).toBe(false);
+  });
+
+  it("are searched by title, ignoring case", () => {
+    expect(searchChats([chat("a"), chat("b")], "CHAT B").map((c) => c.id)).toEqual(["b"]);
   });
 });

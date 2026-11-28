@@ -9,7 +9,9 @@ import type { CommandInfo } from "../../../shared/commands";
 import type { ActivityEntry } from "../background/activity-log";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
-import { renameChat, type ChatEntry } from "../chats";
+import { renameChat, searchChats, togglePin, type ChatEntry } from "../chats";
+import { download, fileName } from "./download";
+import { transcript } from "./transcript";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
 import { botState, setBot } from "./robot";
@@ -39,6 +41,12 @@ const debugEl = $<HTMLInputElement>("debug");
 const modelEl = $<HTMLSelectElement>("model");
 const historyEl = $("history");
 const chatListEl = $("chat-list");
+const chatSearchEl = $<HTMLInputElement>("chat-search");
+/** The chat whose title is being edited in the list. */
+let renaming: string | undefined;
+/** The blocks of the last prompt sent from this panel, for "regenerate". */
+let lastBlocks: PromptBlock[] | undefined;
+const activityErrorsEl = $<HTMLInputElement>("activity-errors");
 const chatEmptyEl = $("chat-empty");
 const schemeEl = $<HTMLSelectElement>("scheme");
 const contrastEl = $<HTMLInputElement>("contrast");
@@ -140,6 +148,15 @@ const settingsReady = chrome.storage.local
     renderAllowlist();
   })
   .catch(() => {});
+
+function isOverlayOpen(): boolean {
+  if (document.querySelector("dialog[open]")) return true;
+  try {
+    return !!document.querySelector(":popover-open");
+  } catch {
+    return false; // environments without the popover API
+  }
+}
 
 function scrollToEnd(): void {
   chatEl.scrollTop = chatEl.scrollHeight;
@@ -357,6 +374,10 @@ function applyLang(lang: Lang): void {
   renderAllowlist();
   renderCopilotStatus();
   renderHostWarning();
+  for (const el of document.querySelectorAll<HTMLElement>("[data-label-key]")) {
+    el.dataset.label = t(el.dataset.labelKey as Key);
+    el.setAttribute("aria-label", t(el.dataset.labelKey as Key));
+  }
   for (const el of document.querySelectorAll<HTMLElement>(".tool, .activity")) {
     if (el.dataset.label) pill(el, el.dataset.label, el.dataset.status || undefined);
   }
@@ -377,6 +398,7 @@ function clearTranscript(): void {
   messagesEl.replaceChildren();
   chatEl.classList.remove("has-messages");
   toolEls.clear();
+  lastBlocks = undefined;
   endAgent();
   setBusy(false);
 }
@@ -387,6 +409,7 @@ function renderUpdate(v: UpdateView): void {
     if (!userEl) {
       endAgent();
       userEl = add("msg user");
+      userEl.append(editButton(userEl));
     }
     userText += v.text;
     userTextEl(userEl).textContent = stripPage(userText);
@@ -472,7 +495,47 @@ function copyButton(getText: () => string, aria: Key): HTMLButtonElement {
   return b;
 }
 
+/** A button whose label is drawn by CSS from `data-label`, like the copy one. */
+function labelButton(cls: string, label: Key, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = cls;
+  b.dataset.label = t(label);
+  b.dataset.labelKey = label;
+  b.setAttribute("aria-label", t(label));
+  b.onclick = onClick;
+  return b;
+}
+
+/** Puts a sent prompt back in the composer, to change and send it again. */
+function editButton(bubble: HTMLElement): HTMLButtonElement {
+  return labelButton("edit-prompt", "edit", () => {
+    inputEl.value = bubble.querySelector(".msg-text")?.textContent ?? "";
+    inputEl.focus();
+    inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    recall = -1;
+    renderSlash();
+  });
+}
+
+const dropRetry = () => messagesEl.querySelectorAll(".retry").forEach((el) => el.remove());
+
+/** Sends the last prompt again: only offered under the latest answer or error. */
+function offerRetry(under: Element | null | undefined): void {
+  dropRetry();
+  const blocks = lastBlocks;
+  if (!blocks || !under) return;
+  under.append(
+    labelButton("retry", "retry", () => {
+      if (!ready || busy || submitting) return;
+      dropRetry();
+      post({ type: "hub", msg: { type: "prompt", blocks } });
+    }),
+  );
+}
+
 function renderAnswer(el: HTMLElement, body: string): void {
+  el.dataset.source = body;
   el.replaceChildren(renderMarkdown(body));
   for (const code of el.querySelectorAll("pre > code")) code.parentElement!.append(copyButton(() => code.textContent ?? "", "copy.code"));
   el.append(copyButton(() => body, "copy.answer"));
@@ -628,9 +691,10 @@ function menuKey(e: KeyboardEvent): boolean {
 const ACTIVITY_ICON: Record<ActivityEntry["status"], string> = { done: "✔", denied: "⛔", error: "✖" };
 
 function renderActivity(): void {
-  activityEmptyEl.hidden = activityLog.length > 0;
+  const shown = activityErrorsEl.checked ? activityLog.filter((e) => e.status !== "done") : activityLog;
+  activityEmptyEl.hidden = shown.length > 0;
   activityLogEl.replaceChildren(
-    ...activityLog
+    ...shown
       .slice()
       .reverse()
       .map((e) => {
@@ -660,13 +724,57 @@ const dateFormat = (lang: Lang) =>
   new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 let DATE_FMT = dateFormat("it");
 
+const storeChats = (list: ChatEntry[]) => {
+  chats = list;
+  renderChats();
+  void chrome.storage.local.set({ chats }).catch(() => {});
+};
+
+function chatButton(cls: string, symbol: string, label: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = cls;
+  b.textContent = symbol;
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.onclick = onClick;
+  return b;
+}
+
+/** The title being edited: Enter or leaving the field saves, Esc gives up. */
+function renameInput(c: ChatEntry): HTMLInputElement {
+  const input = document.createElement("input");
+  input.className = "chat-rename";
+  input.value = c.title;
+  input.setAttribute("aria-label", t("history.rename"));
+  const finish = (save: boolean) => {
+    if (renaming !== c.id) return;
+    renaming = undefined;
+    if (save) storeChats(renameChat(chats, c.id, input.value));
+    else renderChats();
+  };
+  input.onkeydown = (e) => {
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    finish(e.key === "Enter");
+  };
+  input.onblur = () => finish(true);
+  return input;
+}
+
 function renderChats(): void {
   renderHeader();
-  chatEmptyEl.hidden = chats.length > 0;
+  const shown = searchChats(chats, chatSearchEl.value);
+  chatEmptyEl.hidden = shown.length > 0;
   chatListEl.replaceChildren(
-    ...chats.map((c) => {
+    ...shown.map((c) => {
       const li = document.createElement("li");
       if (c.id === currentChat) li.setAttribute("aria-current", "true");
+      if (c.pinned) li.dataset.pinned = "";
+      if (renaming === c.id) {
+        li.append(renameInput(c));
+        return li;
+      }
       const open = document.createElement("button");
       open.type = "button";
       open.className = "chat-open";
@@ -680,14 +788,16 @@ function renderChats(): void {
         (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
         if (c.id !== currentChat) void startSession(c.id);
       };
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "chat-del";
-      del.textContent = "✕";
-      del.title = t("history.remove");
+      const pin = chatButton("chat-pin", "📌", t(c.pinned ? "history.unpin" : "history.pin"), () => storeChats(togglePin(chats, c.id)));
+      pin.setAttribute("aria-pressed", String(!!c.pinned));
+      const rename = chatButton("chat-edit", "✎", t("history.rename"), () => {
+        renaming = c.id;
+        renderChats();
+        chatListEl.querySelector<HTMLInputElement>(".chat-rename")?.select();
+      });
+      const del = chatButton("chat-del", "✕", t("history.remove"), () => void chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) }));
       del.setAttribute("aria-label", t("remove.named", { name: c.title }));
-      del.onclick = () => chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) });
-      li.append(open, del);
+      li.append(open, pin, rename, del);
       return li;
     }),
   );
@@ -753,13 +863,16 @@ function onHub(msg: HubToExt): void {
     case "prompt.done":
       endAgent();
       setBusy(false);
-      if (msg.stopReason !== "end_turn") add("msg notice", t("interrupted", { reason: msg.stopReason }));
-      else setBot("happy", 1600);
+      if (msg.stopReason !== "end_turn") offerRetry(add("msg notice", t("interrupted", { reason: msg.stopReason })));
+      else {
+        setBot("happy", 1600);
+        offerRetry([...messagesEl.querySelectorAll(".msg.agent")].at(-1));
+      }
       break;
     case "prompt.error":
       endAgent();
       setBusy(false);
-      add("msg notice error", t("error", { message: msg.message }));
+      offerRetry(add("msg notice error", t("error", { message: msg.message })));
       setBot("sad", 2500);
       break;
   }
@@ -878,7 +991,11 @@ function onMessage(m: SwToPanel): void {
     case "user.prompt": {
       endAgent();
       const bubble = add("msg user");
-      if (m.text) userTextEl(bubble).textContent = m.text;
+      if (m.text) {
+        userTextEl(bubble).textContent = m.text;
+        bubble.append(editButton(bubble));
+      }
+      dropRetry();
       for (const img of m.images ?? []) addUserImage(bubble, img);
       setBusy(true);
       break;
@@ -950,6 +1067,7 @@ async function submit(): Promise<void> {
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
+      lastBlocks = blocks;
       if (typed) rememberPrompt(typed);
       inputEl.value = "";
       renderSlash();
@@ -1008,6 +1126,24 @@ $("activity-clear").onclick = () => {
   renderActivity();
   void chrome.storage.local.set({ activityLog: [] }).catch(() => {});
 };
+chatSearchEl.oninput = () => renderChats();
+$("chat-export").onclick = () => {
+  const title = chatTitleEl.textContent || "Copilot";
+  download(fileName(title, "md"), transcript(messagesEl, title, t("export.you")), "text/markdown");
+};
+activityErrorsEl.onchange = () => renderActivity();
+$("activity-export").onclick = () => download("copilot-activity.json", `${JSON.stringify(activityLog, null, 2)}\n`, "application/json");
+/** Esc stops the answer (unless it just closed a menu or a popup), Alt+N starts a new session. */
+document.addEventListener("keydown", (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN") {
+    e.preventDefault();
+    void startSession();
+    return;
+  }
+  if (e.defaultPrevented || e.key !== "Escape" || !busy || isOverlayOpen()) return;
+  e.preventDefault();
+  post({ type: "hub", msg: { type: "cancel" } });
+});
 composerEl.addEventListener("submit", (e) => {
   e.preventDefault();
   void submit();

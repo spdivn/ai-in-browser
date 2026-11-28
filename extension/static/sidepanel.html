@@ -121,6 +121,19 @@
 
     <div id="history" popover>
       <h2 data-i18n="history">Chat recenti</h2>
+      <div class="history-tools">
+        <input
+          id="chat-search"
+          type="search"
+          placeholder="Cerca nelle chat"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Cerca nelle chat"
+          data-i18n-placeholder="history.search"
+          data-i18n-aria="history.search"
+        />
+        <button id="chat-export" type="button" data-i18n="history.export">Esporta chat</button>
+      </div>
       <ul id="chat-list" class="chat-list"></ul>
       <p id="chat-empty" class="chat-empty" data-i18n="history.empty">Nessuna chat ancora.</p>
     </div>
@@ -208,6 +221,10 @@
       <div class="field log-head">
         <span data-i18n="activity">Registro attività</span>
         <button id="activity-clear" type="button" data-i18n="activity.clear">Svuota</button>
+      </div>
+      <div class="log-tools">
+        <label class="check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Solo errori e rifiuti</span></label>
+        <button id="activity-export" type="button" data-i18n="activity.export">Esporta</button>
       </div>
       <ol id="activity-log" class="activity-log"></ol>
       <p id="activity-empty" class="chat-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>

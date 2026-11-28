@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
+import { transcript } from "../extension/src/sidepanel/transcript";
+import { fileName } from "../extension/src/sidepanel/download";
 import { pushHistory, quote } from "../extension/src/sidepanel/composer";
 import { expandSlash, isValidName, savePrompt } from "../extension/src/sidepanel/saved-prompts";
 import { isCopilotCommand, menuEntries } from "../extension/src/sidepanel/command-menu";
@@ -51,6 +53,33 @@ describe("renderMarkdown blocks", () => {
   it("keeps markup out of blocks", () => {
     const div = html("# <img src=x>\n- <b>x</b>\n> <i>");
     expect(div.querySelector("img, b, i")).toBeNull();
+  });
+});
+
+describe("renderMarkdown tables", () => {
+  it("renders a pipe table with alignment, keeping markup out", () => {
+    const div = html("Dati:\n| a | b |\n|:--|--:|\n| <i>x</i> | 1\\|2 |\n| y |\nfine");
+    expect([...div.querySelectorAll("th")].map((c) => c.textContent)).toEqual(["a", "b"]);
+    expect([...div.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["<i>x</i>", "1|2", "y", ""]);
+    expect(div.querySelector<HTMLElement>("th:last-child")!.style.textAlign).toBe("right");
+    expect(div.querySelector("i")).toBeNull();
+    expect(div.textContent).toContain("fine");
+  });
+
+  it("leaves lines with a pipe alone without a separator row", () => {
+    expect(html("a | b\nc").querySelector("table")).toBeNull();
+    expect(html("a | b\n---").querySelector("table")).toBeNull();
+  });
+});
+
+describe("chat export", () => {
+  it("writes user messages and answer sources as markdown", () => {
+    const box = document.createElement("div");
+    box.innerHTML = '<div class="msg user"><span class="msg-text">ciao</span></div><div class="activity">x</div><div class="msg agent">reso</div>';
+    box.querySelector<HTMLElement>(".agent")!.dataset.source = "**ecco**";
+    expect(transcript(box, "Titolo", "Tu")).toBe("# Titolo\n\n## Tu\n\nciao\n\n## Copilot\n\n**ecco**\n");
+    expect(fileName("Perché no? / 2", "md")).toBe("perche-no-2.md");
+    expect(fileName("…", "md")).toBe("copilot.md");
   });
 });
 
@@ -283,6 +312,61 @@ describe("side panel connection", () => {
     expect(ports).toHaveLength(2);
     last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
     expect(el<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
+  const agentChunk = (text: string) => ({
+    type: "hub",
+    msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+  });
+  const sentOfType = (type: string) => last().sent.filter((m) => (m as { msg?: { type?: string } }).msg?.type === type);
+  const submit = async (text: string) => {
+    el<HTMLTextAreaElement>("input").value = text;
+    el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(sentOfType("prompt").length).toBeGreaterThan(0));
+  };
+
+  it("offers to regenerate the latest answer and to edit a sent prompt", async () => {
+    await submit("domanda");
+    last().emit({ type: "user.prompt", text: "domanda" });
+    last().emit(agentChunk("risposta"));
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    document.querySelector<HTMLButtonElement>(".msg.agent .retry")!.click();
+    expect(sentOfType("prompt")).toHaveLength(2);
+    expect(sentOfType("prompt")[1]).toEqual(sentOfType("prompt")[0]);
+    expect(document.querySelector(".retry")).toBeNull();
+
+    document.querySelector<HTMLButtonElement>(".msg.user .edit-prompt")!.click();
+    expect(el<HTMLTextAreaElement>("input").value).toBe("domanda");
+  });
+
+  it("stops the answer with Esc and starts a session with Alt+N", async () => {
+    last().emit({ type: "user.prompt", text: "ciao" });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(sentOfType("cancel")).toHaveLength(1);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", code: "KeyN", altKey: true, cancelable: true }));
+    await vi.waitFor(() => expect(sentOfType("session.start").length).toBeGreaterThan(0));
+  });
+
+  it("searches, pins and renames recent chats", () => {
+    const titles = () => [...document.querySelectorAll("#chat-list .chat-open span")].map((e) => e.textContent);
+    const search = el<HTMLInputElement>("chat-search");
+    search.value = "jira";
+    search.dispatchEvent(new Event("input"));
+    expect(titles()).toEqual(["Riassumi Jira"]);
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+
+    document.querySelectorAll<HTMLButtonElement>(".chat-pin")[1]!.click();
+    expect(titles()[0]).toBe("Attuale");
+
+    document.querySelector<HTMLButtonElement>(".chat-edit")!.click();
+    const input = document.querySelector<HTMLInputElement>(".chat-rename")!;
+    input.value = "Nuovo nome";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+    expect(titles()[0]).toBe("Nuovo nome");
+    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({
+      chats: expect.arrayContaining([expect.objectContaining({ id: "cur", title: "Nuovo nome", pinned: true, named: true })]),
+    });
   });
 
   it("moves the robot through its states during a turn", () => {

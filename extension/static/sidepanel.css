@@ -1856,3 +1856,133 @@ body[data-bot="sad"] .bot-eye {
     animation: none !important;
   }
 }
+
+/* Chat list tools */
+.history-tools,
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.log-tools {
+  justify-content: space-between;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.history-tools input,
+.chat-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+}
+.history-tools button,
+.log-tools button {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.chat-pin,
+.chat-edit {
+  flex: none;
+  padding: 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-pin {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.chat-pin[aria-pressed="true"] {
+  filter: none;
+  opacity: 1;
+}
+.chat-edit:hover,
+.chat-edit:focus-visible,
+.chat-pin:hover,
+.chat-pin:focus-visible {
+  background: var(--surface-2);
+  opacity: 1;
+}
+
+/* Edit a sent prompt, regenerate an answer */
+.msg.user {
+  position: relative;
+}
+.edit-prompt,
+.retry {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.edit-prompt::after,
+.retry::after {
+  content: attr(data-label);
+}
+.edit-prompt {
+  position: absolute;
+  right: calc(100% + 4px);
+  bottom: 4px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.msg.user:hover > .edit-prompt,
+.edit-prompt:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .edit-prompt {
+    opacity: 1;
+  }
+}
+.retry {
+  display: block;
+  margin: 8px 0 0;
+  padding: 2px 8px;
+}
+.msg.notice .retry {
+  display: inline-block;
+  margin: 0 0 0 8px;
+}
+
+/* Tables in answers */
+.table-wrap {
+  margin: 6px 0;
+  overflow-x: auto;
+}
+.table-wrap table {
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.table-wrap th,
+.table-wrap td {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.table-wrap th {
+  background: var(--surface-2);
+}
+.msg.agent .table-wrap + br,
+.msg.agent br:has(+ .table-wrap) {
+  display: none;
+}
