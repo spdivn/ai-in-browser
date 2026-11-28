@@ -1,5 +1,5 @@
 // Minimal, XSS-safe markdown: builds DOM nodes, untrusted text only ever lands in text nodes.
-const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)/g;
+const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|(?<!\w)_([^_\s][^_\n]*?)_(?!\w)/g;
 
 function isWebUrl(raw: string): boolean {
   try {
@@ -20,13 +20,17 @@ function appendText(parent: Node, text: string): void {
 function appendInline(parent: Node, text: string): void {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
-    const [whole, code, bold, label, href] = m;
+    const [whole, code, bold, label, href, em1, em2] = m;
     if (label !== undefined && !isWebUrl(href)) continue;
     appendText(parent, text.slice(last, m.index));
     last = m.index + whole.length;
     if (code !== undefined) {
       const el = document.createElement("code");
       el.textContent = code;
+      parent.appendChild(el);
+    } else if (em1 !== undefined || em2 !== undefined) {
+      const el = document.createElement("em");
+      appendText(el, em1 ?? em2);
       parent.appendChild(el);
     } else if (bold !== undefined) {
       const el = document.createElement("strong");
@@ -44,12 +48,74 @@ function appendInline(parent: Node, text: string): void {
   appendText(parent, text.slice(last));
 }
 
-/** Renders text, `code`, **bold**, http(s) links and ``` fences (an unclosed fence is rendered while streaming). */
+const HEADING = /^(#{1,6})\s+(.*)$/;
+const BULLET = /^\s*[-*+]\s+(.*)$/;
+const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
+const QUOTE = /^>\s?(.*)$/;
+
+function listKind(line: string): "ul" | "ol" | null {
+  return BULLET.test(line) ? "ul" : NUMBERED.test(line) ? "ol" : null;
+}
+
+/** Headings, lists and quotes; runs of other lines keep the inline rendering with line breaks. */
+function appendBlocks(parent: Node, text: string): void {
+  const lines = text.split("\n");
+  let plain: string[] = [];
+  const flush = () => {
+    if (plain.length) appendInline(parent, plain.join("\n"));
+    plain = [];
+  };
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    const heading = HEADING.exec(line);
+    const kind = listKind(line);
+    if (heading) {
+      flush();
+      const h = document.createElement(heading[1].length <= 2 ? "h3" : "h4");
+      appendInline(h, heading[2]);
+      parent.appendChild(h);
+      i++;
+    } else if (kind) {
+      flush();
+      const list = document.createElement(kind);
+      const first = NUMBERED.exec(line);
+      if (first && first[1] !== "1") list.setAttribute("start", first[1]);
+      while (i < lines.length) {
+        if (listKind(lines[i]) === kind) {
+          const li = document.createElement("li");
+          appendInline(li, kind === "ul" ? BULLET.exec(lines[i])![1] : NUMBERED.exec(lines[i])![2]);
+          list.appendChild(li);
+          i++;
+          continue;
+        }
+        // Blank lines between items of the same list do not end it.
+        let j = i;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j > i && j < lines.length && listKind(lines[j]) === kind) i = j;
+        else break;
+      }
+      parent.appendChild(list);
+    } else if (QUOTE.test(line)) {
+      flush();
+      const quote: string[] = [];
+      while (i < lines.length && QUOTE.test(lines[i])) quote.push(QUOTE.exec(lines[i++])![1]);
+      const bq = document.createElement("blockquote");
+      appendInline(bq, quote.join("\n"));
+      parent.appendChild(bq);
+    } else {
+      plain.push(line);
+      i++;
+    }
+  }
+  flush();
+}
+
+/** Renders text, `code`, **bold**, *italic*, http(s) links, headings, lists, quotes and ``` fences (an unclosed fence is rendered while streaming). */
 export function renderMarkdown(src: string): DocumentFragment {
   const frag = document.createDocumentFragment();
   src.split("```").forEach((part, i) => {
     if (i % 2 === 0) {
-      appendInline(frag, part);
+      appendBlocks(frag, part);
       return;
     }
     const nl = part.indexOf("\n");

@@ -36,6 +36,10 @@ let execChain: Promise<unknown> = Promise.resolve();
 const hubBackoff = new Backoff();
 let hubRetryTimer: ReturnType<typeof setTimeout> | undefined;
 
+const SELECTION_MENU = "ask-selection";
+/** A selection sent from the context menu before any panel was connected to receive it. */
+let pendingQuote: string | undefined;
+
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
   .get(["perm", "lang"])
@@ -45,7 +49,10 @@ const permReady = chrome.storage.local
   })
   .catch(() => {});
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.lang) setLang(resolveLang(changes.lang.newValue));
+  if (changes.lang) {
+    setLang(resolveLang(changes.lang.newValue));
+    chrome.contextMenus?.update(SELECTION_MENU, { title: t("menu.askSelection") }, () => void chrome.runtime.lastError);
+  }
   if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
@@ -290,6 +297,10 @@ chrome.runtime.onConnect.addListener((port) => {
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
+  if (pendingQuote) {
+    port.postMessage({ type: "composer.insert", text: pendingQuote } satisfies SwToPanel);
+    pendingQuote = undefined;
+  }
   port.onDisconnect.addListener(() => panels.delete(port));
   port.onMessage.addListener((m: PanelToSw) => void onPanelMessage(port, m));
 });
@@ -341,5 +352,17 @@ chrome.notifications.onClicked.addListener((id) => void chrome.notifications.cle
 
 // Keep the hub (and thus terminal MCP access) alive while Chrome runs.
 chrome.runtime.onStartup.addListener(connectHub);
-chrome.runtime.onInstalled.addListener(connectHub);
+chrome.runtime.onInstalled.addListener(() => {
+  connectHub();
+  void permReady.then(() =>
+    chrome.contextMenus.create({ id: SELECTION_MENU, title: t("menu.askSelection"), contexts: ["selection"] }, () => void chrome.runtime.lastError),
+  );
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== SELECTION_MENU || !info.selectionText) return;
+  // open() must run within the click's user gesture, before any await.
+  if (tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  if (panels.size > 0) broadcast({ type: "composer.insert", text: info.selectionText });
+  else pendingQuote = info.selectionText;
+});
 connectHub();

@@ -2,6 +2,7 @@ import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../sh
 import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
+import { pushHistory, quote } from "./composer";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, type ChatEntry } from "../chats";
@@ -96,9 +97,15 @@ let pageContextResolver: ((r: { context?: PageContext; error?: string }) => void
 const toolEls = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
+/** Sent prompts recalled with ↑/↓; `recall` is -1 while editing the draft. */
+let promptHistory: string[] = [];
+let recall = -1;
+let draft = "";
+
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme", "lang"])
+  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory"])
   .then((r) => {
+    if (Array.isArray(r.promptHistory)) promptHistory = r.promptHistory.filter((p): p is string => typeof p === "string");
     applyLang(resolveLang(r.lang));
     setTheme({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined) });
     chats = (r.chats as ChatEntry[] | undefined) ?? [];
@@ -378,7 +385,7 @@ function renderUpdate(v: UpdateView): void {
     if (pending || !body) return;
     if (busy) setStatus(t("status.writing"), "busy");
     agentEl ??= add("msg agent");
-    agentEl.replaceChildren(renderMarkdown(body));
+    renderAnswer(agentEl, body);
     refreshComposer();
     scrollToEnd();
     return;
@@ -409,6 +416,66 @@ function renderUpdate(v: UpdateView): void {
   } else {
     add("msg notice", v.text);
   }
+}
+
+/** The label is drawn from `data-label` by CSS, so it never ends up in the message text. */
+function copyButton(getText: () => string, aria: Key): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "copy";
+  b.dataset.label = t("copy");
+  b.setAttribute("aria-label", t(aria));
+  b.onclick = () => {
+    navigator.clipboard.writeText(getText()).then(
+      () => {
+        b.dataset.label = t("copied");
+        setTimeout(() => (b.dataset.label = t("copy")), 1500);
+      },
+      () => {},
+    );
+  };
+  return b;
+}
+
+function renderAnswer(el: HTMLElement, body: string): void {
+  el.replaceChildren(renderMarkdown(body));
+  for (const code of el.querySelectorAll("pre > code")) code.parentElement!.append(copyButton(() => code.textContent ?? "", "copy.code"));
+  el.append(copyButton(() => body, "copy.answer"));
+}
+
+/** Puts quoted page text at the top of the composer, keeping what the user already wrote below it. */
+function insertQuote(text: string): void {
+  const head = `${quote(text)}\n\n`;
+  inputEl.value = head + inputEl.value;
+  inputEl.focus();
+  inputEl.setSelectionRange(head.length, head.length);
+  recall = -1;
+}
+
+function rememberPrompt(text: string): void {
+  promptHistory = pushHistory(promptHistory, text);
+  recall = -1;
+  void chrome.storage.local.set({ promptHistory }).catch(() => {});
+}
+
+/** ↑ at the start of the composer goes back in the prompt history, ↓ at the end goes forward. */
+function recallPrompt(e: KeyboardEvent): boolean {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || promptHistory.length === 0) return false;
+  const { selectionStart: start, selectionEnd: end, value } = inputEl;
+  if (e.key === "ArrowUp" && start === 0 && end === 0 && recall < promptHistory.length - 1) {
+    if (recall === -1) draft = value;
+    recall++;
+    inputEl.value = promptHistory[promptHistory.length - 1 - recall]!;
+    inputEl.setSelectionRange(0, 0);
+    return true;
+  }
+  if (e.key === "ArrowDown" && start === value.length && end === value.length && recall >= 0) {
+    recall--;
+    inputEl.value = recall === -1 ? draft : promptHistory[promptHistory.length - 1 - recall]!;
+    inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    return true;
+  }
+  return false;
 }
 
 /** Starts or resumes a session. `auto` marks a restart after a crash, which the recovery budget limits. */
@@ -655,6 +722,9 @@ function onMessage(m: SwToPanel): void {
     case "page.context.result":
       resolvePageContext(m);
       break;
+    case "composer.insert":
+      insertQuote(m.text);
+      break;
   }
 }
 
@@ -689,6 +759,7 @@ async function submit(): Promise<void> {
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
+      if (text) rememberPrompt(text);
       inputEl.value = "";
       pendingImages = pendingImages.filter((p) => !images.includes(p));
       renderThumbs();
@@ -756,6 +827,10 @@ imageFileEl.onchange = () => {
 };
 inputEl.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
+  if (recallPrompt(e)) {
+    e.preventDefault();
+    return;
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     composerEl.requestSubmit();

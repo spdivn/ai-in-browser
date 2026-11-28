@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
+import { pushHistory, quote } from "../extension/src/sidepanel/composer";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
@@ -31,6 +32,36 @@ describe("renderMarkdown", () => {
       expect(div.querySelector("a")).toBeNull();
       expect(div.textContent).toBe(bad);
     }
+  });
+});
+
+describe("renderMarkdown blocks", () => {
+  it("renders headings, lists, quotes and italics", () => {
+    expect(html("## Titolo\n### Sotto").innerHTML).toBe("<h3>Titolo</h3><h4>Sotto</h4>");
+    expect(html("Passi:\n- uno\n\n- **due**\nfine").innerHTML).toBe("Passi:<ul><li>uno</li><li><strong>due</strong></li></ul>fine");
+    expect(html("3. c\n4) d").innerHTML).toBe('<ol start="3"><li>c</li><li>d</li></ol>');
+    expect(html("> a\n> b").innerHTML).toBe("<blockquote>a<br>b</blockquote>");
+    expect(html("*a* e _b_ ma non snake_case_name né 2*3*4").innerHTML).toBe("<em>a</em> e <em>b</em> ma non snake_case_name né 2*3*4");
+  });
+
+  it("keeps markup out of blocks", () => {
+    const div = html("# <img src=x>\n- <b>x</b>\n> <i>");
+    expect(div.querySelector("img, b, i")).toBeNull();
+  });
+});
+
+describe("composer helpers", () => {
+  it("keeps a bounded prompt history without blanks or repeats", () => {
+    expect(pushHistory(["a"], " a ")).toEqual(["a"]);
+    expect(pushHistory(["a"], "  ")).toEqual(["a"]);
+    expect(pushHistory(["a"], "b")).toEqual(["a", "b"]);
+    const full = Array.from({ length: 50 }, (_, i) => String(i));
+    expect(pushHistory(full, "x")).toEqual([...full.slice(1), "x"]);
+  });
+
+  it("quotes a selection line by line, cutting long ones", () => {
+    expect(quote(" uno\r\n\ndue ")).toBe("> uno\n>\n> due");
+    expect(quote("x".repeat(20_000))).toHaveLength(2 + 10_000 + 1);
   });
 });
 
@@ -401,6 +432,57 @@ describe("side panel connection", () => {
     expect(blocks.at(-1).text).toContain("[Interface note, do not mention it:");
     last().emit({ type: "user.prompt", text: "hello" });
     expect(el("status").textContent).toBe("Copilot is thinking…");
+  });
+
+  it("copies an answer and its code blocks without the copy labels leaking into the text", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    last().emit({ type: "user.prompt", text: "codice?" });
+    const body = "Ecco:\n```js\nlet a = 1;\n```";
+    last().emit({ type: "hub", msg: { type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: body } } } });
+    const answer = el("messages").querySelector(".msg.agent")!;
+    expect(answer.textContent).toBe("Ecco:let a = 1;");
+    answer.querySelector<HTMLButtonElement>("pre .copy")!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("let a = 1;"));
+    const copyAll = answer.querySelector<HTMLButtonElement>(":scope > .copy")!;
+    copyAll.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(body));
+    expect(copyAll.dataset.label).toBe("Copiato");
+    vi.advanceTimersByTime(1500);
+    expect(copyAll.dataset.label).toBe("Copia");
+  });
+
+  it("recalls sent prompts with the arrow keys and restores the draft", async () => {
+    const input = el<HTMLTextAreaElement>("input");
+    const key = (k: string) => input.dispatchEvent(new KeyboardEvent("keydown", { key: k, cancelable: true }));
+    for (const text of ["primo", "secondo"]) {
+      input.value = text;
+      el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+      await vi.waitFor(() => expect(input.value).toBe(""));
+      last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    }
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ promptHistory: ["primo", "secondo"] });
+    input.value = "bozza";
+    input.setSelectionRange(0, 0);
+    key("ArrowUp");
+    expect(input.value).toBe("secondo");
+    key("ArrowUp");
+    expect(input.value).toBe("primo");
+    key("ArrowUp");
+    expect(input.value).toBe("primo");
+    input.setSelectionRange(input.value.length, input.value.length);
+    key("ArrowDown");
+    expect(input.value).toBe("secondo");
+    key("ArrowDown");
+    expect(input.value).toBe("bozza");
+  });
+
+  it("puts a selection sent from the context menu above the draft", () => {
+    const input = el<HTMLTextAreaElement>("input");
+    input.value = "spiega";
+    last().emit({ type: "composer.insert", text: "riga 1\nriga 2" });
+    expect(input.value).toBe("> riga 1\n> riga 2\n\nspiega");
+    expect(input.selectionStart).toBe("> riga 1\n> riga 2\n\n".length);
   });
 
   it("does not ask again for a title once the chat has one", async () => {

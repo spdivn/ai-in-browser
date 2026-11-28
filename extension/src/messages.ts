@@ -19,7 +19,8 @@ export type SwToPanel =
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
   | { type: "request.resolved"; id: string }
   | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
-  | { type: "page.context.result"; context?: PageContext; error?: string };
+  | { type: "page.context.result"; context?: PageContext; error?: string }
+  | { type: "composer.insert"; text: string };
 
 export type PanelToSw =
   | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
