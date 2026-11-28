@@ -383,27 +383,23 @@ describe("side panel connection", () => {
     expect(el("mentions").textContent).toContain("@Doc");
   });
 
-  it("imports settings only after confirmation", async () => {
-    const file = new File(
-      [
-        JSON.stringify({
-          app: "copilot-in-browser",
-          allowlist: ["ok.it"],
-          savedPrompts: [{ name: "p", text: "TESTO PROMPT" }],
-          instructions: { sites: [{ host: "a.it", text: "TESTO SITO" }] },
-        }),
-      ],
-      "s.json",
-    );
-    const input = el<HTMLInputElement>("settings-file");
-    Object.defineProperty(input, "files", { value: [file], configurable: true });
-    input.dispatchEvent(new Event("change"));
-    await vi.waitFor(() => expect(el("requests").textContent).toContain("ok.it"));
-    expect(el("requests").textContent).toContain("/p: TESTO PROMPT");
-    expect(el("requests").textContent).toContain("a.it: TESTO SITO");
-    expect(chrome.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ perm: expect.anything() }));
-    el("requests").querySelector("button")!.click();
-    expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ perm: expect.objectContaining({ mode: "ask", allowlist: ["ok.it"] }) }));
+  it("keeps quick theme choices in the popover and opens the settings page for the rest", () => {
+    const set = (globalThis as any).chrome.storage.local.set;
+    const radio = el("themes").querySelector<HTMLInputElement>('input[value="smeraldo"]')!;
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(set).toHaveBeenCalledWith({ theme: expect.objectContaining({ preset: "smeraldo", scheme: "system" }) });
+    el<HTMLSelectElement>("scheme").value = "light";
+    el("scheme").dispatchEvent(new Event("change"));
+    expect(document.documentElement.dataset.scheme).toBe("light");
+
+    el<HTMLInputElement>("selection-button").checked = false;
+    el("selection-button").dispatchEvent(new Event("change"));
+    expect(set).toHaveBeenLastCalledWith({ selectionButton: false });
+
+    (chrome.runtime as any).openOptionsPage = vi.fn(async () => {});
+    el("open-settings").click();
+    expect(chrome.runtime.openOptionsPage).toHaveBeenCalled();
   });
 
   it("moves the robot through its states during a turn", () => {
@@ -431,37 +427,6 @@ describe("side panel connection", () => {
     expect(bot()).toBe("sad");
     last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
     expect(bot()).toBe("idle");
-  });
-
-  it("adds a site to the allowlist from the settings panel", async () => {
-    const set = (globalThis as any).chrome.storage.local.set;
-    const input = el<HTMLInputElement>("allow-input");
-    input.value = "https://Jira.Example.com/browse/X";
-    el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: { mode: "ask", allowlist: ["jira.example.com"], blocklist: [] } }));
-    expect(input.value).toBe("");
-
-    set.mockClear();
-    input.value = "non valido";
-    el("allow-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    expect(set).not.toHaveBeenCalled();
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("excludes a site, moving it out of the allowlist, and removes it again", async () => {
-    const set = (globalThis as any).chrome.storage.local.set;
-    const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
-    const perm = { mode: "auto", allowlist: ["bank.it", "a.com"] };
-    for (const l of listeners) l({ perm: { newValue: perm } });
-    el<HTMLInputElement>("block-input").value = "bank.it";
-    el("block-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    const excluded = { mode: "auto", allowlist: ["a.com"], blocklist: ["bank.it"] };
-    await vi.waitFor(() => expect(set).toHaveBeenCalledWith({ perm: excluded }));
-    for (const l of listeners) l({ perm: { newValue: excluded } });
-    expect(el("blocklist").textContent).toContain("bank.it");
-    expect(el("allowlist").textContent).not.toContain("bank.it");
-    el("blocklist").querySelector("button")!.click();
-    expect(set).toHaveBeenLastCalledWith({ perm: { ...excluded, blocklist: [] } });
   });
 
   it("asks before turning on Tutto, and shows a warning line while it is on", async () => {
@@ -615,14 +580,11 @@ describe("side panel connection", () => {
   });
 
   it("switches the whole panel to English from the settings", async () => {
-    const set = (globalThis as any).chrome.storage.local.set;
     const listeners = (globalThis as any).chrome.storage.onChanged.addListener.mock.calls.map((c: any[]) => c[0]);
-    await vi.waitFor(() => expect(el<HTMLSelectElement>("lang").value).toBe("it"));
+    await vi.waitFor(() => expect(document.documentElement.lang).toBe("it"));
     expect(el("status").textContent).toBe("Pronto");
 
-    el<HTMLSelectElement>("lang").value = "en";
-    el("lang").dispatchEvent(new Event("change"));
-    expect(set).toHaveBeenCalledWith({ lang: "en" });
+    // The language is chosen in the settings page: the panel follows the stored value.
     for (const f of listeners) f({ lang: { newValue: "en" } });
 
     expect(document.documentElement.lang).toBe("en");
@@ -694,16 +656,9 @@ describe("side panel connection", () => {
     expect(input.selectionStart).toBe("> riga 1\n> riga 2\n\n".length);
   });
 
-  it("saves a prompt, completes it with Tab and sends it expanded", async () => {
-    el<HTMLInputElement>("prompt-name").value = "a b";
-    el<HTMLTextAreaElement>("prompt-text").value = "Riassumi";
-    el("prompt-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    expect(el("prompt-name").getAttribute("aria-invalid")).toBe("true");
-    el<HTMLInputElement>("prompt-name").value = "/riassunto";
-    el("prompt-form").dispatchEvent(new Event("submit", { cancelable: true }));
-    expect(chrome.storage.local.set).toHaveBeenCalledWith({ savedPrompts: [{ name: "riassunto", text: "Riassumi" }] });
-    expect(el("prompt-list").textContent).toContain("/riassunto");
-
+  it("completes a saved prompt with Tab and sends it expanded", async () => {
+    const [onChanged] = (chrome.storage.onChanged.addListener as any).mock.calls.at(-1);
+    onChanged({ savedPrompts: { newValue: [{ name: "riassunto", text: "Riassumi" }] } });
     const input = el<HTMLTextAreaElement>("input");
     input.value = "/ria";
     input.dispatchEvent(new Event("input"));
@@ -717,9 +672,6 @@ describe("side panel connection", () => {
     const blocks = (last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks;
     expect(blocks[0]).toEqual({ type: "text", text: "Riassumi\n\nin inglese" });
     expect(chrome.storage.local.set).toHaveBeenCalledWith({ promptHistory: ["/riassunto in inglese"] });
-
-    el("prompt-list").querySelector("button")!.click();
-    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ savedPrompts: [] });
   });
 
   it("lists Copilot commands, navigates them with the keyboard and sends a command alone", async () => {
@@ -761,26 +713,6 @@ describe("side panel connection", () => {
     await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
     expect(last().sent).not.toContainEqual({ type: "page.context" });
     expect((last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks).toEqual([{ type: "text", text: "/usage" }]);
-  });
-
-  it("shows the activity log newest first and clears it", () => {
-    const onChanged = (chrome.storage.onChanged.addListener as any).mock.calls.at(-1)[0];
-    expect(el("activity-empty").hidden).toBe(false);
-    onChanged({
-      activityLog: {
-        newValue: [
-          { at: Date.UTC(2026, 10, 28, 8, 0), name: "browser_click", status: "done", host: "a.it" },
-          { at: Date.UTC(2026, 10, 28, 8, 1), name: "browser_type", status: "denied", host: "a.it", detail: "Negato dall'utente" },
-        ],
-      },
-    });
-    const items = [...el("activity-log").querySelectorAll("li")].map((li) => li.textContent);
-    expect(items[0]).toContain("⛔ browser_type · a.it — Negato dall'utente");
-    expect(items[1]).toContain("✔ browser_click · a.it");
-    expect(el("activity-empty").hidden).toBe(true);
-    el("activity-clear").click();
-    expect(el("activity-log").children).toHaveLength(0);
-    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ activityLog: [] });
   });
 
   it("does not ask again for a title once the chat has one", async () => {
@@ -825,36 +757,6 @@ describe("side panel connection", () => {
     await vi.waitFor(() =>
       expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ chats: [{ id: "cur", title: "Attuale", updatedAt: 0 }] }),
     );
-  });
-
-  it("switches theme and scheme from the settings and shows custom colors only when needed", () => {
-    const set = (globalThis as any).chrome.storage.local.set;
-    const custom = el("custom-colors");
-    expect(custom.hidden).toBe(true);
-    const radio = el("themes").querySelector<HTMLInputElement>('input[value="smeraldo"]')!;
-    radio.checked = true;
-    radio.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(set).toHaveBeenCalledWith({ theme: expect.objectContaining({ preset: "smeraldo", scheme: "system" }) });
-    expect(document.documentElement.style.getPropertyValue("--brand-1")).not.toBe("");
-
-    const c = el("themes").querySelector<HTMLInputElement>('input[value="custom"]')!;
-    c.checked = true;
-    c.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(custom.hidden).toBe(false);
-    el<HTMLInputElement>("color-from").value = "#123456";
-    el("color-from").dispatchEvent(new Event("input", { bubbles: true }));
-    expect(set).toHaveBeenLastCalledWith({ theme: expect.objectContaining({ preset: "custom", custom: expect.objectContaining({ from: "#123456" }) }) });
-
-    el<HTMLSelectElement>("scheme").value = "light";
-    el("scheme").dispatchEvent(new Event("change"));
-    expect(document.documentElement.dataset.scheme).toBe("light");
-
-    el<HTMLInputElement>("contrast").checked = true;
-    el("contrast").dispatchEvent(new Event("change"));
-    expect(document.documentElement.dataset.contrast).toBe("high");
-    expect(el("themes").hidden).toBe(true);
-    expect(custom.hidden).toBe(true);
-    expect(set).toHaveBeenLastCalledWith({ theme: expect.objectContaining({ contrast: true, scheme: "light" }) });
   });
 
   it("backs off when the service worker keeps disconnecting", () => {

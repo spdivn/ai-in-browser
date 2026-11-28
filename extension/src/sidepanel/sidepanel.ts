@@ -1,14 +1,13 @@
 import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
-import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
+import { DEFAULT_PERMISSIONS, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { mentionAt, pushHistory, quote } from "./composer";
-import { NO_INSTRUCTIONS, dueInstructions, saveSiteInstruction, type Instructions } from "./instructions";
-import { exportBackup, mergeBackup, parseBackup, type Backup } from "./settings-io";
-import { expandSlash, fillVariables, isValidName, needsPage, savePrompt, type SavedPrompt } from "./saved-prompts";
+import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
+import { renderSwatches } from "./swatches";
+import { expandSlash, fillVariables, needsPage, type SavedPrompt } from "./saved-prompts";
 import { isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
-import type { ActivityEntry } from "../background/activity-log";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, instructionsBlock, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, searchChats, togglePin, type ChatEntry } from "../chats";
@@ -18,13 +17,12 @@ import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
 import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
-import { DEFAULT_THEME, PRESETS, applyTheme, type Scheme, type ThemeSettings } from "./theme";
+import { DEFAULT_THEME, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
 const chatTitleEl = $("chat-title");
 const modeEl = $<HTMLFieldSetElement>("mode");
-const cwdEl = $<HTMLInputElement>("cwd");
 const bannerEl = $("banner");
 const bannerTextEl = $("banner-text");
 const bannerRetryEl = $<HTMLButtonElement>("banner-retry");
@@ -56,21 +54,13 @@ let sentInstructions = new Set<string>();
 let pendingRun: Extract<SwToPanel, { type: "composer.run" }> | undefined;
 const mentionsEl = $("mentions");
 const pickEl = $<HTMLButtonElement>("pick");
-const instructionsEl = $<HTMLTextAreaElement>("instructions");
-const siteListEl = $("site-list");
-const siteHostEl = $<HTMLInputElement>("site-host");
-const siteTextEl = $<HTMLTextAreaElement>("site-text");
 /** The blocks of the last prompt sent from this panel, for "regenerate". */
 let lastBlocks: PromptBlock[] | undefined;
-const activityErrorsEl = $<HTMLInputElement>("activity-errors");
+const selectionEl = $<HTMLInputElement>("selection-button");
+let cwd = "";
 const chatEmptyEl = $("chat-empty");
 const schemeEl = $<HTMLSelectElement>("scheme");
-const contrastEl = $<HTMLInputElement>("contrast");
 const themesEl = $<HTMLFieldSetElement>("themes");
-const customColorsEl = $("custom-colors");
-const colorFromEl = $<HTMLInputElement>("color-from");
-const colorToEl = $<HTMLInputElement>("color-to");
-const langEl = $<HTMLSelectElement>("lang");
 const requestsEl = $("requests");
 const inputEl = $<HTMLTextAreaElement>("input");
 const attachEl = $<HTMLInputElement>("attach");
@@ -141,19 +131,16 @@ let menu: MenuEntry[] = [];
 let menuIndex = 0;
 /** Esc closes the menu until the input changes. */
 let menuDismissed = false;
-let activityLog: ActivityEntry[] = [];
 let recall = -1;
 let draft = "";
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "activityLog", "instructions"])
+  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "instructions", "selectionButton"])
   .then((r) => {
     instructions = (r.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
-    renderInstructions();
     savedPrompts = (r.savedPrompts as SavedPrompt[] | undefined) ?? [];
-    renderPrompts();
-    activityLog = (r.activityLog as ActivityEntry[] | undefined) ?? [];
-    renderActivity();
+    renderSlash();
+    selectionEl.checked = r.selectionButton !== false;
     if (Array.isArray(r.promptHistory)) promptHistory = r.promptHistory.filter((p): p is string => typeof p === "string");
     applyLang(resolveLang(r.lang));
     setTheme({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined) });
@@ -161,9 +148,8 @@ const settingsReady = chrome.storage.local
     renderChats();
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
     setMode(perm.mode);
-    cwdEl.value = (r.cwd as string | undefined) ?? "";
+    cwd = (r.cwd as string | undefined) ?? "";
     setDebug(r.debug === true);
-    renderAllowlist();
   })
   .catch(() => {});
 
@@ -297,41 +283,17 @@ function setDebug(on: boolean): void {
   document.body.classList.toggle("debug", on);
 }
 
-function renderSwatches(): void {
-  const swatch = (value: string, name: string, background: string) => {
-    const label = document.createElement("label");
-    label.title = name;
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = "theme";
-    input.value = value;
-    input.setAttribute("aria-label", name);
-    const span = document.createElement("span");
-    span.style.background = background;
-    label.append(input, span);
-    return label;
-  };
-  themesEl.replaceChildren(
-    ...Object.entries(PRESETS).map(([id, p]) => swatch(id, t(`theme.${id}` as Key), `linear-gradient(135deg, ${p.from}, ${p.to})`)),
-    swatch("custom", t("theme.custom"), "conic-gradient(#f03e3e, #fab005, #40c057, #228be6, #be4bdb, #f03e3e)"),
-  );
-}
-
 function setTheme(t: ThemeSettings): void {
   theme = t;
   applyTheme(document.documentElement, t);
   schemeEl.value = t.scheme;
-  contrastEl.checked = !!t.contrast;
   for (const r of themesEl.querySelectorAll<HTMLInputElement>("input")) r.checked = r.value === t.preset;
   themesEl.hidden = !!t.contrast;
-  customColorsEl.hidden = !!t.contrast || t.preset !== "custom";
-  colorFromEl.value = t.custom.from;
-  colorToEl.value = t.custom.to;
 }
 
-function saveTheme(t: ThemeSettings, crossFade = true): void {
-  // A cross-fade between the old and new colors; not while dragging a color picker, which fires on every move.
-  if (crossFade && document.startViewTransition && !reducedMotion.matches) document.startViewTransition(() => setTheme(t));
+function saveTheme(t: ThemeSettings): void {
+  // A cross-fade between the old and new colors.
+  if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(() => setTheme(t));
   else setTheme(t);
   void chrome.storage.local.set({ theme: t });
 }
@@ -382,15 +344,12 @@ function renderCopilotStatus(): void {
 function applyLang(lang: Lang): void {
   setLang(lang);
   document.documentElement.lang = lang;
-  langEl.value = lang;
   DATE_FMT = dateFormat(lang);
   localize(document);
   if (!busy) thinkingTextEl.textContent = t("thinking");
-  renderSwatches();
+  renderSwatches(themesEl);
   setTheme(theme);
   renderChats();
-  renderAllowlist();
-  renderInstructions();
   renderMentions();
   renderCopilotStatus();
   renderHostWarning();
@@ -597,40 +556,7 @@ function recallPrompt(e: KeyboardEvent): boolean {
   return false;
 }
 
-const promptListEl = $("prompt-list");
-const promptFormEl = $<HTMLFormElement>("prompt-form");
-const promptNameEl = $<HTMLInputElement>("prompt-name");
-const promptTextEl = $<HTMLTextAreaElement>("prompt-text");
 const slashListEl = $("slash-list");
-const activityLogEl = $("activity-log");
-const activityEmptyEl = $("activity-empty");
-
-function storePrompts(list: SavedPrompt[]): void {
-  savedPrompts = list;
-  renderPrompts();
-  void chrome.storage.local.set({ savedPrompts }).catch(() => {});
-}
-
-function renderPrompts(): void {
-  promptListEl.replaceChildren(
-    ...savedPrompts.map((p) => {
-      const li = document.createElement("li");
-      const name = document.createElement("strong");
-      name.textContent = `/${p.name}`;
-      const text = document.createElement("span");
-      text.className = "prompt-text";
-      text.textContent = p.text;
-      const rm = document.createElement("button");
-      rm.type = "button";
-      rm.textContent = t("remove");
-      rm.setAttribute("aria-label", t("remove.named", { name: `/${p.name}` }));
-      rm.onclick = () => storePrompts(savedPrompts.filter((q) => q.name !== p.name));
-      li.append(name, text, rm);
-      return li;
-    }),
-  );
-  renderSlash();
-}
 
 /** The command menu: saved prompts and Copilot commands matching a lone `/name` being typed. */
 function renderSlash(reset = true): void {
@@ -766,27 +692,6 @@ function menuKey(e: KeyboardEvent): boolean {
   return false;
 }
 
-const ACTIVITY_ICON: Record<ActivityEntry["status"], string> = { done: "✔", denied: "⛔", error: "✖" };
-
-function renderActivity(): void {
-  const shown = activityErrorsEl.checked ? activityLog.filter((e) => e.status !== "done") : activityLog;
-  activityEmptyEl.hidden = shown.length > 0;
-  activityLogEl.replaceChildren(
-    ...shown
-      .slice()
-      .reverse()
-      .map((e) => {
-        const li = document.createElement("li");
-        li.dataset.status = e.status;
-        const time = document.createElement("time");
-        time.dateTime = new Date(e.at).toISOString();
-        time.textContent = new Date(e.at).toLocaleTimeString(getLang(), { hour: "2-digit", minute: "2-digit" });
-        li.append(time, ` ${ACTIVITY_ICON[e.status]} ${e.name}${e.host ? ` · ${e.host}` : ""}${e.detail ? ` — ${e.detail}` : ""}`);
-        return li;
-      }),
-  );
-}
-
 /** Starts or resumes a session. `auto` marks a restart after a crash, which the recovery budget limits. */
 async function startSession(resumeId?: string, auto = false): Promise<void> {
   recovering = auto;
@@ -794,7 +699,7 @@ async function startSession(resumeId?: string, auto = false): Promise<void> {
   const { model } = await chrome.storage.local.get("model").catch(() => ({}) as { model?: unknown });
   post({
     type: "hub",
-    msg: { type: "session.start", cwd: cwdEl.value, ...(typeof model === "string" && model ? { model } : {}), ...(resumeId ? { resumeId } : {}) },
+    msg: { type: "session.start", cwd, ...(typeof model === "string" && model ? { model } : {}), ...(resumeId ? { resumeId } : {}) },
   });
 }
 
@@ -1229,151 +1134,20 @@ function onPicked(element: { selector: string; text: string; html: string }): vo
   insertQuote([t("pick.quote"), `${t("pick.selector")}: ${element.selector}`, `${t("pick.text")}: ${element.text}`, `HTML: ${element.html}`].join("\n"));
 }
 
-function storeInstructions(next: Instructions): void {
-  instructions = next;
-  renderInstructions();
-  void chrome.storage.local.set({ instructions }).catch(() => {});
-}
-
-function renderInstructions(): void {
-  if (document.activeElement !== instructionsEl) instructionsEl.value = instructions.global;
-  siteListEl.replaceChildren(
-    ...instructions.sites.map((site) => {
-      const li = document.createElement("li");
-      const name = document.createElement("strong");
-      name.textContent = site.host;
-      const text = document.createElement("span");
-      text.className = "prompt-text";
-      text.textContent = site.text;
-      const rm = document.createElement("button");
-      rm.type = "button";
-      rm.textContent = t("remove");
-      rm.setAttribute("aria-label", t("remove.named", { name: site.host }));
-      rm.onclick = () => storeInstructions({ ...instructions, sites: instructions.sites.filter((s) => s !== site) });
-      li.append(name, text, rm);
-      return li;
-    }),
-  );
-}
-
-const currentBackup = (): Backup => ({
-  savedPrompts,
-  instructions,
-  allowlist: perm.allowlist,
-  blocklist: perm.blocklist ?? [],
-  theme,
-  lang: getLang(),
-});
-
-/** Nothing is applied before the user confirms what the file adds (it can allow sites). */
-async function importSettings(file: File): Promise<void> {
-  const backup = parseBackup(await file.text());
-  (document.getElementById("settings") as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
-  if (!backup) {
-    add("msg notice error", t("backup.invalid"));
-    return;
-  }
-  // Prompts and instructions reach the model: the user reads all of them before accepting.
-  const lines = (items: string[]) => (items.length ? `\n${items.join("\n")}` : "—");
-  const summary = t("backup.confirm", {
-    prompts: lines(backup.savedPrompts.map((p) => `/${p.name}: ${p.text}`)),
-    sites: lines(backup.instructions.sites.map((s) => `${s.host}: ${s.text}`)),
-    allowed: backup.allowlist.join(", ") || "—",
-    excluded: backup.blocklist.join(", ") || "—",
-    global: backup.instructions.global || "—",
-  });
-  removeCard("import");
-  addCard("import", summary, [
-    {
-      label: t("backup.import"),
-      onClick: () => {
-        const merged = mergeBackup({ savedPrompts, instructions, perm }, backup);
-        void chrome.storage.local.set({ ...merged, ...(backup.theme ? { theme: backup.theme } : {}), ...(backup.lang ? { lang: backup.lang } : {}) });
-      },
-    },
-    { label: t("cancel"), onClick: () => {} },
-  ]);
-}
-
-/** The two site lists of the settings: allowed in Auto mode, and excluded from every tool. */
-const SITE_LISTS = [
-  { key: "allowlist", add: addToAllowlist, list: $("allowlist"), form: $<HTMLFormElement>("allow-form"), input: $<HTMLInputElement>("allow-input") },
-  { key: "blocklist", add: addToBlocklist, list: $("blocklist"), form: $<HTMLFormElement>("block-form"), input: $<HTMLInputElement>("block-input") },
-] as const;
-
-function renderAllowlist(): void {
-  for (const { key, list } of SITE_LISTS) {
-    const hosts = perm[key] ?? [];
-    list.replaceChildren(
-      ...hosts.map((host) => {
-        const li = document.createElement("li");
-        li.textContent = host;
-        const rm = document.createElement("button");
-        rm.type = "button";
-        rm.textContent = t("remove");
-        rm.setAttribute("aria-label", t("remove.named", { name: host }));
-        rm.onclick = () => chrome.storage.local.set({ perm: { ...perm, [key]: hosts.filter((h) => h !== host) } });
-        li.append(rm);
-        return li;
-      }),
-    );
-  }
-}
-
 inputEl.addEventListener("input", () => {
   menuDismissed = false;
   renderSlash();
   void renderTabMenu();
 });
-promptFormEl.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const name = promptNameEl.value.trim().replace(/^\//, "");
-  const text = promptTextEl.value.trim();
-  const valid = isValidName(name);
-  promptNameEl.setAttribute("aria-invalid", String(!valid));
-  promptNameEl.title = valid ? "" : t("prompts.badName");
-  if (!valid || !text) return;
-  storePrompts(savePrompt(savedPrompts, name, text));
-  promptNameEl.value = "";
-  promptTextEl.value = "";
-});
-$("activity-clear").onclick = () => {
-  activityLog = [];
-  renderActivity();
-  void chrome.storage.local.set({ activityLog: [] }).catch(() => {});
-};
 chatSearchEl.oninput = () => renderChats();
 pickEl.onclick = () => {
   pickEl.setAttribute("aria-pressed", "true");
   post({ type: "pick" });
 };
-instructionsEl.onchange = () => storeInstructions({ ...instructions, global: instructionsEl.value.trim() });
-$<HTMLFormElement>("site-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const raw = siteHostEl.value.trim();
-  const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
-  const text = siteTextEl.value.trim();
-  const valid = !!host && host.includes(".") && !/\s/.test(raw);
-  siteHostEl.setAttribute("aria-invalid", String(!valid));
-  if (!valid || !text) return;
-  storeInstructions(saveSiteInstruction(instructions, host, text));
-  siteHostEl.value = "";
-  siteTextEl.value = "";
-});
-const settingsFileEl = $<HTMLInputElement>("settings-file");
-$("settings-export").onclick = () => download("copilot-settings.json", exportBackup(currentBackup()), "application/json");
-$("settings-import").onclick = () => settingsFileEl.click();
-settingsFileEl.onchange = () => {
-  const [file] = settingsFileEl.files ?? [];
-  settingsFileEl.value = "";
-  if (file) void importSettings(file);
-};
 $("chat-export").onclick = () => {
   const title = chatTitleEl.textContent || "Copilot";
   download(fileName(title, "md"), transcript(messagesEl, title, t("export.you")), "text/markdown");
 };
-activityErrorsEl.onchange = () => renderActivity();
-$("activity-export").onclick = () => download("copilot-activity.json", `${JSON.stringify(activityLog, null, 2)}\n`, "application/json");
 /** Esc stops the answer (unless it just closed a menu or a popup), Alt+N starts a new session. */
 document.addEventListener("keydown", (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN") {
@@ -1455,34 +1229,18 @@ $("all-confirm").onclick = () => {
 };
 $("all-cancel").onclick = () => allDialogEl.close();
 $("all-off").onclick = () => void savePermMode("ask");
-cwdEl.onchange = () => chrome.storage.local.set({ cwd: cwdEl.value });
 modelEl.onchange = () => {
   post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
   void chrome.storage.local.set({ model: modelEl.value });
 };
-renderSwatches();
+renderSwatches(themesEl);
 setTheme(theme);
 schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
-contrastEl.onchange = () => saveTheme({ ...theme, contrast: contrastEl.checked });
 themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputElement).value });
-customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl.value, to: colorToEl.value } }, false);
-langEl.onchange = () => chrome.storage.local.set({ lang: langEl.value });
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
-for (const { form, input, add } of SITE_LISTS) {
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const raw = input.value.trim();
-    const host = hostOf(/^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`)?.toLowerCase();
-    if (!raw || !host || !host.includes(".") || /\s/.test(raw)) {
-      input.setAttribute("aria-invalid", "true");
-      return;
-    }
-    input.removeAttribute("aria-invalid");
-    input.value = "";
-    void chrome.storage.local.set({ perm: add(perm, host) });
-  });
-  input.oninput = () => input.removeAttribute("aria-invalid");
-}
+selectionEl.checked = true;
+selectionEl.onchange = () => chrome.storage.local.set({ selectionButton: selectionEl.checked });
+$("open-settings").onclick = () => void chrome.runtime.openOptionsPage();
 
 connect();
 
@@ -1494,21 +1252,15 @@ chrome.storage.onChanged.addListener((changes) => {
     chats = (changes.chats.newValue as ChatEntry[] | undefined) ?? [];
     renderChats();
   }
-  if (changes.instructions) {
-    instructions = (changes.instructions.newValue as Instructions | undefined) ?? NO_INSTRUCTIONS;
-    renderInstructions();
-  }
+  if (changes.instructions) instructions = (changes.instructions.newValue as Instructions | undefined) ?? NO_INSTRUCTIONS;
+  if (changes.cwd) cwd = (changes.cwd.newValue as string | undefined) ?? "";
+  if (changes.selectionButton) selectionEl.checked = changes.selectionButton.newValue !== false;
   if (changes.savedPrompts) {
     savedPrompts = (changes.savedPrompts.newValue as SavedPrompt[] | undefined) ?? [];
-    renderPrompts();
-  }
-  if (changes.activityLog) {
-    activityLog = (changes.activityLog.newValue as ActivityEntry[] | undefined) ?? [];
-    renderActivity();
+    renderSlash();
   }
   if (changes.perm?.newValue) {
     perm = changes.perm.newValue as PermissionState;
     setMode(perm.mode);
-    renderAllowlist();
   }
 });

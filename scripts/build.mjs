@@ -27,6 +27,7 @@ await build({
   entryPoints: {
     "service-worker": "extension/src/background/service-worker.ts",
     sidepanel: "extension/src/sidepanel/sidepanel.ts",
+    settings: "extension/src/settings/settings.ts",
   },
   bundle: true,
   format: "esm",

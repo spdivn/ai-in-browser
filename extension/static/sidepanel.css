@@ -2041,3 +2041,13 @@ body[data-bot="sad"] .bot-eye {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.wide-button {
+  width: 100%;
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--fg);
+}

@@ -143,111 +143,7 @@
     </div>
 
     <div id="settings" popover>
-      <h2 data-i18n="settings">Impostazioni</h2>
-      <label class="field inline"
-        ><span data-i18n="language">Lingua</span>
-        <select id="lang">
-          <option value="it">Italiano</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-      <label class="field"
-        ><span data-i18n="cwd">Cartella di lavoro</span>
-        <input id="cwd" placeholder="Home utente" data-i18n-placeholder="cwd.placeholder" spellcheck="false" />
-      </label>
-      <div class="field" data-i18n="allowlist">Siti consentiti in modalità Auto</div>
-      <form id="allow-form" class="allow-form">
-        <input
-          id="allow-input"
-          placeholder="es. jira.example.com"
-          spellcheck="false"
-          autocomplete="off"
-          aria-label="Sito da consentire"
-          data-i18n-placeholder="allowlist.placeholder"
-          data-i18n-aria="allowlist.aria"
-        />
-        <button type="submit" data-i18n="add">Aggiungi</button>
-      </form>
-      <ul id="allowlist" class="allowlist"></ul>
-      <div class="field" data-i18n="blocklist">Siti esclusi: Copilot non li legge e non li usa</div>
-      <form id="block-form" class="allow-form">
-        <input
-          id="block-input"
-          placeholder="es. banca.example.com"
-          spellcheck="false"
-          autocomplete="off"
-          aria-label="Sito da escludere"
-          data-i18n-placeholder="blocklist.placeholder"
-          data-i18n-aria="blocklist.aria"
-        />
-        <button type="submit" data-i18n="add">Aggiungi</button>
-      </form>
-      <ul id="blocklist" class="allowlist"></ul>
-      <div class="field" data-i18n="prompts">Prompt salvati: scrivi /nome nel messaggio</div>
-      <form id="prompt-form" class="allow-form prompt-form">
-        <input
-          id="prompt-name"
-          placeholder="nome"
-          spellcheck="false"
-          autocomplete="off"
-          maxlength="30"
-          aria-label="Nome del prompt"
-          data-i18n-placeholder="prompts.name"
-          data-i18n-aria="prompts.name.aria"
-        />
-        <textarea
-          id="prompt-text"
-          rows="2"
-          placeholder="Testo del prompt"
-          aria-label="Testo del prompt"
-          data-i18n-placeholder="prompts.text"
-          data-i18n-aria="prompts.text"
-        ></textarea>
-        <button type="submit" data-i18n="save">Salva</button>
-      </form>
-      <ul id="prompt-list" class="allowlist"></ul>
-      <label class="field"
-        ><span data-i18n="instructions">Istruzioni sempre valide</span>
-        <textarea
-          id="instructions"
-          rows="2"
-          maxlength="4000"
-          placeholder="es. Rispondi sempre in italiano"
-          data-i18n-placeholder="instructions.placeholder"
-        ></textarea>
-      </label>
-      <div class="field" data-i18n="instructions.sites">Istruzioni per sito</div>
-      <form id="site-form" class="allow-form prompt-form">
-        <input
-          id="site-host"
-          placeholder="es. jira.example.com"
-          spellcheck="false"
-          autocomplete="off"
-          aria-label="Sito"
-          data-i18n-placeholder="allowlist.placeholder"
-          data-i18n-aria="instructions.host"
-        />
-        <textarea
-          id="site-text"
-          rows="2"
-          maxlength="4000"
-          placeholder="Istruzioni per questo sito"
-          aria-label="Istruzioni per questo sito"
-          data-i18n-placeholder="instructions.text"
-          data-i18n-aria="instructions.text"
-        ></textarea>
-        <button type="submit" data-i18n="save">Salva</button>
-      </form>
-      <ul id="site-list" class="allowlist"></ul>
-      <div class="field log-head">
-        <span data-i18n="backup">Impostazioni salvate su file</span>
-        <span>
-          <button id="settings-export" type="button" data-i18n="backup.export">Esporta</button>
-          <button id="settings-import" type="button" data-i18n="backup.import">Importa</button>
-        </span>
-        <input id="settings-file" type="file" accept="application/json,.json" hidden />
-      </div>
-      <div class="field" data-i18n="appearance">Aspetto</div>
+      <h2 data-i18n="settings.quick">Impostazioni rapide</h2>
       <label class="field inline"
         ><span data-i18n="scheme">Modalità</span>
         <select id="scheme">
@@ -257,22 +153,11 @@
         </select>
       </label>
       <fieldset id="themes" class="swatches" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
-      <label class="field check"><input id="contrast" type="checkbox" /> <span data-i18n="contrast">Alto contrasto (WCAG AAA)</span></label>
-      <div id="custom-colors" class="custom-colors" hidden>
-        <label><span data-i18n="color1">Colore 1</span> <input id="color-from" type="color" /></label>
-        <label><span data-i18n="color2">Colore 2</span> <input id="color-to" type="color" /></label>
-      </div>
+      <label class="field check"
+        ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Bottone sul testo selezionato nelle pagine</span></label
+      >
       <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
-      <div class="field log-head">
-        <span data-i18n="activity">Registro attività</span>
-        <button id="activity-clear" type="button" data-i18n="activity.clear">Svuota</button>
-      </div>
-      <div class="log-tools">
-        <label class="check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Solo errori e rifiuti</span></label>
-        <button id="activity-export" type="button" data-i18n="activity.export">Esporta</button>
-      </div>
-      <ol id="activity-log" class="activity-log"></ol>
-      <p id="activity-empty" class="chat-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>
+      <button id="open-settings" type="button" class="wide-button" data-i18n="settings.all">Tutte le impostazioni</button>
     </div>
 
     <div id="banner" class="banner" hidden>

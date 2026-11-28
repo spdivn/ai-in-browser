@@ -56,6 +56,13 @@ export class Panel {
     await expect(this.page.locator('#mode input[value="auto"]')).toBeChecked();
   }
 
+  /** The full settings page, opened in a new tab on one of its sections. */
+  async openSettings(section: string): Promise<Page> {
+    const page = await this.ext.context.newPage();
+    await page.goto(new URL(`settings.html#${section}`, this.page.url()).href);
+    return page;
+  }
+
   /** Sends a scripted prompt to the fake Copilot; `result()` resolves with its step results once the answer ends. */
   async send(steps: Step[]): Promise<{ result: () => Promise<StepResult[]> }> {
     const status = this.page.locator("#status");

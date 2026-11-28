@@ -1,0 +1,65 @@
+/* The full settings page: same tokens and controls as the panel, in a centred column. */
+body.settings-page {
+  display: block;
+  height: auto;
+  min-height: 100%;
+  padding: 24px 16px 48px;
+  overflow: auto;
+}
+.settings-page #settings {
+  max-width: 640px;
+  margin: 0 auto;
+}
+.settings-page h1 {
+  margin: 0 0 16px;
+  font-size: 22px;
+}
+.settings-page nav {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 0;
+  background: var(--bg);
+}
+.settings-page nav button {
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+}
+.settings-page nav button[aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+.settings-card {
+  margin-top: 12px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.settings-card[hidden] {
+  display: none;
+}
+.settings-card h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.settings-card .field {
+  margin-top: 16px;
+}
+.settings-page .activity-log {
+  max-height: none;
+}
+.import-summary {
+  max-height: 50vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

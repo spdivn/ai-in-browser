@@ -13,8 +13,8 @@ test("Auto: 'Consenti sempre' allowlists the site, the next action needs no card
   expect((await first.result()).every((r) => r.ok)).toBe(true);
   await expect(page.locator("#out")).toHaveText("Inviato: ");
 
-  await panel.page.locator("[popovertarget=settings]").first().click();
-  await expect(panel.page.locator("#allowlist")).toContainText("127.0.0.1");
+  const settings = await panel.openSettings("permissions");
+  await expect(settings.locator("#allowlist")).toContainText("127.0.0.1");
   await panel.page.keyboard.press("Escape");
 
   await page.locator("#out").evaluate((el) => (el.textContent = ""));
