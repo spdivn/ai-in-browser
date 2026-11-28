@@ -59,6 +59,8 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - Slash commands Copilot announces (`available_commands_update`) reach the panel as a `commands` message. The ones the panel must not offer or run are in `BLOCKED_COMMANDS` (`shared/commands.ts`); the hub refuses them even if typed.
 - The robot logo is inline SVG in `sidepanel.html`, driven by `body[data-bot]` (`robot.ts`) and CSS; `paintIcon` in `icon.ts` draws the same robot on canvas for the toolbar icon and the `icon*.png` files, so change both together. New motion goes inside `@media (prefers-reduced-motion: no-preference)`, and idle animations must stop on their own (finite iterations).
 - Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
+- `tab-group.ts` gathers every tab a tool, attachment or the picker uses in the "AI Pilot" group: call `joinGroup` wherever a new path touches a tab.
+- Functions in `picker-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).
 - `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
 - Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).
 - User-facing text is Italian by default with English translations; tool errors returned to the model are hardcoded in Italian.
