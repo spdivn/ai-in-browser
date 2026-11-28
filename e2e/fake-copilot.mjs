@@ -40,7 +40,7 @@ async function connectMcp() {
 export function resolveArgs(args, saved) {
   const resolve = (v) => {
     if (typeof v === "string" && v.startsWith("$")) {
-      const ref = /\[(e\d+)\]/.exec(saved[v.slice(1)] ?? "")?.[1];
+      const ref = /\[((?:f\d+)?e\d+)\]/.exec(saved[v.slice(1)] ?? "")?.[1];
       if (!ref) throw new Error(`Nessun ref per ${v}`);
       return ref;
     }

@@ -18,7 +18,7 @@ export interface ToolSpec {
 
 export const KEYS = ["Enter", "Tab", "Escape", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
 
-const ref: ParamSpec = { type: "string", description: "Element ref like e12 from browser_read_page or browser_find" };
+const ref: ParamSpec = { type: "string", description: "Element ref like e12 (f3e12 inside an iframe) from browser_read_page or browser_find" };
 
 /** browser_navigate pseudo-URLs that move in the tab's history instead of loading a URL. */
 export const HISTORY_STEPS = ["back", "forward", "reload"];
@@ -58,7 +58,7 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_read_page",
     kind: "read",
     description:
-      "Return a simplified accessibility tree of the target tab. Interactive elements have refs like [e12] usable with browser_click/browser_type/browser_scroll. Refs are invalidated by the next browser_read_page.",
+      "Return a simplified accessibility tree of the target tab. Interactive elements have refs like [e12] usable with browser_click/browser_type/browser_scroll. Refs are invalidated by the next browser_read_page. Iframe contents follow, with refs like f3e12: browser_click, browser_type, browser_fill_form and browser_scroll work on them.",
     params: {},
   },
   {

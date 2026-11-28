@@ -4,7 +4,8 @@ import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
 import { joinGroup } from "./tab-group";
-import { EXCLUDED_REASON } from "./permissions";
+import { frameLocation, frameUrl, parseRef, prefixRefs, refsOf } from "./frames";
+import { EXCLUDED_REASON, isBlockedUrl } from "./permissions";
 import { redactText } from "./redact";
 import { pickElement, type PickedElement } from "./picker-page";
 import {
@@ -75,15 +76,54 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
 
 const PAGE_SCRIPT_TIMEOUT_MS = 15_000;
 
-async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = []): Promise<T> {
+async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = [], frameId = 0): Promise<T> {
   // A page blocked by alert()/confirm() or a busy loop never answers: fail instead of hanging the tool.
   const [res] = await within(
-    chrome.scripting.executeScript({ target: { tabId }, func, args } as any),
+    chrome.scripting.executeScript({ target: frameId ? { tabId, frameIds: [frameId] } : { tabId }, func, args } as any),
     PAGE_SCRIPT_TIMEOUT_MS,
     "La pagina non risponde (forse una finestra di dialogo aperta).",
   );
   if (!res || res.result === undefined) throw new Error("Script non eseguito nella pagina.");
   return res.result as T;
+}
+
+const MAX_FRAMES = 20;
+
+/** The iframes Copilot may look into: excluded and protected ones are left out. */
+async function readableFrames(tabId: number, excluded: (url?: string) => boolean): Promise<{ frameId: number; url: string }[]> {
+  const results = await within(
+    chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameUrl }),
+    PAGE_SCRIPT_TIMEOUT_MS,
+    "La pagina non risponde (forse una finestra di dialogo aperta).",
+  ).catch(() => []);
+  return results
+    .flatMap((r) => (r.frameId && typeof r.result === "string" ? [{ frameId: r.frameId, url: r.result }] : []))
+    .filter((f) => !excluded(f.url) && !isBlockedUrl(f.url))
+    .slice(0, MAX_FRAMES);
+}
+
+/** The output of a script run in each readable iframe, with refs marked by frame; `keep` drops empty ones. */
+async function framesOutput(
+  tabId: number,
+  excluded: (url?: string) => boolean,
+  func: (...args: any[]) => string,
+  args: unknown[],
+  keep: (output: string) => string,
+): Promise<string[]> {
+  const parts: string[] = [];
+  for (const f of await readableFrames(tabId, excluded)) {
+    // A frame may vanish while we read the others.
+    const output = keep(await runInTab(tabId, func, args, f.frameId).catch(() => ""));
+    if (output) parts.push(`--- iframe ${f.url}\n${prefixRefs(output, f.frameId)}`);
+  }
+  return parts;
+}
+
+/** Trusted mouse input and element captures use top-page coordinates, which a frame's elements do not have. */
+function topRef(ref: unknown): string {
+  const { frameId, local } = parseRef(ref);
+  if (frameId) throw new Error("Non supportato per elementi dentro un iframe: usa browser_click o browser_type.");
+  return local;
 }
 
 /** Resolves when the tab finishes loading. checkNow: also resolve if it is already complete (not for navigations not yet started). */
@@ -143,7 +183,7 @@ async function pressKey(tabId: number, key: string, rawModifiers: unknown): Prom
 
 /** Double and right clicks need trusted mouse events: element.click() cannot produce them. */
 async function mouseClick(tabId: number, ref: string, button: "double" | "right"): Promise<ToolResult> {
-  const p = await runInTab(tabId, refPoint, [ref]);
+  const p = await runInTab(tabId, refPoint, [topRef(ref)]);
   if (!p.ok) return { ok: false, error: p.error };
   await withDebugger(tabId, async (send) => {
     const at = { x: p.x, y: p.y, button: button === "right" ? "right" : "left" };
@@ -159,7 +199,7 @@ async function mouseClick(tabId: number, ref: string, button: "double" | "right"
 const DRAG_STEPS = 5;
 
 async function drag(tabId: number, from: string, to: string): Promise<ToolResult> {
-  const p = await runInTab(tabId, dragPoints, [from, to]);
+  const p = await runInTab(tabId, dragPoints, [topRef(from), topRef(to)]);
   if (!p.ok) return { ok: false, error: p.error };
   await withDebugger(tabId, async (send) => {
     // An HTML5 draggable does not follow synthetic mouse moves: Chrome hands us its data and we drop it.
@@ -206,7 +246,7 @@ async function setDialogAnswer(tabId: number, args: Record<string, unknown>): Pr
 }
 
 async function captureElement(tabId: number, ref: string): Promise<ToolResult> {
-  const r = await runInTab(tabId, refRect, [ref]);
+  const r = await runInTab(tabId, refRect, [topRef(ref)]);
   if (!r.ok) return { ok: false, error: r.error };
   await sleep(100);
   const clip = { x: r.x, y: r.y, width: Math.min(r.width, MAX_SHOT_PX), height: Math.min(r.height, MAX_SHOT_PX), scale: 1 };
@@ -236,6 +276,9 @@ async function insertTrusted(tabId: number, value: string): Promise<boolean> {
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 
 async function typeInto(tabId: number, ref: string, value: string): Promise<ToolResult> {
+  const { frameId, local } = parseRef(ref);
+  // Trusted input goes wherever the keyboard focus is, which may not be the approved frame: DOM editing only there.
+  if (frameId) return fromPage(await runInTab(tabId, typeRef, [local, value], frameId));
   const sel = await runInTab(tabId, selectEditable, [ref]);
   if (!sel.ok) return fromPage(await runInTab(tabId, typeRef, [ref, value]));
   const accepted = async () => {
@@ -299,8 +342,14 @@ async function followAction(tabId: number, excluded: (url?: string) => boolean, 
   }
 }
 
+/** Runs a ref script in the frame that owns the ref. */
+async function inFrame(tabId: number, ref: unknown, func: (ref: string) => PageResult): Promise<ToolResult> {
+  const { frameId, local } = parseRef(ref);
+  return fromPage(await runInTab(tabId, func, [local], frameId));
+}
+
 async function hover(tabId: number, ref: string): Promise<ToolResult> {
-  const p = await runInTab(tabId, refPoint, [ref]);
+  const p = await runInTab(tabId, refPoint, [topRef(ref)]);
   if (!p.ok) return { ok: false, error: p.error };
   await withDebugger(tabId, (send) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }));
   await sleep(300); // let hover menus open
@@ -343,6 +392,9 @@ export interface ToolTarget {
   tabId?: number;
   /** URL whose domain governs the permission decision for this call. */
   url?: string;
+  /** Set when the call works inside an iframe: `url` is then the frame's, `pageUrl` the tab's. */
+  frameId?: number;
+  pageUrl?: string;
 }
 
 export async function resolveTarget(name: string, args: Record<string, unknown>): Promise<ToolTarget> {
@@ -354,6 +406,13 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
   }
   const tab = await targetTab();
   if (name === "browser_navigate" && !isHistoryStep(args.url)) return { tabId: tab.id, url: String(args.url) };
+  const frames = [...new Set(refsOf(args).map((r) => parseRef(r).frameId))];
+  if (frames.some((f) => f !== 0)) {
+    // One approval covers one site: a call cannot straddle frames.
+    if (frames.length > 1) throw new Error("I ref di una chiamata devono stare nello stesso frame: fai una chiamata per frame.");
+    const frameId = frames[0]!;
+    return { tabId: tab.id, url: await frameLocation(tab.id!, frameId, tab.url), frameId, pageUrl: tab.url };
+  }
   return { tabId: tab.id, url: tab.url };
 }
 
@@ -410,7 +469,8 @@ const MAX_SHOT_PX = 8000;
 const MAX_TEXT = 20_000;
 const SCRIPT_TIMEOUT_MS = 10_000;
 
-const clip = (t: string) => (t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n… (troncato)` : t);
+const MAX_TREE = 40_000;
+const clip = (t: string, max = MAX_TEXT) => (t.length > max ? `${t.slice(0, max)}\n… (troncato)` : t);
 
 /** Keeps the newest lines (they are the interesting ones), whole. */
 function tail(lines: string[]): string {
@@ -537,10 +597,21 @@ export async function executeTool(
         return text(redactText(await runInTab(await tid(), getLinks, [args.filter ? String(args.filter) : null])));
       case "browser_get_tables":
         return text(await runInTab(await tid(), getTables));
-      case "browser_read_page":
-        return text(await runInTab(await tid(), readPage));
-      case "browser_find":
-        return text(await runInTab(await tid(), findElements, [String(args.query)]));
+      case "browser_read_page": {
+        const id = await tid();
+        const top = await runInTab(id, readPage);
+        // Without the three header lines: frames with nothing to show are skipped.
+        const frames = await framesOutput(id, excluded, readPage, [], (o) => o.split("\n").slice(3).join("\n"));
+        return text(clip([top, ...frames].join("\n"), MAX_TREE));
+      }
+      case "browser_find": {
+        const id = await tid();
+        const query = String(args.query);
+        const top = await runInTab(id, findElements, [query]);
+        const frames = await framesOutput(id, excluded, findElements, [query], (o) => (o.startsWith("[") ? o : ""));
+        const parts = frames.length && !top.startsWith("[") ? frames : [top, ...frames];
+        return text(clip(parts.join("\n")));
+      }
       case "browser_screenshot": {
         const id = await tid();
         await hideOverlay(true, id);
@@ -581,9 +652,7 @@ export async function executeTool(
       case "browser_click": {
         const id = await tid();
         return await followAction(id, excluded, 500, async () =>
-          args.button === "double" || args.button === "right"
-            ? await mouseClick(id, String(args.ref), args.button)
-            : fromPage(await runInTab(id, clickRef, [String(args.ref)])),
+          args.button === "double" || args.button === "right" ? await mouseClick(id, String(args.ref), args.button) : await inFrame(id, args.ref, clickRef),
         );
       }
       case "browser_drag":
@@ -605,8 +674,10 @@ export async function executeTool(
           return text(`Tasto ${args.modifiers ? `${args.modifiers}+${args.key}` : args.key} premuto.`);
         });
       }
-      case "browser_scroll":
-        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : null]));
+      case "browser_scroll": {
+        const { frameId, local } = args.ref ? parseRef(args.ref) : { frameId: 0, local: null };
+        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), local], frameId));
+      }
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });
         targetTabId = tab.id;

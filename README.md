@@ -146,6 +146,10 @@ Every tab Copilot opens or works on (tools from the panel or the terminal, attac
 | `browser_tab_new` | action | opens a background tab with a URL and makes it the target |
 | `browser_tab_close` | action | closes a tab by id |
 
+**Iframes and shadow DOM**: open shadow roots are read like the rest of the page. `browser_read_page` and `browser_find` also list the elements inside iframes (up to 20), with refs like `f3e12`; excluded and protected frames are left out. `browser_click`, `browser_type`, `browser_fill_form` and `browser_scroll` work on them, and permissions follow the **frame's** site (its card and the allowlist name that host); the page around it must not be excluded. Hover, drag, double and right click, element screenshots, `browser_get_page_text`, `browser_wait_for`, links and tables stay on the top page, and a call cannot mix refs of different frames.
+
+A click or key that opens a new tab says so; the new tab joins the "AI Pilot" group, and the target does not change.
+
 While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui" (Copilot is working here) pill with the action label appear; actions on an element (click, typing) also show an animated cursor on it, while reading, scrolling and navigation only show the label. The overlay disappears when the answer ends or after 15 s of inactivity.
 
 `browser_set_viewport`, `browser_console`, `browser_network` and `browser_dialog` keep `chrome.debugger` attached (the yellow bar stays and the emulated viewport lasts) until the answer ends or, from the terminal, for 5 idle minutes. Closing the bar ends the session.

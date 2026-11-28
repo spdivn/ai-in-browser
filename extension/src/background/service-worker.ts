@@ -9,6 +9,7 @@ import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
+import { frameLocation } from "./frames";
 import { joinGroup } from "./tab-group";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
@@ -161,7 +162,10 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
   if (NO_PAGE_RECHECK.has(name) || target.tabId === undefined) return false;
   const tab = await chrome.tabs.get(target.tabId).catch(() => undefined);
-  return !tab || hostOf(tab.url) !== hostOf(target.url);
+  if (!tab) return true;
+  if (!target.frameId) return hostOf(tab.url) !== hostOf(target.url);
+  const frame = await frameLocation(target.tabId, target.frameId, tab.url).catch(() => undefined);
+  return !frame || hostOf(tab.url) !== hostOf(target.pageUrl) || hostOf(frame) !== hostOf(target.url);
 }
 
 let logChain: Promise<unknown> = Promise.resolve();
@@ -200,7 +204,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   }
   const url = target.url;
   await permReady;
-  const d = decide(permState, spec.kind, url, name);
+  // Inside an iframe the page around it must be allowed too.
+  const onPage = target.frameId ? decide(permState, "read", target.pageUrl) : undefined;
+  const d = onPage?.decision === "deny" ? onPage : decide(permState, spec.kind, url, name);
   if (d.decision === "deny") {
     activity(name, "denied", d.reason, url);
     return { ok: false, error: d.reason };
