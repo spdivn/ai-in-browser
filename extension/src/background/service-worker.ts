@@ -9,6 +9,7 @@ import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
+import { joinGroup } from "./tab-group";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
@@ -238,6 +239,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       return { ok: false, error };
     }
     activity(name, "running");
+    // The tab Copilot is about to use (a new one joins when it is created).
+    if (name !== "browser_tab_close") await joinGroup(target.tabId);
     const view = overlayView(name, args);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));

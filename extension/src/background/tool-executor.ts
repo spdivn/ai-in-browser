@@ -3,6 +3,7 @@ import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } fro
 import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
+import { joinGroup } from "./tab-group";
 import { EXCLUDED_REASON } from "./permissions";
 import { redactText } from "./redact";
 import { pickElement, type PickedElement } from "./picker-page";
@@ -328,6 +329,7 @@ export async function getPageContext(excluded: (url?: string) => boolean, tabId?
   const tab = tabId === undefined ? await targetTab() : await chrome.tabs.get(tabId);
   if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
   const { url, title, text, selection } = await runInTab(tab.id!, getPageText);
+  await joinGroup(tab.id);
   return { url, title, text, selection };
 }
 
@@ -578,6 +580,7 @@ export async function executeTool(
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });
         targetTabId = tab.id;
+        await joinGroup(tab.id);
         await waitForLoad(tab.id!, true);
         return text(`Nuova tab ${tab.id} aperta in background e selezionata come target.`);
       }
@@ -600,6 +603,7 @@ export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint:
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) throw new Error("Nessuna tab attiva.");
   if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
+  await joinGroup(tab.id);
   // No time limit here: the user takes their time, and the script gives up by itself.
   const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElement, args: [hint] });
   const element = res?.result as PickedElement | null | undefined;
