@@ -5,7 +5,7 @@ import { renderMarkdown } from "./markdown";
 import { mentionAt, pushHistory, quote } from "./composer";
 import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
 import { renderSwatches } from "./swatches";
-import { expandSlash, fillVariables, needsPage, type SavedPrompt } from "./saved-prompts";
+import { expandSlash, fillVariables, isValidName, needsPage, savePrompt, type SavedPrompt } from "./saved-prompts";
 import { isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import { overlayView } from "../background/overlay-labels";
@@ -281,6 +281,33 @@ function pill(el: HTMLElement, label: string, status?: string): void {
   el.replaceChildren(dot, text);
 }
 
+const STEP_ICON: Record<string, string> = { done: "✔", denied: "⛔", error: "✖" };
+/** The collapsible list of what Copilot did in the browser during the current answer. */
+let stepsEl: HTMLDetailsElement | undefined;
+
+function addStep(status: string, text: string, detail: string | undefined): void {
+  if (!stepsEl?.isConnected) {
+    stepsEl = document.createElement("details");
+    stepsEl.className = "steps";
+    stepsEl.append(document.createElement("summary"), document.createElement("ol"));
+    messagesEl.append(stepsEl);
+    chatEl.classList.add("has-messages");
+  }
+  const li = document.createElement("li");
+  li.dataset.status = status;
+  li.textContent = `${STEP_ICON[status] ?? ""} ${text}`;
+  if (detail) li.title = detail;
+  stepsEl.querySelector("ol")!.append(li);
+  renderStepsSummary(stepsEl);
+  scrollToEnd();
+}
+
+function renderStepsSummary(el: HTMLDetailsElement): void {
+  const items = el.querySelectorAll("li");
+  const last = items[items.length - 1]?.textContent ?? "";
+  el.querySelector("summary")!.textContent = t("steps", { n: items.length, last });
+}
+
 function setDebug(on: boolean): void {
   debugEl.checked = on;
   document.body.classList.toggle("debug", on);
@@ -356,6 +383,7 @@ function applyLang(lang: Lang): void {
   renderMentions();
   renderCopilotStatus();
   renderHostWarning();
+  for (const el of document.querySelectorAll<HTMLDetailsElement>(".steps")) renderStepsSummary(el);
   for (const el of document.querySelectorAll<HTMLElement>("[data-label-key]")) {
     el.dataset.label = t(el.dataset.labelKey as Key);
     el.setAttribute("aria-label", t(el.dataset.labelKey as Key));
@@ -873,6 +901,7 @@ function onHub(msg: HubToExt): void {
       renderSlash();
       break;
     case "prompt.done":
+      stepsEl = undefined;
       endAgent();
       setBusy(false);
       if (msg.stopReason !== "end_turn") offerRetry(add("msg notice", t("interrupted", { reason: msg.stopReason })));
@@ -1003,6 +1032,7 @@ function onMessage(m: SwToPanel): void {
       break;
     case "user.prompt": {
       endAgent();
+      stepsEl = undefined;
       const bubble = add("msg user");
       if (m.text) {
         userTextEl(bubble).textContent = m.text;
@@ -1033,6 +1063,7 @@ function onMessage(m: SwToPanel): void {
       break;
     case "tool.activity":
       endAgent();
+      if (m.status !== "running" && m.step) addStep(m.status, m.step, m.detail);
       pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
       if (m.status === "running") setActivity(`${overlayView(m.name, {})?.label ?? t("activity.page")}…`);
       refreshComposer();
@@ -1176,6 +1207,29 @@ inputEl.addEventListener("input", () => {
   void renderTabMenu();
 });
 chatSearchEl.oninput = () => renderChats();
+const savePromptFormEl = $<HTMLFormElement>("chat-prompt-form");
+const savePromptNameEl = $<HTMLInputElement>("chat-prompt-name");
+$("chat-prompt").onclick = () => {
+  savePromptFormEl.hidden = !savePromptFormEl.hidden;
+  if (!savePromptFormEl.hidden) savePromptNameEl.focus();
+};
+/** What the user asked in this chat becomes one saved prompt, to run the flow again with /name. */
+savePromptFormEl.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = savePromptNameEl.value.trim().replace(/^\//, "");
+  const asked = [...messagesEl.querySelectorAll(".msg.user .msg-text")].map((el) => el.textContent?.trim() ?? "").filter(Boolean);
+  const valid = isValidName(name) && asked.length > 0;
+  savePromptNameEl.setAttribute("aria-invalid", String(!valid));
+  savePromptNameEl.title = valid ? "" : t(asked.length ? "prompts.badName" : "prompts.emptyChat");
+  if (!valid) return;
+  const text = asked.length === 1 ? asked[0]! : asked.map((a, i) => `${i + 1}. ${a}`).join("\n");
+  savedPrompts = savePrompt(savedPrompts, name, text);
+  void chrome.storage.local.set({ savedPrompts }).catch(() => {});
+  savePromptNameEl.value = "";
+  savePromptFormEl.hidden = true;
+  renderSlash();
+  add("msg notice", t("prompts.saved", { name }));
+});
 pickEl.onclick = () => {
   pickEl.setAttribute("aria-pressed", "true");
   post({ type: "pick" });

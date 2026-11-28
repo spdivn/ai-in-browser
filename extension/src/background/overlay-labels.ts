@@ -4,6 +4,8 @@ export interface OverlayView {
   label: string;
   ref: string | null;
   click: boolean;
+  /** The tool sends real mouse input: nothing of ours may be clickable on top of the page. */
+  trusted?: true;
 }
 
 function refOf(args: Record<string, unknown>): string | null {
@@ -12,6 +14,12 @@ function refOf(args: Record<string, unknown>): string | null {
 
 /** What the in-page overlay shows for a tool call; null = no overlay (tab-level tools, screenshots). */
 export function overlayView(name: string, args: Record<string, unknown>): OverlayView | null {
+  const view = labelled(name, args);
+  const trusted = name === "browser_hover" || name === "browser_drag" || (name === "browser_click" && (args.button ?? "left") !== "left");
+  return view && trusted ? { ...view, trusted } : view;
+}
+
+function labelled(name: string, args: Record<string, unknown>): OverlayView | null {
   switch (name) {
     case "browser_click":
       return { label: t("overlay.click"), ref: refOf(args), click: true };

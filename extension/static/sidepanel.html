@@ -137,7 +137,21 @@
           data-i18n-aria="history.search"
         />
         <button id="chat-export" type="button" data-i18n="history.export">Esporta chat</button>
+        <button id="chat-prompt" type="button" data-i18n="history.savePrompt">Salva come prompt</button>
       </div>
+      <form id="chat-prompt-form" class="history-tools" hidden>
+        <input
+          id="chat-prompt-name"
+          maxlength="30"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="nome"
+          aria-label="Nome del prompt"
+          data-i18n-placeholder="prompts.name"
+          data-i18n-aria="prompts.name.aria"
+        />
+        <button type="submit" data-i18n="save">Salva</button>
+      </form>
       <ul id="chat-list" class="chat-list"></ul>
       <p id="chat-empty" class="chat-empty" data-i18n="history.empty">Nessuna chat ancora.</p>
     </div>

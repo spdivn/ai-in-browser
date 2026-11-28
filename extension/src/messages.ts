@@ -25,6 +25,11 @@ export interface SelectionMessage {
   text: string;
 }
 
+/** The "Stop" button of the in-page overlay. */
+export interface StopMessage {
+  type: "stop";
+}
+
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
   /** `retryMs`: when the service worker will try to start the host again. */
@@ -35,7 +40,7 @@ export type SwToPanel =
   | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
   | { type: "request.resolved"; id: string }
-  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
+  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string; step?: string }
   | { type: "page.context.result"; context?: PageContext; error?: string }
   | { type: "composer.insert"; text: string }
   /** A context menu action: send `prompt` (with the quoted text and the tab's content) as soon as possible. */

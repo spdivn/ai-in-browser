@@ -2055,3 +2055,39 @@ body[data-bot="sad"] .bot-eye {
 .mentions li.snippet {
   border: 1px solid color-mix(in srgb, var(--brand-2) 45%, var(--border));
 }
+
+.history-tools[hidden] {
+  display: none;
+}
+.history-tools {
+  flex-wrap: wrap;
+}
+
+/* What Copilot did in the browser, collapsed under its summary */
+.steps {
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 5px 10px;
+}
+.steps summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.steps ol {
+  margin: 6px 0 2px;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.steps li[data-status="error"],
+.steps li[data-status="denied"] {
+  color: var(--err);
+}

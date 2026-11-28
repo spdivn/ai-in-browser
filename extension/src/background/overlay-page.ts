@@ -17,6 +17,8 @@ export function overlayShow(
   click: boolean,
   title: string,
   point: { x: number; y: number; ms: number } | null = null,
+  /** Label of the Stop button; null hides it. */
+  stop: string | null = null,
 ): Shown | Promise<Shown> {
   const HOST_ID = "cib-agent-overlay";
   const TAG = "cib-agent-overlay";
@@ -50,6 +52,9 @@ export function overlayShow(
   .pill { position: fixed; top: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
     padding: 10px 20px 12px; border-radius: 0 0 14px 14px; background: linear-gradient(135deg,#6e40c9,#8957e5);
     color: #fff; font: 600 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(110,64,201,.45); }
+  .pill .stop { pointer-events: auto !important; border: 0; border-radius: 8px; padding: 4px 10px; background: #fff;
+    color: #6e40c9; font: inherit; cursor: pointer; }
+  .pill .stop[hidden] { display: none; }
   .pill svg { width: 18px; height: 18px; animation: bob 1.6s ease-in-out infinite; }
   .cursor[hidden] { display: none; }
   .cursor { position: fixed; left: 0; top: 0; will-change: transform; }
@@ -73,11 +78,16 @@ export function overlayShow(
     <path d="M10 17.2h4"/>
   </svg>
   <span class="title"></span>
+  <button type="button" class="stop" hidden></button>
 </div>
 <div class="cursor">
   <svg viewBox="0 0 24 24"><path d="M3 2l7.5 19 2.6-7.9L21 10.5z" fill="#8957e5" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
   <span class="label"></span>
 </div>`;
+    root.querySelector<HTMLButtonElement>(".stop")!.addEventListener("click", (e) => {
+      // Only a real click: the page must not be able to stop (or fake) it.
+      if (e.isTrusted) void chrome.runtime.sendMessage({ type: "stop" });
+    });
     document.documentElement.append(host);
   }
   const h = host;
@@ -96,6 +106,9 @@ export function overlayShow(
   // Without a target element the action goes in the top pill: a lone cursor would look like a click.
   root.querySelector(".title")!.textContent = ref ? title : `${title} · ${label}`;
   root.querySelector(".label")!.textContent = label;
+  const stopEl = root.querySelector<HTMLButtonElement>(".stop")!;
+  stopEl.hidden = !stop;
+  stopEl.textContent = stop;
 
   const reducedMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   // Nobody watches a background tab, and its animation frames are paused: jump there.

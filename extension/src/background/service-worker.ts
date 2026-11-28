@@ -1,7 +1,7 @@
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName } from "../../../shared/tools";
-import type { ConfirmChoice, PanelToSw, Selection, SelectionMessage, SwToPanel } from "../messages";
+import type { ConfirmChoice, PanelToSw, Selection, SelectionMessage, StopMessage, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
 import { resolveLang, setLang, t } from "../i18n";
@@ -11,6 +11,7 @@ import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
 import { frameLocation } from "./frames";
 import { joinGroup } from "./tab-group";
+import { lookUpTargets } from "./targets";
 import { armIdle, hideOverlay, showOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
@@ -150,6 +151,24 @@ function endAnswer(): void {
   turnHosts.clear();
 }
 
+const STOPPED = "L'utente ha premuto Ferma sulla pagina.";
+/** Calls from the terminal cannot be cancelled: they are refused for a while instead. */
+const STOP_MS = 10_000;
+let stoppedUntil = 0;
+/** Bumped by every stop: calls already waiting to run are dropped. */
+let stopCount = 0;
+
+/** The "Stop" button of the in-page overlay. */
+function stopAll(): void {
+  stopCount++;
+  stoppedUntil = Date.now() + STOP_MS;
+  turnHosts.clear();
+  if (answering) hub?.postMessage({ type: "cancel" });
+  for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
+  void hideOverlay();
+  record({ type: "notice", text: t("stopped") });
+}
+
 /** Runs tool executions one at a time, in arrival order. */
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = execChain.then(fn, fn);
@@ -170,9 +189,15 @@ async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
 
 let logChain: Promise<unknown> = Promise.resolve();
 
+/** What a step did, for the chat: never the typed text. */
+function stepText(name: string, args: Record<string, unknown>, element: string | undefined, url: string | undefined): string {
+  const label = overlayView(name, args)?.label ?? name.replace(/^browser_/, "").replaceAll("_", " ");
+  return [label, element ? `«${element}»` : "", hostOf(url) ? `· ${hostOf(url)}` : ""].filter(Boolean).join(" ");
+}
+
 /** Shows a tool step in the panels and, once finished, appends it to the activity log (without arguments: they may be private). */
-function activity(name: string, status: "running" | ActivityEntry["status"], detail?: string, url?: string): void {
-  record({ type: "tool.activity", name, status, detail });
+function activity(name: string, status: "running" | ActivityEntry["status"], detail?: string, url?: string, step?: string): void {
+  record({ type: "tool.activity", name, status, detail, ...(status === "running" ? {} : { step: step ?? stepText(name, {}, undefined, url) }) });
   if (status === "running") return;
   const host = hostOf(url);
   const entry: ActivityEntry = { at: Date.now(), name, status, ...(host ? { host } : {}), ...(detail ? { detail: detail.slice(0, 300) } : {}) };
@@ -187,6 +212,11 @@ function activity(name: string, status: "running" | ActivityEntry["status"], det
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
+  const stopsBefore = stopCount;
+  if (Date.now() < stoppedUntil) {
+    activity(name, "denied", STOPPED);
+    return { ok: false, error: STOPPED };
+  }
   if (name === "browser_tab_new" || (name === "browser_navigate" && !isHistoryStep(args.url))) {
     try {
       webUrl(args.url);
@@ -218,12 +248,15 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   if (d.decision === "ask" && !(grantable && turnHosts.has(host))) {
     const id = `c${++confirmSeq}`;
     const canAllowTurn = grantable && answering;
+    // The user sees on the page what they are approving, named as the page names it.
+    const targets = await lookUpTargets(target.tabId, args, true);
     const choice = await ask<ConfirmChoice>(
       id,
-      { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow, canAllowTurn },
+      { type: "confirm", id, description: describeAction(name, targets.args, url), canAlwaysAllow: d.canAlwaysAllow, canAllowTurn },
       CONFIRM_TIMEOUT_MS,
       "deny",
     );
+    await targets.clear();
     if (choice === "deny") {
       activity(name, "denied", "Negato dall'utente", url);
       return { ok: false, error: "L'utente ha negato l'azione." };
@@ -236,6 +269,10 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     confirmed = true;
   }
   return serialized(async () => {
+    if (stopCount !== stopsBefore) {
+      activity(name, "denied", STOPPED, url);
+      return { ok: false, error: STOPPED };
+    }
     // Re-check every action: an earlier queued call may have navigated the tab off the approved host.
     if (spec.kind !== "read" && (await pageChanged(name, target))) {
       const error = confirmed
@@ -248,10 +285,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     // The tab Copilot is about to use (a new one joins when it is created).
     if (name !== "browser_tab_close") await joinGroup(target.tabId);
     const view = overlayView(name, args);
+    // Looked up before acting: a click may remove the element.
+    const { name: element } = await lookUpTargets(target.tabId, args, false);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
     armIdle();
-    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url);
+    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url, stepText(name, args, element, url));
     return result;
   });
 }
@@ -399,6 +438,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       }
       if (m.msg.type === "cancel") turnHosts.clear();
       if (m.msg.type === "prompt") {
+        stoppedUntil = 0;
         answering = true;
         const first = m.msg.blocks[0];
         const text = first?.type === "text" ? first.text : "";
@@ -509,8 +549,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 });
 
 // The button next to selected text. Only our content script can send this (web pages cannot).
-chrome.runtime.onMessage.addListener((m: SelectionMessage, sender) => {
-  if (sender.id !== chrome.runtime.id || !sender.tab || m?.type !== "selection" || !m.text) return;
+// Also the overlay's Stop button.
+chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage, sender) => {
+  if (sender.id !== chrome.runtime.id || !sender.tab) return;
+  if (m?.type === "stop") return void stopAll();
+  if (m?.type !== "selection" || !m.text) return;
   openPanel(sender.tab);
   void permReady.then(() => toPanel(selectionMessage(m.action, selectionOf(String(m.text), sender.tab, sender.url))));
 });
