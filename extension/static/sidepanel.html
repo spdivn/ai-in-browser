@@ -256,8 +256,16 @@
       <select id="model" class="model-select" hidden aria-label="Modello" title="Modello AI" data-i18n-aria="model" data-i18n-title="model.title"></select>
       <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
       <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
-      <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Prompt salvati" data-i18n-aria="prompts.list"></ul>
-      <textarea id="input" rows="1" placeholder="Chiedi a Copilot…" data-i18n-placeholder="input.placeholder"></textarea>
+      <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Comandi e prompt salvati" data-i18n-aria="menu.aria"></ul>
+      <textarea
+        id="input"
+        rows="1"
+        aria-controls="slash-list"
+        aria-expanded="false"
+        aria-autocomplete="list"
+        placeholder="Chiedi a Copilot…"
+        data-i18n-placeholder="input.placeholder"
+      ></textarea>
       <div class="composer-bar">
         <label class="toggle" title="Allega URL, titolo e testo della pagina corrente" data-i18n-title="attach.title">
           <input type="checkbox" id="attach" /><svg><use href="#i-page" /></svg><span data-i18n="attach.label">Pagina corrente</span>

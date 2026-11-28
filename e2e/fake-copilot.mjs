@@ -61,6 +61,14 @@ export function parseSteps(text) {
   }
 }
 
+const COMMANDS = [
+  { name: "usage", description: "Display session usage metrics", input: null },
+  { name: "model", description: "Select AI model", input: { hint: "model" } },
+  { name: "allow-all", description: "Enable all permissions", input: null },
+  { name: "superpowers:brainstorming", description: "Explore ideas before building", input: null },
+];
+const announceCommands = () => update({ sessionUpdate: "available_commands_update", availableCommands: COMMANDS });
+
 /** Replays the stored turns as Copilot does on session/load, before the response: each prompt, then a short answer. */
 function replayHistory() {
   const lines = historyFile && fs.existsSync(historyFile) ? fs.readFileSync(historyFile, "utf8").split("\n").filter(Boolean) : [];
@@ -76,6 +84,10 @@ async function runPrompt(blocks) {
   cancelled = false;
   if (historyFile) fs.appendFileSync(historyFile, JSON.stringify(blocks.filter((b) => b.type === "text").map((b) => b.text)) + "\n");
   const text = blocks.find((b) => b.type === "text")?.text ?? "";
+  if (text.trim() === "/usage") {
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Session Usage: 0 premium requests" } });
+    return "end_turn";
+  }
   const steps = parseSteps(text.trim());
   if (!steps) {
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ECHO ${text}` } });
@@ -127,10 +139,12 @@ export async function handle(msg) {
           write({ id: msg.id, error: { code: -32002, message: `Session not found: ${msg.params?.sessionId}` } });
           return;
         }
+        announceCommands();
         replayHistory();
         result = { models: MODELS };
         break;
       case "session/new":
+        announceCommands();
         result = { sessionId: SESSION_ID, models: MODELS };
         break;
       case "session/set_model":

@@ -21,6 +21,7 @@ const HISTORY_LIMIT = 2000;
 let hub: chrome.runtime.Port | undefined;
 let lastStatus: HubToExt | undefined;
 let lastModels: HubToExt | undefined;
+let lastCommands: HubToExt | undefined;
 let lastSession: Extract<HubToExt, { type: "session.info" }> | undefined;
 let hostVersion: string | undefined;
 let hostMismatch: Extract<SwToPanel, { type: "host.mismatch" }> | undefined;
@@ -245,6 +246,10 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       lastSession = msg;
       broadcast({ type: "hub", msg });
       break;
+    case "commands":
+      lastCommands = msg;
+      broadcast({ type: "hub", msg });
+      break;
     case "models":
       lastModels = msg;
       broadcast({ type: "hub", msg });
@@ -281,6 +286,7 @@ function connectHub(): void {
     hub = undefined;
     lastStatus = undefined;
     lastModels = undefined;
+    lastCommands = undefined;
     lastSession = undefined;
     hostVersion = undefined;
     hostMismatch = undefined;
@@ -312,6 +318,7 @@ chrome.runtime.onConnect.addListener((port) => {
   if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
+  if (lastCommands) port.postMessage({ type: "hub", msg: lastCommands } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
   if (pendingQuote) {

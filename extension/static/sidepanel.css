@@ -1422,24 +1422,47 @@ select option {
   list-style: none;
   margin: 0 0 6px;
   padding: 0;
+  max-height: 232px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
-.slash-list button {
-  width: 100%;
+.slash-list li {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  column-gap: 6px;
   padding: 4px 8px;
-  border: 0;
   border-radius: 8px;
-  background: var(--surface-2);
-  color: var(--fg);
   font-size: 12px;
-  text-align: left;
+  cursor: pointer;
+}
+.slash-list li:hover,
+.slash-list li[aria-selected="true"] {
+  background: var(--surface-2);
+}
+.slash-list li[aria-selected="true"] {
+  outline: 1px solid var(--accent);
+}
+.cmd-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+.cmd-hint,
+.cmd-badge {
+  color: var(--muted);
+  font-size: 11px;
+}
+.cmd-badge {
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.cmd-desc {
+  grid-column: 1 / -1;
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.slash-list button:hover,
-.slash-list button:focus-visible {
-  background: var(--code-bg);
 }

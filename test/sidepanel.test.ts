@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderMarkdown } from "../extension/src/sidepanel/markdown";
 import { pushHistory, quote } from "../extension/src/sidepanel/composer";
-import { expandSlash, isValidName, matchSlash, savePrompt } from "../extension/src/sidepanel/saved-prompts";
+import { expandSlash, isValidName, savePrompt } from "../extension/src/sidepanel/saved-prompts";
+import { isCopilotCommand, menuEntries } from "../extension/src/sidepanel/command-menu";
+import { blockedCommand, parseCommands } from "../shared/commands";
 import { appendActivity } from "../extension/src/background/activity-log";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
 
@@ -81,13 +83,36 @@ describe("saved prompts", () => {
   });
 
   it("matches a name being typed, validates names and replaces by name", () => {
-    expect(matchSlash("/ri", list).map((p) => p.name)).toEqual(["riassunto", "rischi"]);
-    expect(matchSlash("/ria", list).map((p) => p.name)).toEqual(["riassunto"]);
-    expect(matchSlash("/riassunto ", list)).toEqual([]);
-    expect(matchSlash("ri", list)).toEqual([]);
+    const commands = [
+      { name: "rename", description: "Rinomina", hint: "name" },
+      { name: "superpowers:brainstorming", description: "Idee" },
+      { name: "rischi", description: "nascosto dal prompt salvato" },
+    ];
+    const names = (input: string) => menuEntries(input, list, commands).map((e) => `${e.kind}:${e.name}`);
+    expect(names("/ri")).toEqual(["saved:riassunto", "saved:rischi"]);
+    expect(names("/r")).toEqual(["saved:riassunto", "saved:rischi", "command:rename", "command:superpowers:brainstorming"]);
+    expect(names("/BRAIN")).toEqual(["command:superpowers:brainstorming"]);
+    expect(menuEntries("/ren", list, commands)[0]).toEqual({ kind: "command", name: "rename", detail: "Rinomina", hint: "name" });
+    expect(names("/riassunto ")).toEqual([]);
+    expect(names("ri")).toEqual([]);
+    expect(isCopilotCommand("/rename x", list, commands)).toBe(true);
+    expect(isCopilotCommand("/rischi", list, commands)).toBe(false);
+    expect(isCopilotCommand("/renamed", list, commands)).toBe(false);
     expect(["città_2", "a-b"].every(isValidName)).toBe(true);
     expect(["", "a b", "x".repeat(31), "a/b"].some(isValidName)).toBe(false);
     expect(savePrompt(list, "riassunto", "nuovo")).toEqual([list[1], { name: "riassunto", text: "nuovo" }]);
+  });
+});
+
+describe("Copilot commands", () => {
+  it("drops blocked commands and recognizes them when typed", () => {
+    expect(parseCommands([{ name: "usage", description: "U", input: null }, { name: "autopilot", description: "A" }, { name: 3 }])).toEqual([
+      { name: "usage", description: "U" },
+    ]);
+    expect(parseCommands(undefined)).toEqual([]);
+    expect(blockedCommand(" /share link")).toBe("share");
+    expect(blockedCommand("/usage")).toBeUndefined();
+    expect(blockedCommand("ciao /share")).toBeUndefined();
   });
 });
 
@@ -547,6 +572,47 @@ describe("side panel connection", () => {
 
     el("prompt-list").querySelector("button")!.click();
     expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ savedPrompts: [] });
+  });
+
+  it("lists Copilot commands, navigates them with the keyboard and sends a command alone", async () => {
+    const input = el<HTMLTextAreaElement>("input");
+    const key = (k: string) => input.dispatchEvent(new KeyboardEvent("keydown", { key: k, cancelable: true }));
+    const type = (v: string) => {
+      input.value = v;
+      input.dispatchEvent(new Event("input"));
+    };
+    last().emit({
+      type: "hub",
+      msg: {
+        type: "commands",
+        commands: [
+          { name: "usage", description: "Uso della sessione" },
+          { name: "model", description: "Cambia modello", hint: "model" },
+        ],
+      },
+    });
+    type("/");
+    const options = () => [...el("slash-list").querySelectorAll("li")];
+    expect(options().map((li) => li.querySelector(".cmd-name")!.textContent)).toEqual(["/usage", "/model"]);
+    expect(options()[1]!.querySelector(".cmd-hint")!.textContent).toBe("model");
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    key("ArrowDown");
+    expect(options()[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(input.getAttribute("aria-activedescendant")).toBe("cmd-1");
+    key("ArrowDown");
+    expect(options()[0]!.getAttribute("aria-selected")).toBe("true");
+    key("Escape");
+    expect(el("slash-list").hidden).toBe(true);
+    type("/us");
+    key("Enter");
+    expect(input.value).toBe("/usage ");
+    expect(el("slash-list").hidden).toBe(true);
+
+    el<HTMLInputElement>("attach").checked = true;
+    key("Enter");
+    await vi.waitFor(() => expect(last().sent.some((m: any) => m.msg?.type === "prompt")).toBe(true));
+    expect(last().sent).not.toContainEqual({ type: "page.context" });
+    expect((last().sent.find((m: any) => m.msg?.type === "prompt") as any).msg.blocks).toEqual([{ type: "text", text: "/usage" }]);
   });
 
   it("shows the activity log newest first and clears it", () => {

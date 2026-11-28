@@ -1,3 +1,4 @@
+import { blockedCommand, parseCommands } from "../../shared/commands";
 import type { ExtToHub, HubToExt, ModelsState, PromptBlock, SessionUpdate, ToolResult } from "../../shared/protocol";
 import type { AcpEvents } from "./acp-session";
 
@@ -37,7 +38,10 @@ export class Hub {
     private defaultCwd: string,
   ) {
     this.session = makeSession({
-      onUpdate: (update) => this.send({ type: "session.update", update: shrinkReplayedImage(update) }),
+      onUpdate: (update) =>
+        update.sessionUpdate === "available_commands_update"
+          ? this.send({ type: "commands", commands: parseCommands(update.availableCommands) })
+          : this.send({ type: "session.update", update: shrinkReplayedImage(update) }),
       onPermission: ({ title, options }, signal) =>
         new Promise((resolve) => {
           const requestId = ++this.seq;
@@ -87,13 +91,20 @@ export class Hub {
         }
         break;
       }
-      case "prompt":
+      case "prompt": {
+        const first = msg.blocks[0];
+        const blocked = first?.type === "text" ? blockedCommand(first.text) : undefined;
+        if (blocked) {
+          this.send({ type: "prompt.error", message: `Comando non disponibile nel pannello: /${blocked}` });
+          break;
+        }
         try {
           this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
         } catch (e) {
           this.send({ type: "prompt.error", message: errMsg(e) });
         }
         break;
+      }
       case "model.set":
         try {
           await this.session.setModel(msg.modelId);

@@ -1,3 +1,5 @@
+import type { CommandInfo } from "./commands";
+
 export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 export type ToolResult = { ok: true; content: ToolContent[] } | { ok: false; error: string };
@@ -49,6 +51,7 @@ export type HubToExt =
   | ({ type: "models" } & ModelsState)
   | { type: "session.info"; sessionId: string }
   | { type: "session.update"; update: SessionUpdate }
+  | { type: "commands"; commands: CommandInfo[] }
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }
   | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }

@@ -3,7 +3,9 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Mode,
 import type { ConfirmChoice, PageContext, PanelToSw, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { pushHistory, quote } from "./composer";
-import { expandSlash, isValidName, matchSlash, savePrompt, type SavedPrompt } from "./saved-prompts";
+import { expandSlash, isValidName, savePrompt, type SavedPrompt } from "./saved-prompts";
+import { isCopilotCommand, menuEntries, type MenuEntry } from "./command-menu";
+import type { CommandInfo } from "../../../shared/commands";
 import type { ActivityEntry } from "../background/activity-log";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, pageMarker, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
@@ -102,6 +104,12 @@ const cards = new Map<string, HTMLElement>();
 /** Sent prompts recalled with ↑/↓; `recall` is -1 while editing the draft. */
 let promptHistory: string[] = [];
 let savedPrompts: SavedPrompt[] = [];
+/** Copilot's slash commands for this session, already filtered by the hub. */
+let copilotCommands: CommandInfo[] = [];
+let menu: MenuEntry[] = [];
+let menuIndex = 0;
+/** Esc closes the menu until the input changes. */
+let menuDismissed = false;
 let activityLog: ActivityEntry[] = [];
 let recall = -1;
 let draft = "";
@@ -521,29 +529,81 @@ function renderPrompts(): void {
   renderSlash();
 }
 
-/** Lists the saved prompts matching a lone `/name` being typed. */
-function renderSlash(): void {
-  const matches = matchSlash(inputEl.value, savedPrompts);
-  slashListEl.hidden = matches.length === 0;
+/** The command menu: saved prompts and Copilot commands matching a lone `/name` being typed. */
+function renderSlash(reset = true): void {
+  if (reset) {
+    menu = menuDismissed ? [] : menuEntries(inputEl.value, savedPrompts, copilotCommands);
+    menuIndex = 0;
+  }
+  const open = menu.length > 0;
+  slashListEl.hidden = !open;
+  inputEl.setAttribute("aria-expanded", String(open));
+  if (open) inputEl.setAttribute("aria-activedescendant", `cmd-${menuIndex}`);
+  else inputEl.removeAttribute("aria-activedescendant");
   slashListEl.replaceChildren(
-    ...matches.map((p) => {
+    ...menu.map((entry, i) => {
       const li = document.createElement("li");
+      li.id = `cmd-${i}`;
       li.setAttribute("role", "option");
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = `/${p.name} — ${p.text}`;
-      b.onclick = () => completeSlash(p);
-      li.append(b);
+      li.setAttribute("aria-selected", String(i === menuIndex));
+      li.dataset.kind = entry.kind;
+      const name = document.createElement("span");
+      name.className = "cmd-name";
+      name.textContent = `/${entry.name}`;
+      li.append(name);
+      if (entry.hint) {
+        const hint = document.createElement("span");
+        hint.className = "cmd-hint";
+        hint.textContent = entry.hint;
+        li.append(" ", hint);
+      }
+      if (entry.kind === "saved") {
+        const badge = document.createElement("span");
+        badge.className = "cmd-badge";
+        badge.textContent = t("menu.saved");
+        li.append(" ", badge);
+      }
+      const detail = document.createElement("span");
+      detail.className = "cmd-desc";
+      detail.textContent = entry.detail;
+      li.append(detail);
+      // Keep the focus in the input while clicking.
+      li.onmousedown = (e) => e.preventDefault();
+      li.onclick = () => completeSlash(entry);
       return li;
     }),
   );
+  slashListEl.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
 }
 
-function completeSlash(p: SavedPrompt): void {
-  inputEl.value = `/${p.name} `;
+function completeSlash(entry: MenuEntry): void {
+  inputEl.value = `/${entry.name} `;
   inputEl.focus();
   inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
   renderSlash();
+}
+
+/** Arrow keys, Enter, Tab and Esc while the command menu is open. */
+function menuKey(e: KeyboardEvent): boolean {
+  if (menu.length === 0 || e.altKey || e.ctrlKey || e.metaKey) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    menuIndex = (menuIndex + (e.key === "ArrowDown" ? 1 : -1) + menu.length) % menu.length;
+    renderSlash(false);
+    return true;
+  }
+  if (e.key === "Escape") {
+    menuDismissed = true;
+    renderSlash();
+    return true;
+  }
+  if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey) {
+    const entry = menu[menuIndex]!;
+    // A complete name sends on Enter; otherwise Enter and Tab complete it.
+    if (e.key === "Enter" && inputEl.value === `/${entry.name}`) return false;
+    completeSlash(entry);
+    return true;
+  }
+  return false;
 }
 
 const ACTIVITY_ICON: Record<ActivityEntry["status"], string> = { done: "✔", denied: "⛔", error: "✖" };
@@ -664,6 +724,10 @@ function onHub(msg: HubToExt): void {
       break;
     case "session.update":
       renderUpdate(describeUpdate(msg.update));
+      break;
+    case "commands":
+      copilotCommands = msg.commands;
+      renderSlash();
       break;
     case "prompt.done":
       endAgent();
@@ -825,8 +889,10 @@ function requestPageContext(): Promise<{ context?: PageContext; error?: string }
 
 async function submit(): Promise<void> {
   const typed = inputEl.value.trim();
-  const text = expandSlash(typed, savedPrompts);
-  const images = pendingImages;
+  const command = isCopilotCommand(typed, savedPrompts, copilotCommands);
+  const text = command ? typed : expandSlash(typed, savedPrompts);
+  // A Copilot command goes alone: no images, page or title request, which would turn it into a normal prompt.
+  const images = command ? [] : pendingImages;
   if ((!text && images.length === 0) || !ready || busy || submitting) return;
   submitting = true;
   refreshComposer();
@@ -834,7 +900,7 @@ async function submit(): Promise<void> {
     // The user's words (if any) come first: the service worker shows the first block as the prompt.
     const blocks: PromptBlock[] = text ? [{ type: "text", text }] : [];
     for (const img of images) blocks.push({ type: "image", ...img });
-    if (attachEl.checked) {
+    if (attachEl.checked && !command) {
       const r = await requestPageContext();
       if (r.context) {
         // Inline text: a resource block becomes a temp file that Copilot would read with shell tools.
@@ -844,7 +910,7 @@ async function submit(): Promise<void> {
       }
     }
     // Until the model names the chat, ask it for a title (hidden from the answer by splitTitle).
-    if (!chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: titleRequest() });
+    if (!command && !chats.find((c) => c.id === currentChat)?.named) blocks.push({ type: "text", text: titleRequest() });
     // The service worker may have restarted while the page context was being read.
     if (!ready) return;
     if (post({ type: "hub", msg: { type: "prompt", blocks } })) {
@@ -885,7 +951,10 @@ function renderAllowlist(): void {
   }
 }
 
-inputEl.addEventListener("input", renderSlash);
+inputEl.addEventListener("input", () => {
+  menuDismissed = false;
+  renderSlash();
+});
 promptFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
   const name = promptNameEl.value.trim().replace(/^\//, "");
@@ -935,17 +1004,13 @@ imageFileEl.onchange = () => {
 };
 inputEl.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return;
-  if (recallPrompt(e)) {
+  if (menuKey(e)) {
     e.preventDefault();
     return;
   }
-  if (e.key === "Tab" && !e.shiftKey && !slashListEl.hidden) {
-    const first = matchSlash(inputEl.value, savedPrompts)[0];
-    if (first) {
-      e.preventDefault();
-      completeSlash(first);
-      return;
-    }
+  if (recallPrompt(e)) {
+    e.preventDefault();
+    return;
   }
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();

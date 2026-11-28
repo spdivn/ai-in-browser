@@ -113,8 +113,12 @@ export class AcpSession {
       stderrTail = (stderrTail + chunk.toString("utf8")).slice(-STDERR_TAIL_BYTES);
     });
 
+    // Copilot announces its commands before answering session/new: keep them until the session id is known.
+    let early: { sessionId?: string; update: SessionUpdate } | undefined;
     peer.onNotification = (method, params: any) => {
-      if (method === "session/update" && params?.sessionId === this.sessionId && !isToolInfo(params.update)) this.events.onUpdate(params.update);
+      if (method !== "session/update" || !params?.update || isToolInfo(params.update)) return;
+      if (params?.sessionId === this.sessionId) this.events.onUpdate(params.update);
+      else if (this.sessionId === undefined && params?.update?.sessionUpdate === "available_commands_update") early = params;
     };
     peer.onRequest = async (method, params: any) => {
       if (method === "session/request_permission") {
@@ -181,6 +185,8 @@ export class AcpSession {
       }
       if (this.proc !== proc) throw new Error("Sessione sostituita durante l'avvio");
       this.sessionId = resumeId ?? res.sessionId;
+      if (early && early.sessionId === this.sessionId) this.events.onUpdate(early.update);
+      early = undefined;
       this.modelState = parseModels(res.models);
       if (model && this.modelState && model !== this.modelState.current && this.modelState.available.some((m) => m.id === model)) {
         await withTimeout(this.setModel(model), HANDSHAKE_TIMEOUT_MS, "session/set_model");

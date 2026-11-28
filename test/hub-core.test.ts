@@ -25,6 +25,31 @@ function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => b
 }
 
 describe("Hub", () => {
+  it("turns Copilot's command list into a filtered commands message and refuses blocked commands", async () => {
+    const { hub, sent, session, events } = setup();
+    events().onUpdate({
+      sessionUpdate: "available_commands_update",
+      availableCommands: [
+        { name: "usage", description: "Usage" },
+        { name: "model", description: "Model", input: { hint: "model" } },
+        { name: "allow-all", description: "All", input: { hint: "[on|off]" } },
+        { description: "no name" },
+      ],
+    });
+    expect(sent.at(-1)).toEqual({
+      type: "commands",
+      commands: [
+        { name: "usage", description: "Usage" },
+        { name: "model", description: "Model", hint: "model" },
+      ],
+    });
+    await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "  /allow-all on" }] });
+    expect(session.prompt).not.toHaveBeenCalled();
+    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Comando non disponibile nel pannello: /allow-all" });
+    await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "/usage" }] });
+    expect(session.prompt).toHaveBeenCalled();
+  });
+
   it("starts a session in the default cwd and reports status", async () => {
     const { hub, sent, session } = setup();
     await hub.handle({ type: "session.start", cwd: "  " });

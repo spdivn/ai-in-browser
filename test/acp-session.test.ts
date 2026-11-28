@@ -18,6 +18,12 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
       const msg = JSON.parse(line);
       received.push(msg);
       if (msg.method === "initialize") reply({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } });
+      if (msg.method === "session/new" && !opts.newError)
+        reply({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId: "s1", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "usage", description: "U" }] } },
+        });
       if (msg.method === "session/new")
         reply(
           opts.newError
@@ -102,7 +108,10 @@ describe("AcpSession", () => {
 
     const stop = await s.prompt([{ type: "text", text: "hi" }]);
     expect(stop).toBe("end_turn");
-    expect(updates).toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } }]);
+    expect(updates).toEqual([
+      { sessionUpdate: "available_commands_update", availableCommands: [{ name: "usage", description: "U" }] },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ciao" } },
+    ]);
     expect(onPermission).toHaveBeenCalledWith(
       { title: "Run ls", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] },
       expect.any(AbortSignal),

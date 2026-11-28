@@ -56,6 +56,7 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 
 ## Constraints
 
+- Slash commands Copilot announces (`available_commands_update`) reach the panel as a `commands` message. The ones the panel must not offer or run are in `BLOCKED_COMMANDS` (`shared/commands.ts`); the hub refuses them even if typed.
 - Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
 - `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
 - Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).

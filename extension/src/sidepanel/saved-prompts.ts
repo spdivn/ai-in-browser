@@ -21,9 +21,3 @@ export function expandSlash(input: string, list: readonly SavedPrompt[]): string
   const rest = m[2]?.trim();
   return rest ? `${saved.text}\n\n${rest}` : saved.text;
 }
-
-/** The prompts whose name starts with what follows a lone leading `/`. */
-export function matchSlash(input: string, list: readonly SavedPrompt[]): SavedPrompt[] {
-  const m = /^\/([\p{L}\p{N}_-]*)$/u.exec(input);
-  return m ? list.filter((p) => p.name.startsWith(m[1])) : [];
-}
