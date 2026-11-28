@@ -172,6 +172,9 @@ const IT = {
   "action.viewport": "Impostare il viewport a {size} su {host}",
   "action.viewportReset": "Ripristinare il viewport su {host}",
   notification: "Copilot chiede una conferma: apri il side panel.",
+  "notification.done": "Copilot ha finito di rispondere.",
+  "notification.failed": "Copilot si è fermato per un errore.",
+  allowTurn: "Consenti per questa risposta",
 };
 
 export type Key = keyof typeof IT;
@@ -348,6 +351,9 @@ const EN: Record<Key, string> = {
   "action.viewport": "Set the viewport to {size} on {host}",
   "action.viewportReset": "Reset the viewport on {host}",
   notification: "Copilot needs a confirmation: open the side panel.",
+  "notification.done": "Copilot has finished answering.",
+  "notification.failed": "Copilot stopped with an error.",
+  allowTurn: "Allow for this answer",
 };
 
 const DICT: Record<Lang, Record<Key, string>> = { it: IT, en: EN };

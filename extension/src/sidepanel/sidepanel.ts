@@ -886,6 +886,7 @@ function onMessage(m: SwToPanel): void {
     case "confirm": {
       const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
       const buttons = [{ label: t("allow"), onClick: () => reply("allow") }];
+      if (m.canAllowTurn) buttons.push({ label: t("allowTurn"), onClick: () => reply("turn") });
       if (m.canAlwaysAllow) buttons.push({ label: t("allowAlways"), onClick: () => reply("always") });
       buttons.push({ label: t("deny"), onClick: () => reply("deny") });
       addCard(m.id, `🌐 ${m.description}`, buttons);

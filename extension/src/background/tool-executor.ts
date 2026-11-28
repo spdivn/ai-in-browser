@@ -3,6 +3,7 @@ import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } fro
 import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
 import { hideOverlay } from "./overlay";
+import { EXCLUDED_REASON } from "./permissions";
 import { redactText } from "./redact";
 import {
   clickRef,
@@ -321,9 +322,12 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
   return { tabId: tab.id, url: tab.url };
 }
 
-export async function getPageContext(): Promise<PageContext> {
-  const tab = await targetTab();
-  return runInTab(tab.id!, getPageText);
+/** Page content the user attaches to a prompt: excluded sites are refused here too. */
+export async function getPageContext(excluded: (url?: string) => boolean, tabId?: number): Promise<PageContext> {
+  const tab = tabId === undefined ? await targetTab() : await chrome.tabs.get(tabId);
+  if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
+  const { url, title, text, selection } = await runInTab(tab.id!, getPageText);
+  return { url, title, text, selection };
 }
 
 /** Screenshot without activating the tab (CDP renders background tabs too). Undefined if unavailable. */
@@ -569,7 +573,7 @@ export async function executeTool(
         return await noteNavigation(id, before, text(`Tasto ${combo} premuto.`), excluded);
       }
       case "browser_scroll":
-        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : undefined]));
+        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), args.ref ? String(args.ref) : null]));
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });
         targetTabId = tab.id;

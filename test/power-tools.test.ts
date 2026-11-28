@@ -139,6 +139,12 @@ describe("new tool execution", () => {
     expect(calls("Page.handleJavaScriptDialog")).toEqual([{ accept: false }]);
   });
 
+  it("passes no undefined argument to page scripts (Chrome cannot serialize it)", async () => {
+    page.scrollPage = { ok: true, text: "ok" };
+    await exec("browser_scroll", {}, 1);
+    expect(fake.chrome.scripting.executeScript.mock.calls.at(-1)![0].args).toEqual(["down", null]);
+  });
+
   it("captures one element", async () => {
     page.refRect = { ok: true, x: 1, y: 2, width: 3, height: 4 };
     replies["Page.captureScreenshot"] = { data: "SHOT" };

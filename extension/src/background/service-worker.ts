@@ -30,6 +30,10 @@ let lastDisconnect = "Host non ancora connesso.";
 let history: SwToPanel[] = [];
 let confirmSeq = 0;
 let permState: PermissionState = DEFAULT_PERMISSIONS;
+/** A panel prompt is being answered: only then can an approval last "for this answer". */
+let answering = false;
+/** Hosts approved until the current answer ends. */
+const turnHosts = new Set<string>();
 const panels = new Set<chrome.runtime.Port>();
 const pending = new Map<string, { message: SwToPanel; resolve: (v: any) => void }>();
 /** Tab-changing tools: their target legitimately differs from the confirmed page. */
@@ -55,7 +59,12 @@ chrome.storage.onChanged.addListener((changes) => {
     setLang(resolveLang(changes.lang.newValue));
     chrome.contextMenus?.update(SELECTION_MENU, { title: t("menu.askSelection") }, () => void chrome.runtime.lastError);
   }
-  if (changes.perm?.newValue) permState = changes.perm.newValue as PermissionState;
+  if (changes.perm?.newValue) {
+    const next = changes.perm.newValue as PermissionState;
+    // A mode change takes back what was granted for the answer.
+    if (next.mode !== permState.mode) turnHosts.clear();
+    permState = next;
+  }
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
 
@@ -127,6 +136,11 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
   });
 }
 
+function endAnswer(): void {
+  answering = false;
+  turnHosts.clear();
+}
+
 /** Runs tool executions one at a time, in arrival order. */
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const run = execChain.then(fn, fn);
@@ -184,11 +198,15 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     return { ok: false, error: d.reason };
   }
   let confirmed = false;
-  if (d.decision === "ask") {
+  const host = hostOf(url);
+  // Scripts are confirmed one by one: the user must read each of them.
+  const grantable = name !== "browser_evaluate" && !!host;
+  if (d.decision === "ask" && !(grantable && turnHosts.has(host))) {
     const id = `c${++confirmSeq}`;
+    const canAllowTurn = grantable && answering;
     const choice = await ask<ConfirmChoice>(
       id,
-      { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow },
+      { type: "confirm", id, description: describeAction(name, args, url), canAlwaysAllow: d.canAlwaysAllow, canAllowTurn },
       CONFIRM_TIMEOUT_MS,
       "deny",
     );
@@ -196,7 +214,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
       activity(name, "denied", "Negato dall'utente", url);
       return { ok: false, error: "L'utente ha negato l'azione." };
     }
-    const host = hostOf(url);
+    if (choice === "turn" && canAllowTurn && answering) turnHosts.add(host);
     if (choice === "always" && host) {
       permState = addToAllowlist(permState, host);
       await chrome.storage.local.set({ perm: permState });
@@ -263,6 +281,8 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       break;
     case "prompt.done":
     case "prompt.error":
+      endAnswer();
+      notifyAnswer(msg.type === "prompt.done");
       iconAnimator.stop();
       void hideOverlay();
       // Queued, so that a running tool call (e.g. from the terminal) is not detached halfway.
@@ -272,6 +292,15 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
     default:
       record({ type: "hub", msg });
   }
+}
+
+const ANSWER_NOTIFICATION = "answer-ready";
+
+/** With no panel open, say that the answer is waiting. */
+function notifyAnswer(ok: boolean): void {
+  if (panels.size > 0) return;
+  const message = t(ok ? "notification.done" : "notification.failed");
+  chrome.notifications.create(ANSWER_NOTIFICATION, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message }).catch(() => {});
 }
 
 /** A new hub said hello: warn when it was installed from another version of the extension. */
@@ -292,6 +321,7 @@ function connectHub(): void {
   port.onDisconnect.addListener(() => {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
+    endAnswer();
     iconAnimator.stop();
     lastStatus = undefined;
     lastModels = undefined;
@@ -349,8 +379,11 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         // another panel already started a session: ignore the duplicate.
         if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
         history = [];
+        endAnswer();
       }
+      if (m.msg.type === "cancel") turnHosts.clear();
       if (m.msg.type === "prompt") {
+        answering = true;
         const first = m.msg.blocks[0];
         const text = first?.type === "text" ? first.text : "";
         const images = m.msg.blocks.flatMap((b) => (b.type === "image" ? [{ mimeType: b.mimeType, data: b.data }] : []));
@@ -378,7 +411,9 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       break;
     case "page.context":
       try {
-        port.postMessage({ type: "page.context.result", context: await getPageContext() } satisfies SwToPanel);
+        await permReady;
+        const context = await getPageContext((url) => isExcluded(permState, url), m.tabId);
+        port.postMessage({ type: "page.context.result", context } satisfies SwToPanel);
       } catch (e) {
         port.postMessage({ type: "page.context.result", error: e instanceof Error ? e.message : String(e) } satisfies SwToPanel);
       }

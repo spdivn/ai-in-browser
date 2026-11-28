@@ -4,9 +4,11 @@ export interface PageContext {
   url: string;
   title: string;
   text: string;
+  selection?: string;
 }
 
-export type ConfirmChoice = "allow" | "always" | "deny";
+/** "turn": allow further actions on the same site until the panel's answer ends. */
+export type ConfirmChoice = "allow" | "turn" | "always" | "deny";
 
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
@@ -15,7 +17,7 @@ export type SwToPanel =
   /** The host was installed from another version (`host` null: a host too old to report it). */
   | { type: "host.mismatch"; host: string | null; ext: string }
   | { type: "user.prompt"; text: string; images?: ImageData[] }
-  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean }
+  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
   | { type: "request.resolved"; id: string }
   | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string }
@@ -26,7 +28,8 @@ export type PanelToSw =
   | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
-  | { type: "page.context" }
+  /** Of the target tab, or of `tabId`. */
+  | { type: "page.context"; tabId?: number }
   | { type: "chat.title"; title: string }
   | { type: "hub.retry" }
   /** The panel's reduced-motion preference: the toolbar icon only animates without it. */
