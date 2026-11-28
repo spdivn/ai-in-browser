@@ -2,10 +2,10 @@ import { t } from "../i18n";
 import type { OverlayView } from "./overlay-labels";
 import { overlayHide, overlayShow } from "./overlay-page";
 
-const MOVE_MS = 450;
 const IDLE_HIDE_MS = 15_000;
 
 let overlayTabId: number | undefined;
+let last: OverlayView | undefined;
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function run<T>(tabId: number, func: (...a: any[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
@@ -19,11 +19,18 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   if (overlayTabId !== undefined && overlayTabId !== tabId) await run(overlayTabId, overlayHide, [true]).catch(() => {});
   overlayTabId = tabId;
   try {
-    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, t("overlay.title")]);
-    if (shown && !shown.reducedMotion) await new Promise((r) => setTimeout(r, MOVE_MS));
+    last = view;
+    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, t("overlay.title"), null]);
+    if (shown?.wait) await new Promise((r) => setTimeout(r, shown.wait));
   } catch {
     // Page not scriptable: act without overlay.
   }
+}
+
+/** Moves the visible cursor along with a trusted drag. Never throws. */
+export async function glideCursor(tabId: number, to: { x: number; y: number }, ms: number): Promise<void> {
+  if (!last) return;
+  await run(tabId, overlayShow, [last.label, null, false, t("overlay.title"), { ...to, ms }]).catch(() => {});
 }
 
 /** (Re)start the idle timer that fades the overlay out; call after each tool finishes. */

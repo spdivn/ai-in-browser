@@ -1,5 +1,23 @@
-/** Injected via chrome.scripting.executeScript: must stay self-contained. */
-export function overlayShow(label: string, ref: string | null, click: boolean, title: string): { x: number; y: number; reducedMotion: boolean } {
+export interface Shown {
+  x: number;
+  y: number;
+  reducedMotion: boolean;
+  /** How long the cursor takes to get there: act after this. */
+  wait: number;
+}
+
+/**
+ * Injected via chrome.scripting.executeScript: must stay self-contained.
+ * `point` glides the cursor to viewport coordinates in a straight line (to follow a drag).
+ * Returns a promise only when the page has to be scrolled to the element first.
+ */
+export function overlayShow(
+  label: string,
+  ref: string | null,
+  click: boolean,
+  title: string,
+  point: { x: number; y: number; ms: number } | null = null,
+): Shown | Promise<Shown> {
   const HOST_ID = "cib-agent-overlay";
   const TAG = "cib-agent-overlay";
   const TTL_MS = 20_000;
@@ -34,15 +52,18 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
     color: #fff; font: 600 14px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(110,64,201,.45); }
   .pill svg { width: 18px; height: 18px; animation: bob 1.6s ease-in-out infinite; }
   .cursor[hidden] { display: none; }
-  .cursor { position: fixed; left: 0; top: 0; transition: transform .45s cubic-bezier(.22,.8,.3,1); will-change: transform; }
+  .cursor { position: fixed; left: 0; top: 0; will-change: transform; }
+  .cursor svg { transform-origin: 3px 2px; }
+  .cursor.click svg { animation: press .18s ease-in-out var(--arrive, 0ms); }
+  @keyframes press { 50% { transform: scale(.8); } }
   .cursor svg { width: 22px; height: 22px; display: block; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
   .label { position: absolute; left: 18px; top: 22px; white-space: nowrap; padding: 4px 10px; border-radius: 10px;
     background: #8957e5; color: #fff; font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
   .cursor.click::after { content: ""; position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; border-radius: 50%;
-    border: 2px solid #bf8bff; opacity: 0; animation: ripple .5s ease-out .45s; }
+    border: 2px solid #bf8bff; opacity: 0; animation: ripple .5s ease-out var(--arrive, 0ms); }
   @keyframes ripple { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
   @keyframes bob { 50% { transform: translateY(-2px); } }
-  @media (prefers-reduced-motion: reduce) { .cursor { transition: none; } .pill svg, .cursor.click::after { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .pill svg, .cursor.click svg, .cursor.click::after { animation: none; } }
 </style>
 <div class="frame"></div>
 <div class="pill">
@@ -58,8 +79,6 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
   <span class="label"></span>
 </div>`;
     document.documentElement.append(host);
-    const start = root.querySelector<HTMLElement>(".cursor")!;
-    start.style.transform = `translate(${Math.round(window.innerWidth / 2)}px, ${Math.round(window.innerHeight / 2)}px)`;
   }
   const h = host;
   clearTimeout(Number(h.dataset.hideTimer));
@@ -78,24 +97,80 @@ export function overlayShow(label: string, ref: string | null, click: boolean, t
   root.querySelector(".title")!.textContent = ref ? title : `${title} · ${label}`;
   root.querySelector(".label")!.textContent = label;
 
-  let x = Math.round(window.innerWidth / 2);
-  let y = Math.round(window.innerHeight * 0.6);
-  const refs = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs;
-  const el = ref ? refs?.get(ref) : undefined;
-  if (el && el.isConnected && el.getAttribute("data-cib-ref") === ref) {
-    el.scrollIntoView?.({ block: "center", inline: "nearest" });
-    const r = el.getBoundingClientRect();
-    x = Math.round(r.left + r.width / 2);
-    y = Math.round(r.top + r.height / 2);
-  }
-  const cursor = root.querySelector<HTMLElement>(".cursor")!;
-  cursor.hidden = !ref;
-  cursor.classList.remove("click");
-  void cursor.offsetWidth; // restart the ripple animation
-  if (click) cursor.classList.add("click");
-  cursor.style.transform = `translate(${x}px, ${y}px)`;
   const reducedMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  return { x, y, reducedMotion };
+  // Nobody watches a background tab, and its animation frames are paused: jump there.
+  const animated = !reducedMotion && document.visibilityState !== "hidden";
+  const refs = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs;
+  const found = ref ? refs?.get(ref) : undefined;
+  const el = found && found.isConnected && found.getAttribute("data-cib-ref") === ref ? found : undefined;
+  const cursor = root.querySelector<HTMLElement>(".cursor")!;
+  cursor.hidden = !ref && !point;
+
+  const move = (): Shown => {
+    let x = point?.x ?? Math.round(window.innerWidth / 2);
+    let y = point?.y ?? Math.round(window.innerHeight * 0.6);
+    if (!point && el) {
+      const r = el.getBoundingClientRect();
+      x = Math.round(r.left + r.width / 2);
+      y = Math.round(r.top + r.height / 2);
+    }
+    // The position outlives the overlay (screenshots and idle time remove it): the pointer never teleports.
+    const memory = window as unknown as { __cibCursor?: { x: number; y: number } };
+    const from = memory.__cibCursor ?? { x: Math.round(window.innerWidth / 2), y: Math.round(window.innerHeight / 2) };
+    const dx = x - from.x;
+    const dy = y - from.y;
+    const distance = Math.hypot(dx, dy);
+    // Longer trips take longer, but not proportionally, like a hand (Fitts).
+    const duration = animated && !cursor.hidden && distance > 1 ? (point?.ms ?? Math.round(Math.min(700, 180 + 110 * Math.log2(1 + distance / 40)))) : 0;
+    cursor.getAnimations?.().forEach((a) => a.cancel());
+    cursor.style.transform = `translate(${x}px, ${y}px)`;
+    if (duration && cursor.animate) {
+      // A slight arc, and minimum-jerk speed: slow start, fast middle, gentle arrival.
+      const bend = point ? 0 : Math.min(60, distance * 0.12) * (dx >= 0 ? 1 : -1);
+      const cx = from.x + dx / 2 - (dy / distance) * bend;
+      const cy = from.y + dy / 2 + (dx / distance) * bend;
+      const steps = Math.max(2, Math.ceil(duration / 16));
+      const frames = Array.from({ length: steps + 1 }, (_, i) => {
+        const time = i / steps;
+        const s = time * time * time * (10 - 15 * time + 6 * time * time);
+        const px = (1 - s) * (1 - s) * from.x + 2 * (1 - s) * s * cx + s * s * x;
+        const py = (1 - s) * (1 - s) * from.y + 2 * (1 - s) * s * cy + s * s * y;
+        return { transform: `translate(${px}px, ${py}px)` };
+      });
+      // Transform animations run on the compositor: every display frame, even while the page is busy.
+      cursor.animate(frames, { duration, easing: "linear" });
+    }
+    if (!cursor.hidden) memory.__cibCursor = { x, y };
+    cursor.style.setProperty("--arrive", `${duration}ms`);
+    cursor.classList.remove("click");
+    void cursor.offsetWidth; // restart the press and ripple animations
+    if (click) cursor.classList.add("click");
+    // A short press before the page reacts.
+    return { x, y, reducedMotion, wait: duration ? duration + (click ? 90 : 40) : 0 };
+  };
+
+  if (point || !el) return move();
+  const box = el.getBoundingClientRect();
+  const inView = box.top >= 0 && box.left >= 0 && box.bottom <= window.innerHeight && box.right <= window.innerWidth;
+  if (inView || !animated) {
+    if (!inView) el.scrollIntoView?.({ block: "center", inline: "nearest" });
+    return move();
+  }
+  el.scrollIntoView?.({ block: "center", inline: "nearest", behavior: "smooth" });
+  // Aim only once the element stops moving (or after a second).
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 1000;
+    let last = Number.NaN;
+    let still = 0;
+    const tick = () => {
+      const top = el.getBoundingClientRect().top;
+      still = top === last ? still + 1 : 0;
+      last = top;
+      if (still >= 4 || Date.now() > deadline) resolve(move());
+      else setTimeout(tick, 16);
+    };
+    tick();
+  });
 }
 
 /**

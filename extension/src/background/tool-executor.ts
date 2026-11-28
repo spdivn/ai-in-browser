@@ -2,7 +2,7 @@ import type { ToolResult } from "../../../shared/protocol";
 import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
 import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
-import { hideOverlay } from "./overlay";
+import { glideCursor, hideOverlay } from "./overlay";
 import { joinGroup } from "./tab-group";
 import { frameLocation, frameUrl, parseRef, prefixRefs, refsOf } from "./frames";
 import { EXCLUDED_REASON, isBlockedUrl } from "./permissions";
@@ -196,11 +196,16 @@ async function mouseClick(tabId: number, ref: string, button: "double" | "right"
   return text(button === "double" ? `Doppio click su ${ref}.` : `Click destro su ${ref}.`);
 }
 
-const DRAG_STEPS = 5;
+/** One mouse event per display frame while someone is watching. */
+const FRAME_MS = 16;
+const DRAG_MS = 450;
 
 async function drag(tabId: number, from: string, to: string): Promise<ToolResult> {
   const p = await runInTab(tabId, dragPoints, [topRef(from), topRef(to)]);
   if (!p.ok) return { ok: false, error: p.error };
+  // A background tab is not watched: fewer events, no pacing.
+  const watched = (await chrome.tabs.get(tabId)).active;
+  const steps = watched ? Math.ceil(DRAG_MS / FRAME_MS) : 5;
   await withDebugger(tabId, async (send) => {
     // An HTML5 draggable does not follow synthetic mouse moves: Chrome hands us its data and we drop it.
     const intercepted = watchEvent<{ data: unknown }>(tabId, "Input.dragIntercepted");
@@ -208,10 +213,17 @@ async function drag(tabId: number, from: string, to: string): Promise<ToolResult
       await send("Input.setInterceptDrags", { enabled: true });
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...p.from });
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...p.from, button: "left", clickCount: 1 });
-      for (let i = 1; i <= DRAG_STEPS; i++) {
-        const at = (a: number, b: number) => Math.round(a + ((b - a) * i) / DRAG_STEPS);
+      const glide = watched ? glideCursor(tabId, p.to, DRAG_MS) : undefined;
+      const start = Date.now();
+      for (let i = 1; i <= steps; i++) {
+        const time = i / steps;
+        const eased = time * time * time * (10 - 15 * time + 6 * time * time);
+        const at = (a: number, b: number) => Math.round(a + (b - a) * eased);
+        // Paced against the clock, so slow commands do not stretch the movement.
+        if (watched) await sleep(Math.max(0, start + i * FRAME_MS - Date.now()));
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at(p.from.x, p.to.x), y: at(p.from.y, p.to.y), button: "left", buttons: 1 });
       }
+      await glide;
       const dragged = await intercepted.get(200);
       if (dragged) {
         for (const type of ["dragEnter", "dragOver", "drop"]) await send("Input.dispatchDragEvent", { type, ...p.to, data: dragged.data });
@@ -676,7 +688,11 @@ export async function executeTool(
       }
       case "browser_scroll": {
         const { frameId, local } = args.ref ? parseRef(args.ref) : { frameId: 0, local: null };
-        return fromPage(await runInTab(await tid(), scrollPage, [String(args.direction ?? "down"), local], frameId));
+        const id = await tid();
+        const smooth = (await chrome.tabs.get(id)).active;
+        return fromPage(
+          await runInTab(id, scrollPage as (d: string, r: string | null, s: boolean) => PageResult, [String(args.direction ?? "down"), local, smooth], frameId),
+        );
       }
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });

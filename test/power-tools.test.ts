@@ -5,7 +5,7 @@ import { getLinks, getPageText, getTables, scrollPage } from "../extension/src/b
 import { describeAction } from "../extension/src/background/permissions";
 import { overlayView } from "../extension/src/background/overlay-labels";
 
-vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false }));
+vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {} }));
 
 let fake: ReturnType<typeof fakeChrome>;
 let exec: typeof import("../extension/src/background/tool-executor").executeTool;
@@ -65,7 +65,7 @@ describe("new page scripts", () => {
     expect(scrollPage("top")).toMatchObject({ ok: true, text: expect.stringContaining("in cima") });
     expect(scrollPage("right")).toMatchObject({ ok: true, text: expect.stringContaining("a destra") });
     expect(to).toHaveBeenCalled();
-    expect(by).toHaveBeenCalledWith(expect.any(Number), 0);
+    expect(by).toHaveBeenCalledWith({ left: expect.any(Number), behavior: "auto" });
   });
 });
 
@@ -142,7 +142,7 @@ describe("new tool execution", () => {
   it("passes no undefined argument to page scripts (Chrome cannot serialize it)", async () => {
     page.scrollPage = { ok: true, text: "ok" };
     await exec("browser_scroll", {}, 1);
-    expect(fake.chrome.scripting.executeScript.mock.calls.at(-1)![0].args).toEqual(["down", null]);
+    expect(fake.chrome.scripting.executeScript.mock.calls.at(-1)![0].args).toEqual(["down", null, true]);
   });
 
   it("captures one element", async () => {

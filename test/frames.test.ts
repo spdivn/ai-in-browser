@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRef, prefixRefs, refsOf } from "../extension/src/background/frames";
 import { fakeChrome } from "./chrome-debugger.fake";
 
-vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false }));
+vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {} }));
 
 describe("frame refs", () => {
   it("are parsed, collected and prefixed", () => {

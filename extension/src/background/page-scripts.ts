@@ -432,25 +432,47 @@ export function editableText(ref: string): PageResult {
   return { ok: true, text: (el as HTMLElement).innerText ?? el.textContent ?? "" };
 }
 
-export function scrollPage(direction: string, ref?: string | null): PageResult {
+/** With `smooth` (and a visible page) the page glides, and the result resolves once it stopped. */
+export function scrollPage(direction: string, ref?: string | null): PageResult;
+export function scrollPage(direction: string, ref: string | null, smooth: boolean): PageResult | Promise<PageResult>;
+export function scrollPage(direction: string, ref?: string | null, smooth = false): PageResult | Promise<PageResult> {
+  const glide = smooth && document.visibilityState !== "hidden" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const behavior: ScrollBehavior = glide ? "smooth" : "auto";
   if (ref) {
     const refs = (window as unknown as RefWindow).__cibRefs;
     const el = refs?.get(ref);
     if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
       return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
-    el.scrollIntoView?.({ block: "center" });
+    el.scrollIntoView?.({ block: "center", behavior });
     return { ok: true, text: `Elemento ${ref} visibile.` };
   }
   const page = Math.round(window.innerHeight * 0.8);
   const side = Math.round(window.innerWidth * 0.8);
-  if (direction === "top") window.scrollTo(window.scrollX, 0);
-  else if (direction === "bottom") window.scrollTo(window.scrollX, document.documentElement.scrollHeight);
-  else if (direction === "left") window.scrollBy(-side, 0);
-  else if (direction === "right") window.scrollBy(side, 0);
-  else window.scrollBy(0, direction === "up" ? -page : page);
+  if (direction === "top") window.scrollTo({ left: window.scrollX, top: 0, behavior });
+  else if (direction === "bottom") window.scrollTo({ left: window.scrollX, top: document.documentElement.scrollHeight, behavior });
+  else if (direction === "left") window.scrollBy({ left: -side, behavior });
+  else if (direction === "right") window.scrollBy({ left: side, behavior });
+  else window.scrollBy({ top: direction === "up" ? -page : page, behavior });
   const names: Record<string, string> = { up: "su", down: "giù", top: "in cima", bottom: "in fondo", left: "a sinistra", right: "a destra" };
-  const where = direction === "left" || direction === "right" ? `x=${Math.round(window.scrollX)}` : `y=${Math.round(window.scrollY)}`;
-  return { ok: true, text: `Scroll ${names[direction] ?? "giù"} (${where}).` };
+  const done = (): PageResult => {
+    const where = direction === "left" || direction === "right" ? `x=${Math.round(window.scrollX)}` : `y=${Math.round(window.scrollY)}`;
+    return { ok: true, text: `Scroll ${names[direction] ?? "giù"} (${where}).` };
+  };
+  if (!glide) return done();
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 1500;
+    let last = "";
+    let still = 0;
+    const tick = () => {
+      const now = `${window.scrollX},${window.scrollY}`;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still >= 4 || Date.now() > deadline) resolve(done());
+      else setTimeout(tick, 16);
+    };
+    // The first frames of a smooth scroll have not moved yet.
+    setTimeout(tick, 50);
+  });
 }
 
 /**
