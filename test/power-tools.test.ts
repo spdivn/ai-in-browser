@@ -5,7 +5,7 @@ import { getLinks, getPageText, getTables, scrollPage } from "../extension/src/b
 import { describeAction } from "../extension/src/background/permissions";
 import { overlayView } from "../extension/src/background/overlay-labels";
 
-vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {} }));
+vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {}, pointAt: async () => {} }));
 
 let fake: ReturnType<typeof fakeChrome>;
 let exec: typeof import("../extension/src/background/tool-executor").executeTool;

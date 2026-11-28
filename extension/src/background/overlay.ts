@@ -27,6 +27,13 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   }
 }
 
+/** Moves the cursor to another element during the same action, and waits for it to arrive. Never throws. */
+export async function pointAt(tabId: number, ref: string): Promise<void> {
+  if (!last || !/^e\d+$/.test(ref)) return;
+  const shown = await run(tabId, overlayShow, [last.label, ref, last.click, t("overlay.title"), null]).catch(() => undefined);
+  if (shown?.wait) await new Promise((r) => setTimeout(r, shown.wait));
+}
+
 /** Moves the visible cursor along with a trusted drag. Never throws. */
 export async function glideCursor(tabId: number, to: { x: number; y: number }, ms: number): Promise<void> {
   if (!last) return;

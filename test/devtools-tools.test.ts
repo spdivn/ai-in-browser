@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeChrome } from "./chrome-debugger.fake";
 
-vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {} }));
+vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {}, pointAt: async () => {} }));
 
 let fake: ReturnType<typeof fakeChrome>;
 let exec: typeof import("../extension/src/background/tool-executor").executeTool;

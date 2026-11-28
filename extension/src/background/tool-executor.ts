@@ -2,13 +2,14 @@ import type { ToolResult } from "../../../shared/protocol";
 import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
 import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
-import { glideCursor, hideOverlay } from "./overlay";
+import { glideCursor, hideOverlay, pointAt } from "./overlay";
 import { joinGroup } from "./tab-group";
 import { frameLocation, frameUrl, parseRef, prefixRefs, refsOf } from "./frames";
 import { EXCLUDED_REASON, isBlockedUrl } from "./permissions";
 import { redactText } from "./redact";
 import { pickElement, type PickedElement } from "./picker-page";
 import {
+  canAnimate,
   clickRef,
   dragPoints,
   editableText,
@@ -17,6 +18,7 @@ import {
   getLinks,
   getPageText,
   getTables,
+  hasFocus,
   readPage,
   refPoint,
   refRect,
@@ -275,11 +277,26 @@ function matching(lines: string[], filter: unknown): string[] {
   return needle ? lines.filter((l) => l.toLowerCase().includes(needle)) : lines;
 }
 
+/** Same pace as typeRef: about 28 characters a second, 2.5 s at most. */
+const KEYSTROKE_MS = 35;
+const MAX_KEYSTROKES = 70;
+
 /** Types like a real keyboard (trusted input): rich editors (Teams, CKEditor, ProseMirror…) ignore synthetic DOM edits. */
-async function insertTrusted(tabId: number, value: string): Promise<boolean> {
+async function insertTrusted(tabId: number, ref: string, value: string, animate: boolean): Promise<boolean> {
+  const chars = Array.from(value);
+  const size = animate ? Math.max(1, Math.ceil(chars.length / MAX_KEYSTROKES)) : chars.length || 1;
   try {
-    await withDebugger(tabId, (send) => send("Input.insertText", { text: value }));
-    return true;
+    return await withDebugger(tabId, async (send) => {
+      for (let at = 0; at === 0 || at < chars.length; at += size) {
+        if (at > 0) {
+          await sleep(KEYSTROKE_MS);
+          // A popup or a script took the focus: the rest must not land somewhere else.
+          if (!(await runInTab(tabId, hasFocus, [ref]))) return false;
+        }
+        await send("Input.insertText", { text: chars.slice(at, at + size).join("") });
+      }
+      return true;
+    });
   } catch {
     return false; // e.g. DevTools already attached
   }
@@ -289,17 +306,23 @@ const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 
 async function typeInto(tabId: number, ref: string, value: string): Promise<ToolResult> {
   const { frameId, local } = parseRef(ref);
+  // Someone watching sees it typed; a background tab gets it at once.
+  const animate = await runInTab(tabId, canAnimate, [], frameId).catch(() => false);
+  const write = (id: string, frame = 0) =>
+    animate
+      ? runInTab(tabId, typeRef as (r: string, v: string, a: boolean) => PageResult, [id, value, true], frame)
+      : runInTab(tabId, typeRef, [id, value], frame);
   // Trusted input goes wherever the keyboard focus is, which may not be the approved frame: DOM editing only there.
-  if (frameId) return fromPage(await runInTab(tabId, typeRef, [local, value], frameId));
+  if (frameId) return fromPage(await write(local, frameId));
   const sel = await runInTab(tabId, selectEditable, [ref]);
-  if (!sel.ok) return fromPage(await runInTab(tabId, typeRef, [ref, value]));
+  if (!sel.ok) return fromPage(await write(ref));
   const accepted = async () => {
     await sleep(150);
     const r = await runInTab(tabId, editableText, [ref]);
     return r.ok && norm(r.text).includes(norm(value).slice(0, 60));
   };
   await sleep(50); // let the editor sync its selection model
-  if ((await insertTrusted(tabId, value)) && (await accepted())) return text(`Testo inserito in ${ref}.`);
+  if ((await insertTrusted(tabId, ref, value, animate)) && (await accepted())) return text(`Testo inserito in ${ref}.`);
   const r = await runInTab(tabId, typeRef, [ref, value]);
   if (r.ok && !(await accepted()))
     return { ok: false, error: `Il campo ${ref} non ha accettato il testo: prova browser_click sul campo e poi di nuovo browser_type.` };
@@ -374,6 +397,8 @@ async function fillForm(tabId: number, fields: unknown): Promise<ToolResult> {
   const done: string[] = [];
   for (const f of fields as { ref?: unknown; value?: unknown }[]) {
     const ref = String(f?.ref);
+    // The cursor goes to each field in turn (it is already on the first).
+    if (done.length) await pointAt(tabId, ref);
     const r = await typeInto(tabId, ref, String(f?.value ?? ""));
     if (!r.ok) return { ok: false, error: done.length ? `${r.error} Campi già compilati: ${done.join(", ")}.` : r.error };
     done.push(ref);

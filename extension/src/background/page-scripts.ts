@@ -327,7 +327,10 @@ export function clickRef(ref: string): PageResult {
   return { ok: true, text: `Click eseguito su ${ref}.` };
 }
 
-export function typeRef(ref: string, value: string): PageResult {
+export function typeRef(ref: string, value: string): PageResult;
+export function typeRef(ref: string, value: string, animate: boolean): PageResult | Promise<PageResult>;
+/** With `animate`, text fields fill up like under a keyboard before the final value is checked. */
+export function typeRef(ref: string, value: string, animate = false): PageResult | Promise<PageResult> {
   // Passwords, card data and one-time codes: the value is never returned.
   const isSecret = (el: Element): boolean =>
     el instanceof HTMLInputElement &&
@@ -375,13 +378,31 @@ export function typeRef(ref: string, value: string): PageResult {
       fire(el);
       return { ok: true, text: `Opzione ${q(opt.label || opt.text)} selezionata in ${ref}.` };
     }
-    setValue(el, value);
-    fire(el);
-    if (el.value !== value) {
-      const actual = isSecret(el) ? "(nascosto)" : q(el.value);
-      return { ok: false, error: `Il campo ${ref} non ha accettato il valore; valore attuale: ${actual}.` };
-    }
-    return { ok: true, text: `Testo inserito in ${ref}.` };
+    const commit = (): PageResult => {
+      setValue(el, value);
+      fire(el);
+      if (el.value !== value) {
+        const actual = isSecret(el) ? "(nascosto)" : q(el.value);
+        return { ok: false, error: `Il campo ${ref} non ha accettato il valore; valore attuale: ${actual}.` };
+      }
+      return { ok: true, text: `Testo inserito in ${ref}.` };
+    };
+    // Number, date and similar inputs reject half-written values.
+    const typable = el instanceof HTMLTextAreaElement || ["text", "search", "email", "url", "tel", "password"].includes(el.type);
+    if (!animate || !typable) return commit();
+    const chars = Array.from(value);
+    // About 28 characters a second, but never more than 2.5 s for a long text.
+    const size = Math.max(1, Math.ceil(chars.length / 70));
+    return (async () => {
+      for (let end = size; end < chars.length; end += size) {
+        // Timers crawl in a hidden tab: finish at once.
+        if (document.visibilityState === "hidden" || !el.isConnected) break;
+        setValue(el, chars.slice(0, end).join(""));
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 35));
+      }
+      return commit();
+    })();
   }
   const attr = el.getAttribute("contenteditable");
   const editable =
@@ -424,6 +445,19 @@ export function selectEditable(ref: string): PageResult {
   sel?.removeAllRanges();
   sel?.addRange(range);
   return { ok: true, text: "editable" };
+}
+
+/** Whether someone can see this page and wants movement. */
+export function canAnimate(): boolean {
+  return document.visibilityState !== "hidden" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** Whether the keyboard still goes to the element. */
+export function hasFocus(ref: string): boolean {
+  const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return !!el && !!active && (el === active || el.contains(active));
 }
 
 export function editableText(ref: string): PageResult {
