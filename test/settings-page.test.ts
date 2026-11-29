@@ -175,6 +175,9 @@ describe("settings page", () => {
     el<HTMLTextAreaElement>("suite-cases").value = "senza esito";
     el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(el("suite-cases-error").textContent).toContain("almeno un caso");
+    el<HTMLTextAreaElement>("suite-cases").value = "apri => si apre ?? titolo=x";
+    el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(el("suite-cases-error").textContent).toContain("Controllo sconosciuto: titolo=x");
     el<HTMLTextAreaElement>("suite-cases").value = "apri => si apre";
     el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ qaSuites: [{ name: "carrello", cases: [{ action: "apri", expected: "si apre" }] }] });

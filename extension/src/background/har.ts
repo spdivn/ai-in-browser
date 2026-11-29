@@ -1,8 +1,32 @@
-/** The recorded requests as a HAR 1.2 file: headers, URLs and sent bodies redacted, no response bodies. */
+/** The recorded requests as a HAR 1.2 file, redacted and with the text response bodies. */
 import type { NetworkEntry } from "./debugger";
-import { headerPairs, redactBody, redactText, redactUrl } from "./redact";
+import { headerPairs, redactBody, redactPersonal, redactText, redactUrl } from "./redact";
 
 const MAX_BODY = 20_000;
+const MAX_RESPONSE = 50_000;
+const MAX_ALL_RESPONSES = 5_000_000;
+const TEXTUAL = /^(?:text\/|application\/(?:json|xml|javascript|x-www-form-urlencoded|[\w.-]+\+(?:json|xml)))/i;
+
+type Body = { body?: string; base64Encoded?: boolean };
+
+/** The redacted bodies of the successful text responses, by request number. */
+export async function textBodies(entries: readonly NetworkEntry[], get: (requestId: string) => Promise<Body>): Promise<Map<number, string>> {
+  const bodies = new Map<number, string>();
+  let room = MAX_ALL_RESPONSES;
+  for (const r of entries) {
+    if (room <= 0) break;
+    // Redirects share their id with the final request, which owns the body.
+    if (!/^2\d\d$/.test(r.status) || !TEXTUAL.test(r.mimeType ?? "")) continue;
+    // The browser may have dropped it already.
+    const got = await get(r.id).catch(() => undefined);
+    if (!got?.body || got.base64Encoded) continue;
+    // Redact before cutting: half a secret would not be recognised.
+    const text = redactPersonal(redactBody(got.body)).slice(0, Math.min(MAX_RESPONSE, room));
+    room -= text.length;
+    bodies.set(r.n, text);
+  }
+  return bodies;
+}
 
 const headerValue = (headers: { name: string; value: string }[], name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
@@ -14,7 +38,7 @@ function queryOf(url: string): { name: string; value: string }[] {
   }
 }
 
-function entryOf(r: NetworkEntry) {
+function entryOf(r: NetworkEntry, body: string | undefined) {
   const url = redactUrl(r.url);
   const requestHeaders = headerPairs(r.requestHeaders);
   const responseHeaders = headerPairs(r.responseHeaders);
@@ -37,7 +61,7 @@ function entryOf(r: NetworkEntry) {
       status: status || 0,
       statusText: status ? "" : redactText(r.status),
       headers: responseHeaders,
-      content: { size: -1, mimeType: r.mimeType ?? "" },
+      content: { size: -1, mimeType: r.mimeType ?? "", ...(body === undefined ? {} : { text: body }) },
       redirectURL: headerValue(responseHeaders, "location"),
       ...common,
     },
@@ -46,5 +70,8 @@ function entryOf(r: NetworkEntry) {
   };
 }
 
-export const toHar = (entries: readonly NetworkEntry[], version: string): string =>
-  `${JSON.stringify({ log: { version: "1.2", creator: { name: "copilot-in-browser", version }, entries: entries.map(entryOf) } }, null, 2)}\n`;
+export function toHar(entries: readonly NetworkEntry[], version: string, bodies: ReadonlyMap<number, string> = new Map()): string {
+  const log = { version: "1.2", creator: { name: "copilot-in-browser", version }, entries: entries.map((r) => entryOf(r, bodies.get(r.n))) };
+  // Every string of the file: addresses and card numbers hide in URLs, headers and bodies alike.
+  return `${JSON.stringify({ log }, (_key, value: unknown) => (typeof value === "string" ? redactPersonal(value) : value), 2)}\n`;
+}

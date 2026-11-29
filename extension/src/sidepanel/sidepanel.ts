@@ -1992,7 +1992,8 @@ const closeHistory = () => (historyEl as HTMLElement & { hidePopover?: () => voi
 $("bug-report").onclick = () => {
   closeHistory();
   add("msg notice", t("bug.collecting"));
-  post({ type: "bug.report" });
+  // The picture is the one part of the report nothing can redact: the user may leave it out.
+  post({ type: "bug.report", screenshot: $<HTMLInputElement>("bug-shot").checked });
 };
 $("har-export").onclick = () => {
   closeHistory();

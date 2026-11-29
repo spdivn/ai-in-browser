@@ -1,3 +1,5 @@
+import { redactPersonal } from "./redact";
+
 /** The markdown of "Segnala bug": what a developer needs to reproduce what is on screen. */
 export interface BugData {
   url: string;
@@ -14,7 +16,16 @@ export interface BugData {
 
 const block = (lines: string[], empty: string) => (lines.length ? ["```", ...lines.map((l) => l.replace(/```/g, "ˋˋˋ")), "```"] : [empty]);
 
-export function bugReport(d: BugData): string {
+/** Builds the report; everything read from the page loses personal data, the screenshot stays as taken. */
+export function bugReport(data: BugData): string {
+  const d: BugData = {
+    ...data,
+    url: redactPersonal(data.url),
+    title: redactPersonal(data.title),
+    console: data.console.map(redactPersonal),
+    network: data.network.map(redactPersonal),
+    steps: redactPersonal(data.steps),
+  };
   return [
     `# Bug: ${d.title.replace(/\s+/g, " ") || d.url}`,
     "",

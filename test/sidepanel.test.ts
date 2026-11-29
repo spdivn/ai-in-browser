@@ -1009,6 +1009,32 @@ describe("side panel connection", () => {
     expect(JSON.stringify(sentOfType("prompt").at(-1))).toContain("Apri una issue per il bug");
   });
 
+  it("asks for the bug report with or without the screenshot", () => {
+    el("bug-report").click();
+    el<HTMLInputElement>("bug-shot").click();
+    el("bug-report").click();
+    expect(last().sent.filter((m: any) => m.type === "bug.report")).toEqual([
+      { type: "bug.report", screenshot: true },
+      { type: "bug.report", screenshot: false },
+    ]);
+  });
+
+  it("hands the written checks of a case to the worker before sending it", async () => {
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
+    listener({ qaSuites: { newValue: [{ name: "s", cases: [{ action: "a", expected: "b", checks: ["text=x"] }] }] } });
+    el("suite-list").querySelector("button")!.click();
+    const order = last()
+      .sent.map((m: any) => m.msg?.type ?? m.type)
+      .filter((t: string) => t === "suite.checks" || t === "prompt");
+    expect(order.slice(-2)).toEqual(["suite.checks", "prompt"]);
+    last().emit({ type: "user.prompt", text: "caso" });
+    last().emit({ type: "suite.checked", results: [{ check: "text=x", ok: false }] });
+    last().emit(agentChunk("ESITO: PASS"));
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    expect([...el("messages").querySelectorAll(".msg.notice")].at(-1)!.textContent).toContain("0 superati su 1");
+  });
+
   it("restarts Copilot when the tool set is changed from the settings page", async () => {
     const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
     const before = sentOfType("session.start").length;

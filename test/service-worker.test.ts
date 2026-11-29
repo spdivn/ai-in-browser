@@ -13,7 +13,13 @@ vi.mock("../extension/src/background/tool-executor", () => ({
   resolveTarget: async (name: string, args: Record<string, unknown>) =>
     name === "browser_navigate" ? { tabId: 1, url: String(args.url), pageUrl: tab.url } : { tabId: 1, url: tab.url },
 }));
-vi.mock("../extension/src/background/debugger", () => ({ releaseAll: () => releaseAll() }));
+let entries: Record<string, unknown>[] = [];
+vi.mock("../extension/src/background/debugger", () => ({
+  releaseAll: () => releaseAll(),
+  hold: async () => {},
+  networkEntries: () => entries,
+  withDebugger: async (_tab: number, fn: (send: unknown) => unknown) => fn(async () => ({ body: '{"ok":1}' })),
+}));
 vi.mock("../extension/src/background/overlay", () => ({
   armIdle: () => {},
   hideOverlay: async () => {},
@@ -73,6 +79,7 @@ async function boot(perm: Record<string, unknown> = { mode: "ask", allowlist: []
       onChanged: event(),
     },
     action: { setBadgeText: quiet },
+    scripting: { getRegisteredContentScripts: async () => [] },
     notifications: { create: quiet, clear: quiet, onClicked: event() },
     runtime: {
       id: "ext",
@@ -84,7 +91,7 @@ async function boot(perm: Record<string, unknown> = { mode: "ask", allowlist: []
       onMessage: event(),
     },
     contextMenus: { onClicked: event(), create: () => {}, update: () => {} },
-    tabs: { get: async () => ({ ...tab }) },
+    tabs: { get: async () => ({ ...tab }), query: async () => [{ ...tab, title: "T" }] },
   });
   await import("../extension/src/background/service-worker");
   panel = makePort("sidepanel");
@@ -221,5 +228,72 @@ describe("a file from the user's computer", () => {
     await call("t2", "browser_request_file", { ref: "e1" });
     await fromPanel({ type: "file.reply", id: fileRequests()[1].id, file });
     expect(executeTool.mock.calls[0]![1]).toEqual({ ref: "e1", file });
+  });
+});
+
+describe("the checks of a QA case", () => {
+  const ran = () => executeTool.mock.calls.map((c) => c[0]);
+  const done = async (stopReason = "end_turn") => {
+    hub().onMessage.emit({ type: "prompt.done", stopReason });
+    await flush();
+  };
+  const arm = async () => {
+    await boot();
+    await fromPanel({ type: "suite.checks", checks: ["text=Ordine", "noConsoleErrors", "boh"] });
+    await prompt();
+  };
+
+  it("start recording before the case and run when the answer ends, before the panel is told", async () => {
+    await arm();
+    expect(ran()).toEqual(["browser_console"]);
+    executeTool.mockImplementation(async (_n: string, args: { text?: string }) => (args.text ? { ok: false, error: "no" } : { ok: true, content: [] }));
+    await done();
+    expect(ran()).toEqual(["browser_console", "browser_assert", "browser_assert"]);
+    const types = panel.posted.map((m) => m.type);
+    expect(panel.posted[types.indexOf("suite.checked")].results).toEqual([
+      { check: "text=Ordine", ok: false },
+      { check: "noConsoleErrors", ok: true },
+      { check: "boh", ok: false },
+    ]);
+    expect(types.indexOf("suite.checked")).toBeLessThan(panel.posted.map((m) => m.msg?.type).lastIndexOf("prompt.done"));
+    await done();
+    expect(ran()).toHaveLength(3);
+  });
+
+  it("do not run after a cancelled answer", async () => {
+    await arm();
+    await done("cancelled");
+    await done();
+    expect(ran()).toEqual(["browser_console"]);
+  });
+
+  it("are forgotten by a new session and by a host that went away", async () => {
+    await arm();
+    await fromPanel({ type: "hub", msg: { type: "session.start", cwd: "" } });
+    await done();
+    expect(ran()).toEqual(["browser_console"]);
+    await fromPanel({ type: "suite.checks", checks: ["text=x"] });
+    hub().onDisconnect.emit();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done();
+    expect(ran()).toEqual(["browser_console"]);
+  });
+});
+
+describe("files the user asks for", () => {
+  it("puts the text response bodies in the HAR", async () => {
+    await boot();
+    entries = [{ n: 1, id: "r", loader: "l", method: "GET", url: "https://a.it/x", type: "XHR", status: "200", mimeType: "application/json" }];
+    await fromPanel({ type: "har.export" });
+    await vi.advanceTimersByTimeAsync(2000);
+    const har = JSON.parse(panel.posted.find((m) => m.type === "har.result").har);
+    expect(har.log.entries[0].response.content.text).toBe('{"ok":1}');
+  });
+
+  it("leaves the screenshot out of a bug report on request", async () => {
+    await boot();
+    await fromPanel({ type: "bug.report", screenshot: false });
+    expect(executeTool.mock.calls.map((c) => c[0])).not.toContain("browser_screenshot");
+    expect(panel.posted.find((m) => m.type === "bug.report.result").markdown).toContain("Non disponibile.");
   });
 });

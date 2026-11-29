@@ -106,7 +106,7 @@ export type PanelToSw =
   /** The written checks of the QA case about to be sent: run when its answer ends. */
   | { type: "suite.checks"; checks: string[] }
   | { type: "record.user"; on: boolean }
-  | { type: "bug.report" }
+  | { type: "bug.report"; screenshot?: boolean }
   | { type: "file.reply"; id: string; file: PickedFile | null }
   | { type: "page.hints" }
   | { type: "highlight"; target: StepTarget }

@@ -20,8 +20,8 @@ import { resolveLang, setLang, t, type Key } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
-import { hold, networkEntries, releaseAll } from "./debugger";
-import { toHar } from "./har";
+import { hold, networkEntries, releaseAll, withDebugger } from "./debugger";
+import { textBodies, toHar } from "./har";
 import { checkArgs, needsRecording } from "../sidepanel/qa-suite";
 import { clearErrors, pageError, showErrors, syncErrorWatch } from "./error-badge";
 import { isRepeatable, locate, testFile, testLines } from "./recording";
@@ -427,7 +427,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
 }
 
 /** Reads the active tab for a bug report the user asked for: same exclusions and redaction as the tools. */
-async function collectBug(): Promise<string> {
+async function collectBug(withScreenshot: boolean): Promise<string> {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) throw new Error("Nessuna tab attiva.");
   if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
@@ -439,8 +439,8 @@ async function collectBug(): Promise<string> {
     const first = r.ok && r.content[0]?.type === "text" ? r.content[0].text : "";
     return first && !empty.test(first) ? first.split("\n") : [];
   };
-  const shot = await executeTool("browser_screenshot", {}, id, excluded);
-  const image = shot.ok ? shot.content.find((c) => c.type === "image") : undefined;
+  const shot = withScreenshot ? await executeTool("browser_screenshot", {}, id, excluded) : undefined;
+  const image = shot?.ok ? shot.content.find((c) => c.type === "image") : undefined;
   const report = bugReport({
     url: redactText(tab.url ?? ""),
     title: redactText(tab.title ?? ""),
@@ -473,7 +473,9 @@ async function collectHar(): Promise<string> {
     // Requests the page makes just after loading.
     await new Promise((r) => setTimeout(r, 1500));
     const entries = networkEntries(tab.id).filter((e) => !excluded(e.url));
-    return toHar(entries, chrome.runtime.getManifest().version);
+    const tabId = tab.id;
+    const bodies = await withDebugger(tabId, (send) => textBodies(entries, (requestId) => send("Network.getResponseBody", { requestId })));
+    return toHar(entries, chrome.runtime.getManifest().version, bodies);
   } finally {
     await releaseAll();
   }
@@ -570,7 +572,7 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
     case "prompt.done":
     case "prompt.error":
       // Before the debugger is released and before the panel decides the case.
-      if (msg.type === "prompt.done") await runCaseChecks();
+      if (msg.type === "prompt.done" && msg.stopReason === "end_turn") await runCaseChecks();
       caseChecks = [];
       endAnswer();
       notifyAnswer(msg.type === "prompt.done");
@@ -614,6 +616,7 @@ function connectHub(): void {
     hub = undefined;
     // Queued calls belong to an answer that is gone.
     dropWaiting(CANCELLED);
+    caseChecks = [];
     endAnswer();
     iconAnimator.stop();
     lastStatus = undefined;
@@ -682,6 +685,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
         history = [];
         recorded = [];
+        caseChecks = [];
         lastUsage = undefined;
         lastTokens = undefined;
         markDownloadsStart();
@@ -751,7 +755,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
     case "bug.report":
       try {
         await permReady;
-        port.postMessage({ type: "bug.report.result", markdown: await serialized(collectBug) } satisfies SwToPanel);
+        port.postMessage({ type: "bug.report.result", markdown: await serialized(() => collectBug(m.screenshot !== false)) } satisfies SwToPanel);
       } catch (e) {
         port.postMessage({ type: "bug.report.result", error: errorText(e) } satisfies SwToPanel);
       }
