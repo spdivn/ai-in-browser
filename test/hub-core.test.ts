@@ -186,6 +186,15 @@ describe("Hub", () => {
     await expect(p).resolves.toEqual({ ok: true, content: [] });
   });
 
+  it("tells the extension which terminal client called, and when it left", async () => {
+    const { hub, sent } = setup();
+    void hub.callTool("browser_mock", {}, 4);
+    expect(sent.at(-1)).toMatchObject({ type: "tool.call", client: 4 });
+    hub.clientGone(4);
+    expect(sent.at(-1)).toEqual({ type: "client.gone", client: 4 });
+    hub.shutdown();
+  });
+
   it("round-trips ACP permission requests", async () => {
     const { hub, sent, events } = setup();
     const p = events().onPermission({ title: "Run ls", options: [] }, new AbortController().signal);

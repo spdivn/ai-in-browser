@@ -215,7 +215,7 @@ export class Hub {
     }
   }
 
-  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  callTool(name: string, args: Record<string, unknown>, client?: number): Promise<ToolResult> {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -225,12 +225,16 @@ export class Hub {
         clearTimeout(timer);
         resolve(r);
       });
-      if (!this.send({ type: "tool.call", callId, name, args })) {
+      if (!this.send({ type: "tool.call", callId, name, args, ...(client === undefined ? {} : { client }) })) {
         clearTimeout(timer);
         this.pendingTools.delete(callId);
         resolve({ ok: false, error: "Argomenti del tool troppo grandi" });
       }
     });
+  }
+
+  clientGone(client: number): void {
+    this.send({ type: "client.gone", client });
   }
 
   shutdown(): void {

@@ -482,6 +482,9 @@ async function collectHar(): Promise<string> {
   }
 }
 
+/** MCP connections that used the browser outside the panel's answers. */
+const clients = new Set<number>();
+
 /** Where the user's own actions must not be recorded. */
 const unrecordable = (url?: string) => isExcluded(permState, url) || isBlockedUrl(url);
 
@@ -508,10 +511,16 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
   };
   switch (msg.type) {
     case "tool.call": {
+      // The panel's own calls end with its answer; those made outside one are a terminal's.
+      if (msg.client !== undefined && !answering) clients.add(msg.client);
       const result = await handleToolCall(msg.name, msg.args);
       reply({ type: "tool.result", callId: msg.callId, result });
       break;
     }
+    case "client.gone":
+      // Mocks, emulation and recording stay for as long as someone who may have set them is there.
+      if (clients.delete(msg.client) && !clients.size && !answering) void serialized(releaseAll);
+      break;
     case "permission.request": {
       const id = `p${msg.requestId}`;
       const optionId = await ask<string | null>(id, { type: "permission", id, requestId: msg.requestId, title: msg.title, options: msg.options }, 0, null);
@@ -620,6 +629,7 @@ function connectHub(): void {
     hub = undefined;
     // Queued calls belong to an answer that is gone.
     dropWaiting(CANCELLED);
+    clients.clear();
     caseChecks = [];
     endAnswer();
     iconAnimator.stop();

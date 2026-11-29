@@ -144,6 +144,34 @@ describe("IPC", () => {
     expect(await pending).toEqual({ ok: false, error: "Connessione al browser persa." });
   });
 
+  it("numbers the clients and says when one that called a tool goes away", async () => {
+    const p = tmpSock();
+    const seen: number[] = [];
+    const gone: number[] = [];
+    const server = await startIpcServer({
+      path: p,
+      token: "t",
+      onToolCall: async (_n, _a, from) => (seen.push(from), { ok: true, content: [] }),
+      onClientGone: (from) => gone.push(from),
+    });
+    servers.push({ server, conns: new Set(), total: () => 0 });
+    const [a, b] = [client(p), client(p)];
+    await a.call("x", {});
+    await a.call("x", {});
+    await b.call("x", {});
+    expect(new Set(seen).size).toBe(2);
+    a.close();
+    await until(() => gone.length === 1);
+    expect(gone).toEqual([seen[0]]);
+    // A connection that never authenticated is nobody.
+    const raw = net.createConnection(p, () => raw.end("{}\n"));
+    raw.resume();
+    await new Promise((r) => raw.on("close", r));
+    b.close();
+    await until(() => gone.length === 2);
+    expect(gone[1]).toBe(seen[2]);
+  });
+
   it("reconnects after the hub restarts", async () => {
     const p = tmpSock();
     const c = client(p);

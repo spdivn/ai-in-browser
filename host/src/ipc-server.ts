@@ -4,7 +4,8 @@ import net from "node:net";
 import type { IpcClientMsg, IpcServerMsg, ToolResult } from "../../shared/protocol";
 import { LineDecoder, encodeLine } from "./ndjson";
 
-export type ToolHandler = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+/** `client` numbers the connection the call came from. */
+export type ToolHandler = (name: string, args: Record<string, unknown>, client: number) => Promise<ToolResult>;
 
 const AUTH_TIMEOUT_MS = 5000;
 const MAX_PREAUTH_BYTES = 64 * 1024;
@@ -25,7 +26,14 @@ function lstatOrUndefined(p: string): fs.Stats | undefined {
   }
 }
 
-export async function startIpcServer(opts: { path: string; token: string; onToolCall: ToolHandler }): Promise<net.Server> {
+export async function startIpcServer(opts: {
+  path: string;
+  token: string;
+  onToolCall: ToolHandler;
+  /** A connection that had called tools closed: its copilot ended. */
+  onClientGone?: (client: number) => void;
+}): Promise<net.Server> {
+  let clients = 0;
   const isPipe = process.platform === "win32";
   if (!isPipe) {
     const existing = lstatOrUndefined(opts.path);
@@ -38,6 +46,8 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
     let authed = false;
     let rejected = false;
     let preAuthBytes = 0;
+    let called = false;
+    const client = ++clients;
     const decoder = new LineDecoder();
     const send = (m: IpcServerMsg) => {
       if (!sock.destroyed && sock.writable) sock.write(encodeLine(m));
@@ -45,6 +55,9 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
     const onAuthTimeout = () => sock.destroy();
     sock.setTimeout(AUTH_TIMEOUT_MS, onAuthTimeout);
     sock.on("error", () => {});
+    sock.on("close", () => {
+      if (called) opts.onClientGone?.(client);
+    });
     sock.on("data", (chunk) => {
       if (rejected || sock.destroyed) return;
       if (!authed) {
@@ -82,8 +95,9 @@ export async function startIpcServer(opts: { path: string; token: string; onTool
         if (msg.type === "tool.call" && typeof msg.id === "number" && typeof msg.name === "string") {
           const { id, name } = msg;
           const args = typeof msg.args === "object" && msg.args !== null && !Array.isArray(msg.args) ? msg.args : {};
+          called = true;
           void Promise.resolve()
-            .then(() => opts.onToolCall(name, args))
+            .then(() => opts.onToolCall(name, args, client))
             .catch((e: unknown): ToolResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
             .then((result) => send({ type: "tool.result", id, result }));
         }

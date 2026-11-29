@@ -72,7 +72,7 @@ async function main(): Promise<void> {
 
   if (token) {
     try {
-      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => h.callTool(n, a) });
+      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a, c) => h.callTool(n, a, c), onClientGone: (c) => h.clientGone(c) });
       ipc.on("error", (e) => log("ipc error", e));
     } catch (e) {
       log("ipc error", e);

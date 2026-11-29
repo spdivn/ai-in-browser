@@ -109,7 +109,7 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_mock",
     kind: "action",
     description:
-      "Answer or block the target tab's requests that match a URL pattern, to test error and edge cases. Adds a rule (same pattern replaces it); omit pattern to remove them all. Lasts until the end of the answer.",
+      "Answer or block the target tab's requests that match a URL pattern, to test error and edge cases. Adds a rule (same pattern replaces it); omit pattern to remove them all. Lasts until the end of the answer (from a terminal: until that copilot session ends, 5 idle minutes at most).",
     params: {
       pattern: { type: "string", description: "URL, with * as wildcard, e.g. */api/users*", optional: true },
       status: { type: "number", description: "Response status (default 200)", optional: true },
@@ -197,7 +197,7 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_set_viewport",
     kind: "action",
     description:
-      "Emulate a viewport size in CSS px on the target tab (e.g. width 1440 or 402; under 768 emulates mobile). Screenshots then have 1 image px per CSS px. Lasts until the end of the answer. Omit width to reset.",
+      "Emulate a viewport size in CSS px on the target tab (e.g. width 1440 or 402; under 768 emulates mobile). Screenshots then have 1 image px per CSS px. Lasts until the end of the answer (from a terminal: until that copilot session ends, 5 idle minutes at most). Omit width to reset.",
     params: {
       width: { type: "number", description: "Viewport width", optional: true },
       height: { type: "number", description: "Viewport height (default 900)", optional: true },
@@ -217,7 +217,7 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_emulate",
     kind: "action",
     description:
-      "Emulate conditions on the target tab to test it: color scheme, reduced motion, print media, a slow or offline network, a slower CPU. Each call replaces the previous emulation; omit every parameter to reset. Lasts until the end of the answer.",
+      "Emulate conditions on the target tab to test it: color scheme, reduced motion, print media, a slow or offline network, a slower CPU. Each call replaces the previous emulation; omit every parameter to reset. Lasts until the end of the answer (from a terminal: until that copilot session ends, 5 idle minutes at most).",
     params: {
       colorScheme: { type: "string", description: "prefers-color-scheme", enum: COLOR_SCHEMES, optional: true },
       reducedMotion: { type: "string", description: "prefers-reduced-motion", enum: REDUCED_MOTION, optional: true },
@@ -275,7 +275,7 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_dialog",
     kind: "action",
     description:
-      "Set how to answer the alert/confirm/prompt dialogs of the target tab until the end of the answer. Call it BEFORE the action that opens the dialog; its message then shows in browser_console.",
+      "Set how to answer the alert/confirm/prompt dialogs of the target tab until the end of the answer (from a terminal: until that copilot session ends). Call it BEFORE the action that opens the dialog; its message then shows in browser_console.",
     params: {
       action: { type: "string", description: "accept or dismiss", enum: ["accept", "dismiss"] },
       text: { type: "string", description: "Text to enter in a prompt dialog", optional: true },

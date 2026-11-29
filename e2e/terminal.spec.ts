@@ -27,3 +27,23 @@ test("a terminal call through browser-mcp shows its card in the panel", async ({
     await client.close();
   }
 });
+
+test("what a terminal session set on a tab goes when it ends", async ({ panel, openSite, ext }) => {
+  const { page, tabId } = await openSite("form.html");
+  await panel.allowFixtureSite();
+  const answer = () => page.evaluate(async () => (await fetch("/mocked-here")).text());
+  const before = await answer();
+  const client = new Client({ name: "e2e-terminal", version: "0.0.0" });
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args: [path.join(root, "dist", "host", "browser-mcp.js")], env: ext.env as Record<string, string> }),
+  );
+  await client.callTool({ name: "browser_tab_select", arguments: { tabId } });
+  const result = await client.callTool({ name: "browser_mock", arguments: { pattern: "*mocked-here*", body: "finto" } });
+  expect(result.isError).toBeFalsy();
+  expect(await answer()).toBe("finto");
+  const closing = Date.now();
+  await client.close();
+  // It leaves by itself once copilot closes its input: the client would only kill it after 2 s.
+  expect(Date.now() - closing).toBeLessThan(1500);
+  await expect.poll(answer).toBe(before);
+});

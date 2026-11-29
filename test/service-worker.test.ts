@@ -297,3 +297,33 @@ describe("files the user asks for", () => {
     expect(panel.posted.find((m) => m.type === "bug.report.result").markdown).toContain("Non disponibile.");
   });
 });
+
+describe("what a terminal session leaves on a tab", () => {
+  const gone = async (client: number) => {
+    hub().onMessage.emit({ type: "client.gone", client });
+    await flush();
+  };
+  const from = async (client: number) => {
+    hub().onMessage.emit({ type: "tool.call", callId: `c${client}`, name: "browser_tabs_list", args: {}, client });
+    await flush();
+  };
+
+  it("is released when the last client that used the browser goes away", async () => {
+    await boot();
+    await from(1);
+    await from(2);
+    await gone(1);
+    await gone(9);
+    expect(releaseAll).not.toHaveBeenCalled();
+    await gone(2);
+    expect(releaseAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not released under an answer of the panel", async () => {
+    await boot();
+    await from(1);
+    await prompt();
+    await gone(1);
+    expect(releaseAll).not.toHaveBeenCalled();
+  });
+});

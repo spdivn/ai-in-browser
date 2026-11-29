@@ -107,7 +107,10 @@ export type HubToExt =
   | { type: "permission.cancelled"; requestId: number }
   | { type: "question.request"; requestId: number; question: Question }
   | { type: "question.cancelled"; requestId: number }
-  | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
+  /** `client` numbers the MCP connection that made the call. */
+  | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown>; client?: number }
+  /** That connection closed. */
+  | { type: "client.gone"; client: number };
 
 export type IpcClientMsg = { type: "auth"; token: string } | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };
 

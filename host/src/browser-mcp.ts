@@ -25,4 +25,6 @@ for (const spec of TOOLS) {
   });
 }
 
+// The open socket to the hub would keep us running after copilot left: close it, so the hub knows.
+process.stdin.on("end", () => client.close());
 await server.connect(new StdioServerTransport());
