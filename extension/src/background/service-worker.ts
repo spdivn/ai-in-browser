@@ -539,7 +539,12 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
       break;
     case "permission.request": {
       const id = `p${msg.requestId}`;
-      const optionId = await ask<string | null>(id, { type: "permission", id, requestId: msg.requestId, title: msg.title, options: msg.options }, 0, null);
+      const optionId = await ask<string | null>(
+        id,
+        { type: "permission", id, requestId: msg.requestId, title: msg.title, options: msg.options, detail: msg.detail },
+        0,
+        null,
+      );
       reply({ type: "permission.reply", requestId: msg.requestId, optionId });
       break;
     }

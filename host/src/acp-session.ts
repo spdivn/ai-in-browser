@@ -21,7 +21,7 @@ import { JsonRpcPeer, RpcError } from "./jsonrpc";
 export interface AcpEvents {
   onUpdate(update: SessionUpdate): void;
   /** `signal` aborts when the request is answered as cancelled without the user (cancel, exit, stop). */
-  onPermission(req: { title: string; options: PermissionOption[] }, signal: AbortSignal): Promise<string | null>;
+  onPermission(req: { title: string; options: PermissionOption[]; detail?: string }, signal: AbortSignal): Promise<string | null>;
   /** A form Copilot wants filled in. `signal` aborts like the permission one. */
   onQuestion(question: Question, signal: AbortSignal): Promise<QuestionAnswer>;
   onExit(code: number | null, stderrTail?: string): void;
@@ -85,6 +85,17 @@ export const BROWSER_ONLY_TOOLS = [...TOOLS.map((t) => `${MCP_SERVER_NAME}-${t.n
 const isToolInfo = (u: SessionUpdate) =>
   u.sessionUpdate === "agent_message_chunk" &&
   /^Info: (Disabled tools|Unknown tool name)/.test(String((u.content as { text?: unknown } | undefined)?.text ?? ""));
+
+const MAX_DETAIL = 20_000;
+/** Control, invisible and direction-changing characters, which could make a text read as another. */
+const DECEPTIVE = /[\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/** What a tool is about to receive, for the user to read before allowing it. */
+function describeInput(input: unknown): string | undefined {
+  if (input === undefined || input === null) return undefined;
+  const json = JSON.stringify(input, null, 2).replace(DECEPTIVE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return json.length > MAX_DETAIL ? `${json.slice(0, MAX_DETAIL)}\n… (${json.length - MAX_DETAIL} caratteri omessi)` : json;
+}
 
 /** Reads Copilot's model list, dropping duplicates and malformed entries. */
 function parseModels(raw: any): ModelsState | undefined {
@@ -217,7 +228,14 @@ export class AcpSession {
           const optionId = await new Promise<string | null>((resolve, reject) => {
             ac.signal.addEventListener("abort", () => resolve(null), { once: true });
             this.events
-              .onPermission({ title: params?.toolCall?.title ?? "Richiesta di permesso", options: params?.options ?? [] }, ac.signal)
+              .onPermission(
+                {
+                  title: params?.toolCall?.title ?? "Richiesta di permesso",
+                  options: params?.options ?? [],
+                  detail: describeInput(params?.toolCall?.rawInput),
+                },
+                ac.signal,
+              )
               .then(resolve, reject);
           });
           return optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } };

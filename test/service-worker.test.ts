@@ -340,3 +340,12 @@ describe("what a terminal session leaves on a tab", () => {
     expect(releaseAll).not.toHaveBeenCalled();
   });
 });
+
+describe("a permission request of Copilot", () => {
+  it("reaches the panel with its arguments", async () => {
+    await boot();
+    hub().onMessage.emit({ type: "permission.request", requestId: 1, title: "create_issue", detail: '{"a":1}', options: [] });
+    await flush();
+    expect(panel.posted.find((m) => m.type === "permission")).toMatchObject({ title: "create_issue", detail: '{"a":1}' });
+  });
+});

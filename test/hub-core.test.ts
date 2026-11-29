@@ -198,6 +198,13 @@ describe("Hub", () => {
     hub.shutdown();
   });
 
+  it("passes the arguments of a permission request on", () => {
+    const { hub, sent, events } = setup();
+    void events().onPermission({ title: "create_issue", options: [], detail: "{}" }, new AbortController().signal);
+    expect(sent.at(-1)).toMatchObject({ type: "permission.request", title: "create_issue", detail: "{}" });
+    hub.shutdown();
+  });
+
   it("round-trips ACP permission requests", async () => {
     const { hub, sent, events } = setup();
     const p = events().onPermission({ title: "Run ls", options: [] }, new AbortController().signal);

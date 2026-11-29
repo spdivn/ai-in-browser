@@ -103,7 +103,8 @@ export type HubToExt =
   | { type: "commands"; commands: CommandInfo[] }
   | { type: "prompt.done"; stopReason: string }
   | { type: "prompt.error"; message: string }
-  | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
+  /** `detail`: the arguments of the tool asking, as JSON. */
+  | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[]; detail?: string }
   | { type: "permission.cancelled"; requestId: number }
   | { type: "question.request"; requestId: number; question: Question }
   | { type: "question.cancelled"; requestId: number }

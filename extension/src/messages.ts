@@ -68,7 +68,7 @@ export type SwToPanel =
   | { type: "host.mismatch"; host: string | null; ext: string }
   | { type: "user.prompt"; text: string; images?: ImageData[] }
   | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean; expiresAt?: number; preview?: string }
-  | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[]; detail?: string }
   | { type: "question"; id: string; requestId: number; question: Question }
   | { type: "request.resolved"; id: string }
   /** Copilot wants a file in a field: only the user chooses which. */

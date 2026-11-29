@@ -1417,6 +1417,7 @@ function addCard(
   buttons: { label: string; onClick: () => void; key?: "y" | "x" }[],
   expiresAt?: number,
   preview?: string,
+  detail?: string,
 ): void {
   if (cards.has(id)) return;
   const card = document.createElement("div");
@@ -1450,6 +1451,14 @@ function addCard(
     img.src = preview;
     img.alt = t("confirm.preview");
     card.append(img);
+  }
+  if (detail) {
+    const pre = document.createElement("pre");
+    pre.className = "card-detail";
+    pre.textContent = detail;
+    // Long arguments scroll: the keyboard must reach them too.
+    pre.tabIndex = 0;
+    card.append(pre);
   }
   card.append(row);
   if (expiresAt) {
@@ -1625,12 +1634,13 @@ function onMessage(m: SwToPanel): void {
       addCard(m.id, "globe", m.description, buttons, m.expiresAt, m.preview);
       break;
     }
-    case "permission":
-      addCard(m.id, "shield", m.title, [
-        ...m.options.map((o) => ({ label: o.name, onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: o.optionId }) })),
-        { label: t("cancel"), onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
-      ]);
+    case "permission": {
+      /** The click handler that answers the permission request. */
+      const reply = (optionId: string | null) => () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId });
+      const buttons = [...m.options.map((o) => ({ label: o.name, onClick: reply(o.optionId) })), { label: t("cancel"), onClick: reply(null) }];
+      addCard(m.id, "shield", m.title, buttons, undefined, undefined, m.detail);
       break;
+    }
     case "question": {
       if (cards.has(m.id)) break;
       const card = questionCard(m.id, m.question, (answer) => {

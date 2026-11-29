@@ -2720,3 +2720,17 @@ button.step-row:hover {
   border-color: var(--err);
   color: var(--err);
 }
+
+/* Arguments of an external tool, read before allowing it */
+.card-detail {
+  max-height: 11em;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

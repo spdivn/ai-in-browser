@@ -1009,6 +1009,14 @@ describe("side panel connection", () => {
     expect(JSON.stringify(sentOfType("prompt").at(-1))).toContain("Apri una issue per il bug");
   });
 
+  it("shows what an external tool asks permission for, as text", () => {
+    last().emit({ type: "permission", id: "p9", requestId: 9, title: "create_issue", detail: '{ "title": "<img src=x>" }', options: [] });
+    const detail = el("requests").querySelector("pre")!;
+    expect(detail.textContent).toBe('{ "title": "<img src=x>" }');
+    expect(detail.querySelector("img")).toBeNull();
+    expect(detail.tabIndex).toBe(0);
+  });
+
   it("asks for the bug report with or without the screenshot", () => {
     el("bug-report").click();
     el<HTMLInputElement>("bug-shot").click();

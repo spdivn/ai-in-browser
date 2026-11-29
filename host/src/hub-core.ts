@@ -73,7 +73,7 @@ export class Hub {
           if (mode.available.length) this.send({ type: "agentMode", ...mode });
         } else this.send({ type: "session.update", update: shrinkReplayedImage(update) });
       },
-      onPermission: ({ title, options }, signal) =>
+      onPermission: ({ title, options, detail }, signal) =>
         new Promise((resolve) => {
           const requestId = ++this.seq;
           this.pendingPerms.set(requestId, resolve);
@@ -86,7 +86,7 @@ export class Hub {
             },
             { once: true },
           );
-          if (!this.send({ type: "permission.request", requestId, title, options })) {
+          if (!this.send({ type: "permission.request", requestId, title, options, ...(detail ? { detail } : {}) })) {
             this.pendingPerms.delete(requestId);
             resolve(null);
           }

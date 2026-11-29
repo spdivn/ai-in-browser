@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AcpSession, BROWSER_ONLY_TOOLS, EXCLUDED_TOOLS, parseAgentMode, parseSessions } from "../host/src/acp-session";
 import { LineDecoder } from "../host/src/ndjson";
 
-function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean } = {}) {
+function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean; rawInput?: unknown } = {}) {
   const permId = opts.permId ?? 99;
   const stdin = new PassThrough();
   const stdout = new PassThrough();
@@ -73,7 +73,7 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
           method: "session/request_permission",
           params: {
             sessionId: "s1",
-            toolCall: { title: "Run ls" },
+            toolCall: { title: "Run ls", rawInput: opts.rawInput },
             options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
           },
         });
@@ -165,12 +165,22 @@ describe("AcpSession", () => {
     expect(s.models()?.current).toBe("m1");
   });
 
-  it("marks its copilot as the panel's", async () => {
-    const { proc } = fakeAgent();
+  it("marks its copilot as the panel's and shows what a permission is asked for", async () => {
+    // A bidirectional override could make the arguments read as something else.
+    const { proc } = fakeAgent({ rawInput: { project: "DEMO", title: "a\u202Eb", body: "x".repeat(30_000) } });
     const spawnFn = vi.fn((_command: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => proc);
-    const onPermission = async () => null;
+    const asked: { title: string; detail?: string }[] = [];
+    const onPermission = async (req: { title: string; detail?: string }) => (asked.push(req), null);
     const s = new AcpSession("c", { onUpdate: () => {}, onPermission, onQuestion: cancelQuestion, onExit: () => {} }, spawnFn as any);
     await s.start("/tmp");
+    void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(spawnFn.mock.calls[0]![2].env.CIB_PANEL).toBe("1");
+    const { detail } = asked[0]!;
+    expect(detail).toContain('"project": "DEMO"');
+    expect(detail).toContain('"a\\u202eb"');
+    expect(detail!.length).toBeLessThan(21_000);
+    expect(detail).toMatch(/\d+ caratteri omessi\)$/);
   });
 
   it("returns cancelled outcome when permission is refused", async () => {
