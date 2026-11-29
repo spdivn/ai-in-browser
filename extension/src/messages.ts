@@ -1,3 +1,4 @@
+import type { Question, QuestionAnswer } from "../../shared/questions";
 import type { PickedElement } from "./background/picker-page";
 import type { ExtToHub, HubToExt, ImageData, PermissionOption } from "../../shared/protocol";
 
@@ -39,6 +40,7 @@ export type SwToPanel =
   | { type: "user.prompt"; text: string; images?: ImageData[] }
   | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
+  | { type: "question"; id: string; requestId: number; question: Question }
   | { type: "request.resolved"; id: string }
   | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string; step?: string }
   | { type: "page.context.result"; context?: PageContext; error?: string }
@@ -53,6 +55,7 @@ export type PanelToSw =
   | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
+  | { type: "question.reply"; id: string; answer: QuestionAnswer }
   /** Of the target tab, or of `tabId`. */
   | { type: "page.context"; tabId?: number }
   /** Let the user pick an element on the active tab. */

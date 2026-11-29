@@ -2,12 +2,15 @@ import { spawn, type SpawnOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { MCP_SERVER_NAME } from "../../shared/constants";
 import type { ModelsState, PermissionOption, PromptBlock, SessionUpdate } from "../../shared/protocol";
+import { parseQuestion, type Question, type QuestionAnswer } from "../../shared/questions";
 import { JsonRpcPeer, RpcError } from "./jsonrpc";
 
 export interface AcpEvents {
   onUpdate(update: SessionUpdate): void;
   /** `signal` aborts when the request is answered as cancelled without the user (cancel, exit, stop). */
   onPermission(req: { title: string; options: PermissionOption[] }, signal: AbortSignal): Promise<string | null>;
+  /** A form Copilot wants filled in. `signal` aborts like the permission one. */
+  onQuestion(question: Question, signal: AbortSignal): Promise<QuestionAnswer>;
   onExit(code: number | null, stderrTail?: string): void;
 }
 
@@ -136,6 +139,19 @@ export class AcpSession {
           permAborts.delete(ac);
         }
       }
+      const question = method === "elicitation/create" ? parseQuestion(params) : undefined;
+      if (question) {
+        const ac = new AbortController();
+        permAborts.add(ac);
+        try {
+          return await new Promise<QuestionAnswer>((resolve, reject) => {
+            ac.signal.addEventListener("abort", () => resolve({ action: "cancel" }), { once: true });
+            this.events.onQuestion(question, ac.signal).then(resolve, reject);
+          });
+        } finally {
+          permAborts.delete(ac);
+        }
+      }
       throw new RpcError(-32601, `Method not supported: ${method}`);
     };
 
@@ -162,7 +178,8 @@ export class AcpSession {
       await withTimeout(
         peer.request("initialize", {
           protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+          // Declaring forms is what makes Copilot ask structured questions instead of guessing.
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
         }),
         HANDSHAKE_TIMEOUT_MS,
         "initialize",

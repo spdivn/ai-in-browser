@@ -184,6 +184,25 @@ describe("Hub", () => {
     expect(settled).toBe(false);
   });
 
+  it("round-trips questions and cancels the undeliverable or aborted ones", async () => {
+    const { hub, sent, events } = setup();
+    const question = { message: "Quale?", fields: [] };
+    const p = events().onQuestion(question, new AbortController().signal);
+    const req = sent.at(-1) as Extract<HubToExt, { type: "question.request" }>;
+    expect(req).toMatchObject({ type: "question.request", question });
+    await hub.handle({ type: "question.reply", requestId: req.requestId, answer: { action: "decline" } });
+    await expect(p).resolves.toEqual({ action: "decline" });
+
+    const ac = new AbortController();
+    void events().onQuestion(question, ac.signal);
+    const second = sent.at(-1) as Extract<HubToExt, { type: "question.request" }>;
+    ac.abort();
+    expect(sent.at(-1)).toEqual({ type: "question.cancelled", requestId: second.requestId });
+
+    const deaf = setup({}, (m) => m.type !== "question.request");
+    await expect(deaf.events().onQuestion(question, new AbortController().signal)).resolves.toEqual({ action: "cancel" });
+  });
+
   it("answers null when a permission request cannot be delivered", async () => {
     const { events } = setup({}, (m) => m.type !== "permission.request");
     await expect(events().onPermission({ title: "x", options: [] }, new AbortController().signal)).resolves.toBeNull();

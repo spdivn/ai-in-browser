@@ -1,4 +1,5 @@
 import type { CommandInfo } from "./commands";
+import type { Question, QuestionAnswer } from "./questions";
 
 export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -43,6 +44,7 @@ export type ExtToHub =
   | { type: "prompt"; blocks: PromptBlock[] }
   | { type: "cancel" }
   | { type: "permission.reply"; requestId: number; optionId: string | null }
+  | { type: "question.reply"; requestId: number; answer: QuestionAnswer }
   | { type: "tool.result"; callId: string; result: ToolResult };
 
 export type HubToExt =
@@ -56,6 +58,8 @@ export type HubToExt =
   | { type: "prompt.error"; message: string }
   | { type: "permission.request"; requestId: number; title: string; options: PermissionOption[] }
   | { type: "permission.cancelled"; requestId: number }
+  | { type: "question.request"; requestId: number; question: Question }
+  | { type: "question.cancelled"; requestId: number }
   | { type: "tool.call"; callId: string; name: string; args: Record<string, unknown> };
 
 export type IpcClientMsg = { type: "auth"; token: string } | { type: "tool.call"; id: number; name: string; args: Record<string, unknown> };

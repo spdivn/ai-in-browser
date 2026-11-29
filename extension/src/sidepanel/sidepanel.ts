@@ -6,6 +6,7 @@ import { mentionAt, pushHistory, quote } from "./composer";
 import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
 import { renderSwatches } from "./swatches";
 import { expandSlash, fillVariables, isValidName, needsPage, savePrompt, type SavedPrompt } from "./saved-prompts";
+import { answerText, questionCard } from "./question-card";
 import { argChoices, argEntries, isCopilotCommand, menuEntries, missingArgument, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import { overlayView } from "../background/overlay-labels";
@@ -1158,6 +1159,17 @@ function onMessage(m: SwToPanel): void {
         { label: t("cancel"), onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
       ]);
       break;
+    case "question": {
+      if (cards.has(m.id)) break;
+      const card = questionCard(m.id, m.question, (answer) => {
+        removeCard(m.id);
+        post({ type: "question.reply", id: m.id, answer });
+        add("msg notice", `❓ ${m.question.message} → ${answerText(m.question, answer)}`);
+      });
+      cards.set(m.id, card);
+      requestsEl.append(card);
+      break;
+    }
     case "request.resolved":
       removeCard(m.id);
       break;

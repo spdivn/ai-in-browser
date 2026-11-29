@@ -80,13 +80,15 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
   return { proc, received };
 }
 
+const cancelQuestion = async () => ({ action: "cancel" as const });
+
 describe("AcpSession", () => {
   it("initializes, creates a session, streams updates and relays permissions", async () => {
     const { proc, received } = fakeAgent();
     const spawnFn = vi.fn(() => proc);
     const updates: unknown[] = [];
     const onPermission = vi.fn(async () => "allow");
-    const s = new AcpSession("/bin/copilot", { onUpdate: (u) => updates.push(u), onPermission, onExit: vi.fn() }, spawnFn as any);
+    const s = new AcpSession("/bin/copilot", { onUpdate: (u) => updates.push(u), onPermission, onQuestion: cancelQuestion, onExit: vi.fn() }, spawnFn as any);
 
     await s.start("/tmp");
     expect(s.id()).toBe("s1");
@@ -121,7 +123,7 @@ describe("AcpSession", () => {
 
   it("applies a preferred model if available and switches model on request", async () => {
     const { proc, received } = fakeAgent();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await s.start("/tmp", "auto");
     expect(received.find((m) => m.method === "session/set_model").params).toEqual({ sessionId: "s1", modelId: "auto" });
     expect(s.models()?.current).toBe("auto");
@@ -133,7 +135,11 @@ describe("AcpSession", () => {
   it("resumes a previous session with session/load, relaying the replayed history", async () => {
     const { proc, received } = fakeAgent();
     const updates: unknown[] = [];
-    const s = new AcpSession("c", { onUpdate: (u) => updates.push(u), onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession(
+      "c",
+      { onUpdate: (u) => updates.push(u), onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} },
+      (() => proc) as any,
+    );
     await s.start("/tmp", undefined, "old");
     expect(received.find((m) => m.method === "session/load").params).toEqual({ sessionId: "old", cwd: "/tmp", mcpServers: [] });
     expect(received.some((m) => m.method === "session/new")).toBe(false);
@@ -144,7 +150,7 @@ describe("AcpSession", () => {
 
   it("ignores an unknown preferred model", async () => {
     const { proc, received } = fakeAgent();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await s.start("/tmp", "gone");
     expect(received.some((m) => m.method === "session/set_model")).toBe(false);
     expect(s.models()?.current).toBe("m1");
@@ -152,7 +158,7 @@ describe("AcpSession", () => {
 
   it("returns cancelled outcome when permission is refused", async () => {
     const { proc, received } = fakeAgent();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await s.start("/tmp");
     void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
     await new Promise((r) => setTimeout(r, 20));
@@ -162,7 +168,7 @@ describe("AcpSession", () => {
   it("sends session/cancel and reports unexpected exit", async () => {
     const { proc, received } = fakeAgent();
     const onExit = vi.fn();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit }, (() => proc) as any);
     await s.start("/tmp");
     s.cancel();
     await new Promise((r) => setTimeout(r, 10));
@@ -174,7 +180,7 @@ describe("AcpSession", () => {
   it("rejects a pending prompt when the process exits, with the stderr tail", async () => {
     const { proc } = fakeAgent({ holdPrompt: true });
     const onExit = vi.fn();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit }, (() => proc) as any);
     await s.start("/tmp");
     const p = s.prompt([{ type: "text", text: "hi" }]);
     proc.stderr.write("x".repeat(5000) + "fatal: boom\n");
@@ -188,7 +194,7 @@ describe("AcpSession", () => {
   it("stop() kills the process and does not report onExit", async () => {
     const { proc } = fakeAgent();
     const onExit = vi.fn();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit }, (() => proc) as any);
     await s.start("/tmp");
     s.stop();
     expect(proc.kill).toHaveBeenCalled();
@@ -199,14 +205,14 @@ describe("AcpSession", () => {
 
   it("kills the process and rejects start when session/new fails", async () => {
     const { proc } = fakeAgent({ newError: true });
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await expect(s.start("/tmp")).rejects.toThrow("Authentication required");
     expect(proc.kill).toHaveBeenCalled();
   });
 
   it("handles a permission request with id 0", async () => {
     const { proc, received } = fakeAgent({ permId: 0 });
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => "allow", onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => "allow", onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await s.start("/tmp");
     await expect(s.prompt([{ type: "text", text: "hi" }])).resolves.toBe("end_turn");
     expect(received.find((m) => m.id === 0 && !m.method).result).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
@@ -216,7 +222,7 @@ describe("AcpSession", () => {
     const { proc, received } = fakeAgent();
     let signal: AbortSignal | undefined;
     const onPermission = vi.fn((_req: unknown, sig: AbortSignal) => ((signal = sig), new Promise<string | null>(() => {})));
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission, onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
     await s.start("/tmp");
     void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
     await new Promise((r) => setTimeout(r, 10));
@@ -229,7 +235,11 @@ describe("AcpSession", () => {
 
   it("answers a pending permission as cancelled when the process exits", async () => {
     const { proc, received } = fakeAgent();
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: () => new Promise(() => {}), onExit: () => {} }, (() => proc) as any);
+    const s = new AcpSession(
+      "c",
+      { onUpdate: () => {}, onPermission: () => new Promise(() => {}), onQuestion: cancelQuestion, onExit: () => {} },
+      (() => proc) as any,
+    );
     await s.start("/tmp");
     const p = s.prompt([{ type: "text", text: "hi" }]);
     await new Promise((r) => setTimeout(r, 10));
@@ -246,7 +256,7 @@ describe("AcpSession", () => {
     const spawnFn = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : proc));
     const s = new AcpSession(
       "C:\\Program Files\\copilot.cmd",
-      { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} },
+      { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} },
       spawnFn as any,
       "win32",
     );
@@ -262,7 +272,7 @@ describe("AcpSession", () => {
   });
 
   it("rejects prompt without a session", async () => {
-    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onExit: () => {} });
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} });
     await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
   });
 });

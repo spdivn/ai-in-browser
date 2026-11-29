@@ -1,5 +1,6 @@
 import { blockedCommand, parseCommands } from "../../shared/commands";
 import type { ExtToHub, HubToExt, ModelsState, PromptBlock, SessionUpdate, ToolResult } from "../../shared/protocol";
+import type { QuestionAnswer } from "../../shared/questions";
 import type { AcpEvents } from "./acp-session";
 
 export interface SessionLike {
@@ -28,6 +29,7 @@ export class Hub {
   private session: SessionLike;
   private pendingTools = new Map<string, (r: ToolResult) => void>();
   private pendingPerms = new Map<number, (optionId: string | null) => void>();
+  private pendingQuestions = new Map<number, (answer: QuestionAnswer) => void>();
   private seq = 0;
   private startGen = 0;
 
@@ -58,6 +60,22 @@ export class Hub {
           if (!this.send({ type: "permission.request", requestId, title, options })) {
             this.pendingPerms.delete(requestId);
             resolve(null);
+          }
+        }),
+      onQuestion: (question, signal) =>
+        new Promise((resolve) => {
+          const requestId = ++this.seq;
+          this.pendingQuestions.set(requestId, resolve);
+          signal?.addEventListener(
+            "abort",
+            () => {
+              if (this.pendingQuestions.delete(requestId)) this.send({ type: "question.cancelled", requestId });
+            },
+            { once: true },
+          );
+          if (!this.send({ type: "question.request", requestId, question })) {
+            this.pendingQuestions.delete(requestId);
+            resolve({ action: "cancel" });
           }
         }),
       onExit: (code, stderrTail) =>
@@ -121,6 +139,10 @@ export class Hub {
         this.pendingPerms.get(msg.requestId)?.(msg.optionId);
         this.pendingPerms.delete(msg.requestId);
         break;
+      case "question.reply":
+        this.pendingQuestions.get(msg.requestId)?.(msg.answer);
+        this.pendingQuestions.delete(msg.requestId);
+        break;
       case "tool.result":
         this.pendingTools.get(msg.callId)?.(msg.result);
         this.pendingTools.delete(msg.callId);
@@ -150,6 +172,8 @@ export class Hub {
     this.session.stop();
     for (const r of this.pendingTools.values()) r({ ok: false, error: "Hub terminato" });
     for (const r of this.pendingPerms.values()) r(null);
+    for (const r of this.pendingQuestions.values()) r({ action: "cancel" });
+    this.pendingQuestions.clear();
     this.pendingTools.clear();
     this.pendingPerms.clear();
   }

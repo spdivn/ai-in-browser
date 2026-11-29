@@ -62,6 +62,7 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - `extension/src/content/selection-button.ts` is the only content script (built as a classic script). `chrome.runtime.onMessage` in the worker serves it and the overlay's Stop button.
 - The settings page (`settings.html`, `src/settings/`) and the panel only talk through `chrome.storage.local`. Do not reuse popover ids (`settings`, `history`) there: their CSS hides the element until opened, and text assertions still pass.
 - `targets-page.ts` is serialized too.
+- Copilot asks structured questions (`ask_user`) only because `acp-session.ts` declares `elicitation.form`; `elicitation/create` is parsed by `shared/questions.ts` and drawn by `sidepanel/question-card.ts`. Keep the two in step when adding field types.
 - Refs `f<frameId>e<n>` point inside iframes (`frames.ts`). A tool that takes a ref must route it with `parseRef` (or refuse it with `topRef`); `resolveTarget` makes the frame's URL govern the permission.
 - `tab-group.ts` gathers every tab a tool, attachment or the picker uses in the "AI Pilot" group: call `joinGroup` wherever a new path touches a tab.
 - Functions in `picker-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).

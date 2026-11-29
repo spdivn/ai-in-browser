@@ -81,12 +81,29 @@ function replayHistory() {
   }
 }
 
+const asked = new Map();
+let askSeq = 0;
+/** Asks the client to fill in a form, as Copilot's ask_user tool does. */
+const askForm = (message, requestedSchema) =>
+  new Promise((resolve) => {
+    const id = `ask-${++askSeq}`;
+    asked.set(id, resolve);
+    write({ id, method: "elicitation/create", params: { sessionId: SESSION_ID, mode: "form", message, requestedSchema } });
+  });
+
 async function runPrompt(blocks) {
   cancelled = false;
   if (historyFile) fs.appendFileSync(historyFile, JSON.stringify(blocks.filter((b) => b.type === "text").map((b) => b.text)) + "\n");
   const text = blocks.find((b) => b.type === "text")?.text ?? "";
   if (text.trim() === "/usage") {
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Session Usage: 0 premium requests" } });
+    return "end_turn";
+  }
+  if (text.trim() === "ASK") {
+    const city = { type: "string", title: "City", enum: ["Milano", "Roma", "Napoli"] };
+    const first = await askForm("Which city?", { type: "object", properties: { city } });
+    const second = await askForm("Details?", { type: "object", properties: { name: { type: "string", title: "Name" } }, required: ["name"] });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ANSWERS ${JSON.stringify([first, second])}` } });
     return "end_turn";
   }
   const steps = parseSteps(text.trim());
@@ -124,7 +141,11 @@ async function runPrompt(blocks) {
 }
 
 export async function handle(msg) {
-  if (msg.method === undefined) return; // a response: we send no requests
+  if (msg.method === undefined) {
+    asked.get(msg.id)?.(msg.result);
+    asked.delete(msg.id);
+    return;
+  }
   if (msg.id === undefined) {
     if (msg.method === "session/cancel") cancelled = true;
     return;

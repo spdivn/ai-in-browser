@@ -1,3 +1,4 @@
+import type { QuestionAnswer } from "../../../shared/questions";
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName } from "../../../shared/tools";
@@ -312,6 +313,15 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       // copilot withdrew the request (cancel/exit): drop the card; the hub ignores the resulting reply.
       pending.get(`p${msg.requestId}`)?.resolve(null);
       break;
+    case "question.request": {
+      const id = `q${msg.requestId}`;
+      const answer = await ask<QuestionAnswer | null>(id, { type: "question", id, requestId: msg.requestId, question: msg.question }, 0, null);
+      hub?.postMessage({ type: "question.reply", requestId: msg.requestId, answer: answer ?? { action: "cancel" } });
+      break;
+    }
+    case "question.cancelled":
+      pending.get(`q${msg.requestId}`)?.resolve(null);
+      break;
     case "host.info":
       hostVersion = msg.version;
       break;
@@ -454,6 +464,9 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       break;
     case "permission.reply":
       pending.get(m.id)?.resolve(m.optionId);
+      break;
+    case "question.reply":
+      pending.get(m.id)?.resolve(m.answer);
       break;
     case "hub.retry":
       connectHubNow();

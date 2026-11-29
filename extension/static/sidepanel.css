@@ -2175,3 +2175,62 @@ body[data-bot="sad"] .bot-eye {
 [data-contrast="high"] [class^="tok-"] {
   color: inherit;
 }
+
+/* Copilot's questions */
+.question form {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.question-options {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.card.question .question-choice {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  text-align: start;
+}
+.card.question .question-choice:hover {
+  border-color: var(--brand-3);
+}
+.question-field {
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+}
+.question-field legend {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.question-field small {
+  display: block;
+  color: var(--muted);
+}
+.question-field[data-missing] legend {
+  color: var(--err);
+}
+.question-field input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.question-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+.card.question .buttons button:first-child:not(.question-send) {
+  border-color: var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+}
