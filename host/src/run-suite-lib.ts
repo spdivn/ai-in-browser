@@ -1,7 +1,8 @@
 /** A QA suite run from a terminal: one `copilot -p` per case, in the same session, with the browser tools only. */
 import { MCP_SERVER_NAME } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
-import { casePrompt, caseResult, type QaResult, type QaSuite } from "../../extension/src/sidepanel/qa-suite";
+import type { ToolResult } from "../../shared/protocol";
+import { casePrompt, caseResult, checkArgs, needsRecording, type CheckResult, type QaResult, type QaSuite } from "../../extension/src/sidepanel/qa-suite";
 
 export const USAGE = "Uso: run-suite <file esportato.json> [nome suite…] [--out cartella] [--model nome]";
 
@@ -59,17 +60,21 @@ export function parseOutput(stdout: string): { answer: string; asserts: boolean[
   return { answer, asserts, finished };
 }
 
-export type Spawned = (args: string[]) => Promise<{ stdout: string; stderr: string; code: number | null }>;
+/** Runs copilot with fixed arguments; the prompt goes on stdin, so suite text never reaches a command line. */
+export type Spawned = (args: string[], prompt: string) => Promise<{ stdout: string; stderr: string; code: number | null }>;
 
 /** No ask_user: nobody is there to answer. The allowlist leaves out files, shell, web and other MCP servers. */
 const TOOL_NAMES = TOOLS.map((t) => `${MCP_SERVER_NAME}-${t.name}`);
 
-export async function runSuite(suite: QaSuite, copilot: Spawned, options: { session: string; model?: string }): Promise<QaResult[]> {
+export type Verify = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+
+/** Runs the cases in order, then each case's own checks directly through the extension. */
+export async function runSuite(suite: QaSuite, copilot: Spawned, options: { session: string; model?: string; verify?: Verify }): Promise<QaResult[]> {
   const results: QaResult[] = [];
   for (const [i, c] of suite.cases.entries()) {
-    const { stdout, stderr, code } = await copilot([
-      "-p",
-      casePrompt(c, i + 1, suite.cases.length),
+    // Starts the recording, so that what the case does is seen by its checks.
+    if (needsRecording(c)) await options.verify?.("browser_console", {});
+    const args = [
       "--output-format",
       "json",
       `--session-id=${options.session}`,
@@ -81,11 +86,18 @@ export async function runSuite(suite: QaSuite, copilot: Spawned, options: { sess
       // Variadic: last.
       "--available-tools",
       ...TOOL_NAMES,
-    ]);
+    ];
+    const { stdout, stderr, code } = await copilot(args, casePrompt(c, i + 1, suite.cases.length));
     const run = parseOutput(stdout);
     // A run that never ended says nothing about the page.
     if (code !== 0 || !run.finished) throw new Error(`Copilot si è fermato (codice ${code}): ${stderr.trim().slice(-500) || "nessun messaggio"}`);
-    results.push(caseResult(c, run.answer, run.asserts));
+    const checks: CheckResult[] = [];
+    for (const check of c.checks ?? []) {
+      const wanted = checkArgs(check);
+      const result = wanted ? await options.verify?.("browser_assert", wanted) : undefined;
+      checks.push({ check, ok: result?.ok === true });
+    }
+    results.push(caseResult(c, run.answer, run.asserts, checks));
   }
   return results;
 }

@@ -63,12 +63,12 @@ describe("a suite case with assertions", () => {
   const c = { action: "a", expected: "b" };
 
   it("fails when an assertion failed, whatever the answer says", () => {
-    expect(caseResult(c, "ESITO: PASS", [true, false])).toEqual({ ...c, passed: false, reason: "Verifica fallita sulla pagina.", checked: true });
+    expect(caseResult(c, "ESITO: PASS", [true, false])).toEqual({ ...c, passed: false, reason: "Verifica fallita sulla pagina.", by: "verifica" });
   });
 
   it("says whether the pass was checked or is only a judgment", () => {
-    expect(caseResult(c, "ESITO: PASS", [true]).checked).toBe(true);
-    expect(caseResult(c, "ESITO: PASS", []).checked).toBe(false);
+    expect(caseResult(c, "ESITO: PASS", [true]).by).toBe("verifica");
+    expect(caseResult(c, "ESITO: PASS", []).by).toBe("giudizio");
     const report = suiteReport({ name: "s", cases: [c, c] }, [caseResult(c, "ESITO: PASS", [true]), caseResult(c, "ESITO: PASS", [])], new Date(0));
     expect(report).toContain("| 1 | a | b | PASS | verifica |  |");
     expect(report).toContain("| 2 | a | b | PASS | giudizio |  |");

@@ -22,6 +22,7 @@ import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { hold, networkEntries, releaseAll } from "./debugger";
 import { toHar } from "./har";
+import { checkArgs, needsRecording } from "../sidepanel/qa-suite";
 import { clearErrors, pageError, showErrors, syncErrorWatch } from "./error-badge";
 import { isRepeatable, locate, testFile, testLines } from "./recording";
 import { highlight, hintsOf, previewOf } from "./page-extras";
@@ -417,8 +418,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     }
     const ref = typeof args.ref === "string" ? args.ref : undefined;
     const shown = ref && target.tabId !== undefined ? { tabId: target.tabId, ref } : undefined;
-    // An assertion report quotes the arguments: they stay out of the activity log.
-    const detail = result.ok ? undefined : name === "browser_assert" ? "Verifica fallita" : result.error;
+    // Assertion and wait errors quote the arguments: they stay out of the activity log.
+    const quoting = name === "browser_assert" ? "Verifica fallita" : name === "browser_wait_for" ? "Condizione non soddisfatta" : undefined;
+    const detail = result.ok ? undefined : (quoting ?? result.error);
     activity(name, result.ok ? "done" : "error", detail, url, stepText(name, args, element, url), shown);
     return result;
   });
@@ -475,6 +477,22 @@ async function collectHar(): Promise<string> {
   } finally {
     await releaseAll();
   }
+}
+
+/** Checks of the QA case being answered. */
+let caseChecks: string[] = [];
+
+/** Runs the case's written checks through the same path, and permissions, as any tool call. */
+async function runCaseChecks(): Promise<void> {
+  const checks = caseChecks;
+  caseChecks = [];
+  if (!checks.length) return;
+  const results: { check: string; ok: boolean }[] = [];
+  for (const check of checks) {
+    const args = checkArgs(check);
+    results.push({ check, ok: !!args && (await handleToolCall("browser_assert", args)).ok });
+  }
+  record({ type: "suite.checked", results });
 }
 
 async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<void> {
@@ -551,6 +569,9 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
       break;
     case "prompt.done":
     case "prompt.error":
+      // Before the debugger is released and before the panel decides the case.
+      if (msg.type === "prompt.done") await runCaseChecks();
+      caseChecks = [];
       endAnswer();
       notifyAnswer(msg.type === "prompt.done");
       iconAnimator.stop();
@@ -734,6 +755,11 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       } catch (e) {
         port.postMessage({ type: "bug.report.result", error: errorText(e) } satisfies SwToPanel);
       }
+      break;
+    case "suite.checks":
+      caseChecks = m.checks;
+      // Recording must start before the case acts.
+      if (needsRecording({ action: "", expected: "", checks: m.checks })) await handleToolCall("browser_console", {});
       break;
     case "har.export":
       try {

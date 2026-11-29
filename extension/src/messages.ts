@@ -82,6 +82,7 @@ export type SwToPanel =
   | { type: "record.state"; on: boolean }
   | { type: "bug.report.result"; markdown?: string; error?: string }
   | { type: "har.result"; har?: string; error?: string }
+  | { type: "suite.checked"; results: { check: string; ok: boolean }[] }
   /** What the active page offers, to suggest something to do with it. */
   | { type: "page.hints.result"; form: boolean; table: boolean }
   | { type: "pick.result"; element?: PickedElement; error?: string };
@@ -102,6 +103,8 @@ export type PanelToSw =
   | { type: "hub.retry" }
   | { type: "recording.export" }
   | { type: "har.export" }
+  /** The written checks of the QA case about to be sent: run when its answer ends. */
+  | { type: "suite.checks"; checks: string[] }
   | { type: "record.user"; on: boolean }
   | { type: "bug.report" }
   | { type: "file.reply"; id: string; file: PickedFile | null }

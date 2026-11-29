@@ -3,7 +3,7 @@ import type { ActivityEntry } from "../background/activity-log";
 import { getLang, localize, resolveLang, setLang, t, type Lang } from "../i18n";
 import { download } from "../sidepanel/download";
 import { fieldError, undoToast } from "../sidepanel/feedback";
-import { casesText, parseCases, type QaSuite } from "../sidepanel/qa-suite";
+import { casesText, checkArgs, parseCases, type QaSuite } from "../sidepanel/qa-suite";
 import { saveProfile, type Profile } from "../sidepanel/profiles";
 import { NO_INSTRUCTIONS, saveSiteInstruction, type Instructions } from "../sidepanel/instructions";
 import { isValidName, savePrompt, type SavedPrompt } from "../sidepanel/saved-prompts";
@@ -253,6 +253,9 @@ $<HTMLFormElement>("suite-form").addEventListener("submit", (e) => {
   fieldError(suiteNameEl, name ? "" : t("prompts.noText"));
   if (name) fieldError(suiteCasesEl, cases.length ? "" : t("suites.invalid"));
   if (!name || !cases.length) return;
+  const unknown = cases.flatMap((c) => c.checks ?? []).find((check) => !checkArgs(check));
+  fieldError(suiteCasesEl, unknown ? t("suites.badCheck", { check: unknown }) : "");
+  if (unknown) return;
   storeSuites([...suites.filter((s) => s.name !== name), { name, cases }]);
   suiteNameEl.value = "";
   suiteCasesEl.value = "";

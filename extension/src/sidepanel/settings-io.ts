@@ -51,7 +51,10 @@ const suitesOf = (v: unknown): QaSuite[] =>
         if (!isObject(c)) return [];
         const action = line(c.action, 1000);
         const expected = line(c.expected, 1000);
-        return action && expected ? [{ action, expected }] : [];
+        const checks = list(c.checks)
+          .map((x) => line(x, 500))
+          .filter(Boolean);
+        return action && expected ? [{ action, expected, ...(checks.length ? { checks } : {}) }] : [];
       })
       .slice(0, MAX_CASES);
     return name && cases.length ? [{ name, cases }] : [];

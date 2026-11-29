@@ -1106,13 +1106,15 @@ function offerIssue(report: string): void {
 }
 
 let suites: QaSuite[] = [];
-let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[] } | undefined;
+let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[]; checks: { check: string; ok: boolean }[] } | undefined;
 
 function runCase(): void {
   if (!running) return;
   const { suite, results } = running;
   const next = suite.cases[results.length]!;
   running.asserts = [];
+  running.checks = [];
+  if (next.checks?.length) post({ type: "suite.checks", checks: next.checks });
   post({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: casePrompt(next, results.length + 1, suite.cases.length) }] } });
 }
 
@@ -1121,7 +1123,7 @@ function suiteStep(answer: string | undefined): void {
   if (!running) return;
   const { suite, results } = running;
   if (answer !== undefined) {
-    results.push(caseResult(suite.cases[results.length]!, answer, running.asserts));
+    results.push(caseResult(suite.cases[results.length]!, answer, running.asserts, running.checks));
     if (results.length < suite.cases.length) return runCase();
   }
   running = undefined;
@@ -1134,7 +1136,7 @@ function suiteStep(answer: string | undefined): void {
 function runSuite(suite: QaSuite): void {
   if (!ready || busy || running || suite.cases.length === 0) return;
   (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
-  running = { suite, results: [], asserts: [] };
+  running = { suite, results: [], asserts: [], checks: [] };
   add("msg notice", t("suite.start", { name: suite.name, total: suite.cases.length }));
   runCase();
 }
@@ -1644,6 +1646,9 @@ function onMessage(m: SwToPanel): void {
     case "har.result":
       if (m.har) download("network.har", m.har, "application/json");
       else add("msg notice error", t("error", { message: m.error ?? "" }));
+      break;
+    case "suite.checked":
+      if (running) running.checks = m.results;
       break;
     case "pick.result":
       pickEl.setAttribute("aria-pressed", "false");

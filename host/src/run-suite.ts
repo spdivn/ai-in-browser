@@ -1,12 +1,13 @@
 /** `npm run suite -- <export.json> [suite…]`. Exit code: 0 all passed, 1 a case failed, 2 it could not run. */
-import { execFile } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseBackup } from "../../extension/src/sidepanel/settings-io";
 import { suiteReport } from "../../extension/src/sidepanel/qa-suite";
 import { mergePath } from "./install-lib";
-import { configPath } from "./paths";
+import { HubClient } from "./ipc-client";
+import { configPath, socketPath, tokenPath } from "./paths";
 import { parseArgs, runSuite, selectSuites, type Spawned } from "./run-suite-lib";
 
 const CASE_TIMEOUT_MS = 10 * 60_000;
@@ -22,33 +23,37 @@ function configured(): { copilotPath: string; path?: string } {
 }
 
 async function main(): Promise<number> {
-  // On Windows copilot is a .cmd shim: the suite's text would pass through a shell.
-  if (process.platform === "win32") throw new Error("run-suite non è supportato su Windows.");
   const options = parseArgs(process.argv.slice(2));
+  // The one argument typed by the user that reaches the command line (a shell one on Windows).
+  if (options.model && !/^[\w.-]+$/.test(options.model)) throw new Error("Nome del modello non valido.");
   const backup = parseBackup(fs.readFileSync(options.file, "utf8"));
   if (!backup) throw new Error("Il file non è un'esportazione di Copilot in Browser.");
   const suites = selectSuites(backup.qaSuites, options.names);
   const cfg = configured();
   process.env.PATH = mergePath(path.delimiter, [process.env.PATH, cfg.path]);
-  const copilot: Spawned = (args) =>
+  const copilot: Spawned = (args, prompt) =>
     new Promise((resolve) => {
-      const child = execFile(cfg.copilotPath, args, { timeout: CASE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT }, (error, stdout, stderr) =>
-        resolve({ stdout, stderr: stderr || (error?.message ?? ""), code: error ? ((error as { code?: number }).code ?? null) : 0 }),
-      );
-      // With an open pipe copilot would wait for more input.
-      child.stdin?.end();
+      const limits = { timeout: CASE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT };
+      const done = (error: Error | null, stdout: string, stderr: string) =>
+        resolve({ stdout, stderr: stderr || (error?.message ?? ""), code: error ? ((error as { code?: number }).code ?? null) : 0 });
+      // On Windows copilot is a .cmd shim and needs a shell: every argument is fixed or validated.
+      const child = process.platform === "win32" ? exec(`"${cfg.copilotPath}" ${args.join(" ")}`, limits, done) : execFile(cfg.copilotPath, args, limits, done);
+      child.stdin?.end(prompt);
     });
+  // The written checks go straight to the extension, as any terminal call does.
+  const hub = new HubClient(socketPath(), fs.existsSync(tokenPath()) ? fs.readFileSync(tokenPath(), "utf8").trim() : "");
   fs.mkdirSync(options.out, { recursive: true });
   let failed = 0;
   for (const suite of suites) {
     console.log(`Suite «${suite.name}»: ${suite.cases.length} casi…`);
-    const results = await runSuite(suite, copilot, { session: crypto.randomUUID(), model: options.model });
-    for (const r of results) console.log(`  ${r.passed ? "PASS" : "FAIL"} [${r.checked ? "verifica" : "giudizio"}] ${r.action}`);
+    const results = await runSuite(suite, copilot, { session: crypto.randomUUID(), model: options.model, verify: (n, a) => hub.call(n, a) });
+    for (const r of results) console.log(`  ${r.passed ? "PASS" : "FAIL"} [${r.by}] ${r.action}`);
     failed += results.filter((r) => !r.passed).length;
     const file = path.join(options.out, `${suite.name.replace(/[^\p{L}\p{N}_-]+/gu, "-")}.md`);
     fs.writeFileSync(file, suiteReport(suite, results, new Date()));
     console.log(`  report: ${file}`);
   }
+  hub.close();
   return failed ? 1 : 0;
 }
 

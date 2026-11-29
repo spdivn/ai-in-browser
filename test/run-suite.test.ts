@@ -42,9 +42,9 @@ describe("suite runner", () => {
     const calls: string[][] = [];
     const answers = [output("ESITO: PASS", false), output("ESITO: PASS")];
     const results = await runSuite(suite, async (args) => (calls.push(args), { stdout: answers.shift()!, code: 0, stderr: "" }), { session: "ID" });
-    expect(results.map((r) => [r.passed, r.checked])).toEqual([
-      [false, true],
-      [true, false],
+    expect(results.map((r) => [r.passed, r.by])).toEqual([
+      [false, "verifica"],
+      [true, "giudizio"],
     ]);
     for (const args of calls) {
       expect(args).toContain("--session-id=ID");

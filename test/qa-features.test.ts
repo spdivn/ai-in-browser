@@ -21,7 +21,7 @@ describe("QA suites", () => {
 
   it("reports the cases run, saying when it was interrupted", () => {
     const suite = { name: "s", cases: parseCases("a|b => c\nd => e") };
-    const report = suiteReport(suite, [{ ...suite.cases[0]!, passed: true, reason: "ok", checked: false }], new Date(0));
+    const report = suiteReport(suite, [{ ...suite.cases[0]!, passed: true, reason: "ok", by: "giudizio" }], new Date(0));
     expect(report).toContain("1 superati su 2 (interrotta dopo 1)");
     expect(report).toContain("| 1 | a\\|b | c | PASS | giudizio | ok |");
   });
