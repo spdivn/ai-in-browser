@@ -1,5 +1,5 @@
-/** The logo robot's mood, read by the CSS as `body[data-bot]`. */
-export type BotState = "idle" | "thinking" | "writing" | "happy" | "sad";
+/** The logo robot's mood ("asking": it waits for the user), read by the CSS as `body[data-bot]`. */
+export type BotState = "idle" | "thinking" | "writing" | "asking" | "happy" | "sad";
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 

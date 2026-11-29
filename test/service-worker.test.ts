@@ -1,0 +1,225 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const executeTool = vi.fn();
+const releaseAll = vi.fn(async () => {});
+let tab: { id: number; url: string; pendingUrl?: string };
+
+vi.mock("../extension/src/background/tool-executor", () => ({
+  executeTool: (...a: unknown[]) => executeTool(...a),
+  getPageContext: vi.fn(),
+  pickOnActiveTab: vi.fn(),
+  selectedText: vi.fn(),
+  webUrl: (u: unknown) => String(u),
+  resolveTarget: async (name: string, args: Record<string, unknown>) =>
+    name === "browser_navigate" ? { tabId: 1, url: String(args.url), pageUrl: tab.url } : { tabId: 1, url: tab.url },
+}));
+vi.mock("../extension/src/background/debugger", () => ({ releaseAll: () => releaseAll() }));
+vi.mock("../extension/src/background/overlay", () => ({
+  armIdle: () => {},
+  hideOverlay: async () => {},
+  showOverlay: async () => {},
+  waitingOverlay: async () => {},
+}));
+vi.mock("../extension/src/background/targets", () => ({ lookUpTargets: async (_t: unknown, args: unknown) => ({ args, clear: async () => {} }) }));
+vi.mock("../extension/src/background/tab-group", () => ({ joinGroup: async () => {} }));
+vi.mock("../extension/src/icon", () => ({
+  IconAnimator: class {
+    start() {}
+    stop() {}
+  },
+  actionIconPainter: () => ({ theme: () => {}, show: () => {} }),
+  applyActionIcon: async () => {},
+}));
+
+const event = () => {
+  const listeners: ((...a: any[]) => void)[] = [];
+  return { addListener: (l: (...a: any[]) => void) => listeners.push(l), emit: (...a: unknown[]) => listeners.forEach((l) => l(...a)) };
+};
+const makePort = (name = "") => {
+  const posted: any[] = [];
+  return { name, posted, postMessage: (m: unknown) => posted.push(m), onMessage: event(), onDisconnect: event() };
+};
+type Port = ReturnType<typeof makePort>;
+
+let hubs: Port[];
+let panel: Port;
+let onConnect: ReturnType<typeof event>;
+let stored: Record<string, unknown>;
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+const hub = () => hubs.at(-1)!;
+const confirms = () => panel.posted.filter((m) => m.type === "confirm");
+const results = (port: Port = hub()) => port.posted.filter((m) => m.type === "tool.result");
+const call = async (callId: string, name: string, args: Record<string, unknown> = {}) => {
+  hub().onMessage.emit({ type: "tool.call", callId, name, args });
+  await flush();
+};
+const fromPanel = async (m: unknown) => {
+  panel.onMessage.emit(m);
+  await flush();
+};
+const prompt = () => fromPanel({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: "go" }] } });
+
+async function boot(perm: Record<string, unknown> = { mode: "ask", allowlist: [] }): Promise<void> {
+  vi.resetModules();
+  hubs = [];
+  stored = { perm };
+  onConnect = event();
+  const quiet = () => Promise.resolve();
+  vi.stubGlobal("chrome", {
+    sidePanel: { setPanelBehavior: quiet, open: quiet },
+    storage: {
+      local: { get: async () => ({ ...stored }), set: async (v: object) => void Object.assign(stored, v) },
+      onChanged: event(),
+    },
+    action: { setBadgeText: quiet },
+    notifications: { create: quiet, clear: quiet, onClicked: event() },
+    runtime: {
+      id: "ext",
+      connectNative: () => (hubs.push(makePort()), hub()),
+      getManifest: () => ({ version: "1.0.0" }),
+      onConnect,
+      onStartup: event(),
+      onInstalled: event(),
+      onMessage: event(),
+    },
+    contextMenus: { onClicked: event(), create: () => {}, update: () => {} },
+    tabs: { get: async () => ({ ...tab }) },
+  });
+  await import("../extension/src/background/service-worker");
+  panel = makePort("sidepanel");
+  onConnect.emit(panel);
+  await flush();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  tab = { id: 1, url: "https://a.it/" };
+  executeTool.mockReset().mockImplementation(async () => ({ ok: true, content: [{ type: "text", text: "ok" }] }));
+  releaseAll.mockClear();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("Stop in the panel", () => {
+  it("denies the card that is waiting, so the action cannot run afterwards", async () => {
+    await boot();
+    await prompt();
+    await call("t1", "browser_click", { ref: "e1" });
+    expect(confirms()).toHaveLength(1);
+    await fromPanel({ type: "hub", msg: { type: "cancel" } });
+    await fromPanel({ type: "confirm.reply", id: confirms()[0].id, choice: "allow" });
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(results()[0].result.ok).toBe(false);
+  });
+
+  it("also applies when a new session replaces the one being answered", async () => {
+    await boot();
+    await prompt();
+    await call("t1", "browser_click", { ref: "e1" });
+    await fromPanel({ type: "hub", msg: { type: "session.start" } });
+    expect(results()[0].result.ok).toBe(false);
+    expect(releaseAll).toHaveBeenCalled();
+  });
+
+  it("leaves terminal cards alone when no panel answer is running", async () => {
+    await boot();
+    await call("t1", "browser_click", { ref: "e1" });
+    await fromPanel({ type: "hub", msg: { type: "cancel" } });
+    expect(results()).toHaveLength(0);
+    await fromPanel({ type: "confirm.reply", id: confirms()[0].id, choice: "allow" });
+    expect(results()[0].result.ok).toBe(true);
+  });
+});
+
+describe("excluded sites", () => {
+  const excluded = { mode: "all", allowlist: [], blocklist: ["bank.it"] };
+
+  it("cannot be navigated away from", async () => {
+    await boot(excluded);
+    tab.url = "https://bank.it/account";
+    await call("t1", "browser_navigate", { url: "https://a.it/" });
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(results()[0].result.error).toMatch(/escluso/);
+  });
+
+  it("are not read by a call queued before the tab got there", async () => {
+    await boot(excluded);
+    let release!: () => void;
+    executeTool.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ok: true, content: [] }))));
+    await call("t1", "browser_click", { ref: "e1" });
+    await call("t2", "browser_get_page_text");
+    tab.url = "https://bank.it/account";
+    release();
+    await flush();
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(results().find((m) => m.callId === "t2").result.error).toMatch(/escluso/);
+  });
+});
+
+describe("host reconnection", () => {
+  it("does not hand the result of a dead hub's call to the new one, whose call ids start over", async () => {
+    await boot({ mode: "all", allowlist: [] });
+    let release!: () => void;
+    executeTool.mockImplementationOnce(() => new Promise((r) => (release = () => r({ ok: true, content: [] }))));
+    await call("t1", "browser_click", { ref: "e1" });
+    const dead = hub();
+    dead.onDisconnect.emit();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(hub()).not.toBe(dead);
+    release();
+    await flush();
+    expect(results()).toHaveLength(0);
+  });
+});
+
+describe("history replayed to a reopened panel", () => {
+  it("keeps the whole of a long streamed answer", async () => {
+    await boot();
+    await prompt();
+    for (let i = 0; i < 2500; i++)
+      hub().onMessage.emit({ type: "session.update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${i};` } } });
+    await flush();
+    const second = makePort("sidepanel");
+    onConnect.emit(second);
+    const replayed = second.posted
+      .filter((m) => m.type === "hub" && m.msg.type === "session.update")
+      .map((m) => m.msg.update.content.text)
+      .join("");
+    expect(replayed).toBe(Array.from({ length: 2500 }, (_, i) => `${i};`).join(""));
+    expect(second.posted.some((m) => m.type === "user.prompt")).toBe(true);
+  });
+});
+
+describe("recorded steps", () => {
+  it("come back as a Playwright test, and are dropped with the session", async () => {
+    await boot({ mode: "all", allowlist: [] });
+    await call("t1", "browser_navigate", { url: "https://a.it/x" });
+    await fromPanel({ type: "recording.export" });
+    expect(panel.posted.at(-1).code).toContain('await page.goto("https://a.it/x");');
+    await fromPanel({ type: "hub", msg: { type: "session.start" } });
+    await fromPanel({ type: "recording.export" });
+    expect(panel.posted.at(-1)).toEqual({ type: "recording", code: "" });
+  });
+});
+
+describe("a file from the user's computer", () => {
+  const fileRequests = () => panel.posted.filter((m) => m.type === "file.request");
+
+  it("is chosen by the user even in Tutto mode, and nothing runs without it", async () => {
+    await boot({ mode: "all", allowlist: [] });
+    await call("t1", "browser_request_file", { ref: "e1", file: { name: "forged", data: "x" } });
+    expect(fileRequests()).toHaveLength(1);
+    expect(executeTool).not.toHaveBeenCalled();
+    await fromPanel({ type: "file.reply", id: fileRequests()[0].id, file: null });
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(results()[0].result.ok).toBe(false);
+
+    const file = { name: "a.txt", mimeType: "text/plain", data: "YQ==" };
+    await call("t2", "browser_request_file", { ref: "e1" });
+    await fromPanel({ type: "file.reply", id: fileRequests()[1].id, file });
+    expect(executeTool.mock.calls[0]![1]).toEqual({ ref: "e1", file });
+  });
+});

@@ -1,5 +1,11 @@
 import type { ToolResult } from "../../../shared/protocol";
-import { KEYS, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
+import { KEYS, MAX_CPU_THROTTLE, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
+import { auditPage, pagePerformance, runAxe } from "./audit-page";
+import { readStorage, stylesOf, uploadBytes, uploadFile } from "./qa-page";
+import { downloadsOf } from "./downloads";
+import { baselineOf, compare, saveBaseline } from "./visual";
+import { mocksOf, requestOf, setMocks, type MockRule } from "./debugger";
+import { isSecretName, redactBody, redactHeaders } from "./redact";
 import type { PageContext } from "../messages";
 import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewport, viewportOf, watchEvent, withDebugger, type Send } from "./debugger";
 import { glideCursor, hideOverlay, pointAt } from "./overlay";
@@ -7,6 +13,7 @@ import { joinGroup } from "./tab-group";
 import { frameLocation, frameUrl, parseRef, prefixRefs, refsOf } from "./frames";
 import { EXCLUDED_REASON, isBlockedUrl } from "./permissions";
 import { redactText } from "./redact";
+import { accentColor } from "./overlay";
 import { pickElement, type PickedElement } from "./picker-page";
 import {
   canAnimate,
@@ -339,7 +346,7 @@ async function noteNavigation(tabId: number, before: string | undefined, r: Tool
     tab = await chrome.tabs.get(tabId).catch(() => undefined);
     if (!tab) return r;
   }
-  const where = excluded(tab.url) ? "(sito escluso)" : `${tab.title} (${tab.url})`;
+  const where = excluded(tab.url) ? "(sito escluso)" : redactText(`${tab.title} (${tab.url})`);
   const first = r.content[0]?.type === "text" ? r.content[0].text : "";
   return text(`${first}\nLa pagina è cambiata: ${where}. I ref precedenti non valgono più.`);
 }
@@ -369,7 +376,9 @@ async function followAction(tabId: number, excluded: (url?: string) => boolean, 
       await waitForLoad(id, true, 5000);
       const tab = await chrome.tabs.get(id).catch(() => undefined);
       if (tab)
-        lines.push(`Si è aperta la tab ${id}: ${excluded(tab.url) ? "(sito escluso)" : `${tab.title} (${tab.url})`}. Usa browser_tab_select per lavorarci.`);
+        lines.push(
+          `Si è aperta la tab ${id}: ${excluded(tab.url) ? "(sito escluso)" : redactText(`${tab.title} (${tab.url})`)}. Usa browser_tab_select per lavorarci.`,
+        );
     }
     return text(lines.join("\n"));
   } finally {
@@ -424,6 +433,98 @@ async function waitFor(tabId: number, args: Record<string, unknown>): Promise<To
   }
 }
 
+const MAX_BODY = 8000;
+const clipBody = (s: string) => (s.length > MAX_BODY ? `${s.slice(0, MAX_BODY)}\n… (${s.length - MAX_BODY} caratteri omessi)` : s);
+
+async function requestDetail(tabId: number, n: number, excluded: (url?: string) => boolean): Promise<ToolResult> {
+  const r = requestOf(tabId, n);
+  if (!r) return { ok: false, error: `Richiesta #${n} non trovata: usa browser_network.` };
+  if (excluded(r.url)) return { ok: false, error: EXCLUDED_REASON };
+  const send = await hold(tabId);
+  const got = await send<{ body?: string; base64Encoded?: boolean }>("Network.getResponseBody", { requestId: r.id }).catch(() => undefined);
+  const body = got?.body === undefined ? "(non disponibile)" : got.base64Encoded ? `(binario, ${got.body.length} caratteri in base64)` : redactBody(got.body);
+  return text(
+    [
+      `#${r.n} ${r.method} ${redactText(r.url)}`,
+      `Stato: ${r.status}${r.mimeType ? ` · ${r.mimeType}` : ""}${r.ms === undefined ? "" : ` · ${r.ms} ms`}`,
+      "Header della richiesta:",
+      ...redactHeaders(r.requestHeaders),
+      ...(r.postData ? ["Corpo inviato:", clipBody(redactBody(r.postData))] : []),
+      "Header della risposta:",
+      ...redactHeaders(r.responseHeaders),
+      "Corpo della risposta:",
+      clipBody(body),
+    ].join("\n"),
+  );
+}
+
+async function mock(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const pattern = args.pattern ? String(args.pattern) : "";
+  if (!pattern) {
+    if (isHeld(tabId)) await setMocks(tabId, []);
+    return text("Regole di mock rimosse.");
+  }
+  const status = Math.round(Number(args.status ?? 200));
+  if (!(status >= 100 && status <= 599)) return { ok: false, error: "status non valido: tra 100 e 599." };
+  const rule: MockRule = {
+    pattern: pattern.includes("*") ? pattern : `*${pattern}*`,
+    block: args.block === "true",
+    status,
+    body: String(args.body ?? ""),
+    contentType: String(args.contentType ?? "application/json"),
+  };
+  await setMocks(tabId, [...mocksOf(tabId).filter((m) => m.pattern !== rule.pattern), rule]);
+  return text(`Mock attivo fino alla fine della risposta: ${rule.pattern} → ${rule.block ? "bloccata" : `${rule.status}`}.`);
+}
+
+async function accessibilityTree(tabId: number): Promise<ToolResult> {
+  const { nodes } = await withDebugger(tabId, (send) => send<{ nodes: any[] }>("Accessibility.getFullAXTree"));
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const lines: string[] = [];
+  const walk = (node: any, depth: number) => {
+    const role = String(node.role?.value ?? "");
+    const name = String(node.name?.value ?? "").trim();
+    // Layout wrappers and text runs add nothing to what a screen reader announces.
+    const skip = node.ignored || role === "InlineTextBox" || ((role === "generic" || role === "none") && !name);
+    if (!skip && lines.length < 600) {
+      const states = (node.properties ?? [])
+        .filter(
+          (p: any) =>
+            ["disabled", "required", "checked", "expanded", "level", "invalid", "focused"].includes(p.name) &&
+            p.value?.value !== false &&
+            p.value?.value !== "false",
+        )
+        .map((p: any) => (p.value?.value === true ? p.name : `${p.name}=${String(p.value?.value)}`));
+      lines.push(
+        `${"  ".repeat(Math.min(depth, 12))}${role}${name ? ` ${JSON.stringify(name.slice(0, 120))}` : ""}${states.length ? ` [${states.join(", ")}]` : ""}`,
+      );
+    }
+    for (const id of node.childIds ?? []) {
+      const child = byId.get(id);
+      if (child) walk(child, skip ? depth : depth + 1);
+    }
+  };
+  if (nodes[0]) walk(nodes[0], 0);
+  return text(redactText(lines.join("\n")) || "Albero di accessibilità vuoto.");
+}
+
+async function storage(tabId: number, kind: string): Promise<ToolResult> {
+  if (kind === "cookies") {
+    const tab = await chrome.tabs.get(tabId);
+    const { cookies } = await withDebugger(tabId, (send) => send<{ cookies: any[] }>("Network.getCookies", { urls: [tab.url] }));
+    const lines = cookies.map((c) => {
+      const flags = [c.httpOnly && "HttpOnly", c.secure && "Secure", c.sameSite && `SameSite=${c.sameSite}`].filter(Boolean).join(", ");
+      const until = c.session ? "sessione" : new Date(c.expires * 1000).toISOString().slice(0, 10);
+      return `${c.name} (${String(c.value).length} caratteri, valore nascosto) · ${c.domain}${c.path} · scade: ${until}${flags ? ` · ${flags}` : ""}`;
+    });
+    return text(lines.join("\n") || "Nessun cookie.");
+  }
+  if (kind !== "local" && kind !== "session") return { ok: false, error: `Tipo non supportato: ${kind}.` };
+  const entries = await runInTab(tabId, readStorage, [kind]);
+  const lines = entries.map(([k, v]) => `${k} = ${isSecretName(k) ? `(nascosto, ${v.length} caratteri)` : redactBody(v).slice(0, 200)}`);
+  return text(lines.join("\n") || "Nessuna voce.");
+}
+
 export interface ToolTarget {
   /** Tab the call will run on (pinned across confirmation). */
   tabId?: number;
@@ -431,6 +532,7 @@ export interface ToolTarget {
   url?: string;
   /** Set when the call works inside an iframe: `url` is then the frame's, `pageUrl` the tab's. */
   frameId?: number;
+  /** The tab's URL when `url` is not it: inside an iframe, or the page browser_navigate leaves. */
   pageUrl?: string;
 }
 
@@ -442,7 +544,7 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
     return { tabId: tab.id, url: tab.url };
   }
   const tab = await targetTab();
-  if (name === "browser_navigate" && !isHistoryStep(args.url)) return { tabId: tab.id, url: String(args.url) };
+  if (name === "browser_navigate" && !isHistoryStep(args.url)) return { tabId: tab.id, url: String(args.url), pageUrl: tab.url };
   const frames = [...new Set(refsOf(args).map((r) => parseRef(r).frameId))];
   if (frames.some((f) => f !== 0)) {
     // One approval covers one site: a call cannot straddle frames.
@@ -572,7 +674,12 @@ const TO_JSON = "function () { return JSON.stringify(this); }";
 async function evaluate(tabId: number, code: string): Promise<ToolResult> {
   return withDebugger(tabId, async (send) => {
     const params = { expression: code, awaitPromise: true, replMode: true, timeout: SCRIPT_TIMEOUT_MS };
-    const res = await within(send("Runtime.evaluate", params), SCRIPT_TIMEOUT_MS, "Script non terminato entro 10 secondi.");
+    const late = "Script non terminato entro 10 secondi.";
+    let res = await within(send("Runtime.evaluate", params), SCRIPT_TIMEOUT_MS, late);
+    // replMode awaits `await` in the code, not a promise the code ends with.
+    if (!res.exceptionDetails && res.result.subtype === "promise") {
+      res = await within(send("Runtime.awaitPromise", { promiseObjectId: res.result.objectId }), SCRIPT_TIMEOUT_MS, late);
+    }
     const error = res.exceptionDetails;
     if (error) return { ok: false, error: clip(String(error.exception?.description ?? error.exception?.value ?? error.text)) } as ToolResult;
     const { value, unserializableValue, type, objectId, description } = res.result;
@@ -602,8 +709,66 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
   return text(`Viewport impostato a ${width}×${height} (vale fino alla fine della risposta).`);
 }
 
+/** CDP figures of the DevTools network presets (ms and bytes per second). */
+const NETWORKS: Record<string, { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number }> = {
+  offline: { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 },
+  "slow-3g": { offline: false, latency: 2000, downloadThroughput: 50_000, uploadThroughput: 50_000 },
+  "fast-3g": { offline: false, latency: 563, downloadThroughput: 180_000, uploadThroughput: 84_000 },
+  // Not a preset of the tool: what turns the emulation off.
+  none: { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+};
+
+/** Every call states the whole emulation: what it omits goes back to normal. Detaching drops it all. */
+async function emulate(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const rate = Number(args.cpuThrottle ?? 1);
+  if (!(rate >= 1 && rate <= MAX_CPU_THROTTLE)) return { ok: false, error: `cpuThrottle non valido: tra 1 e ${MAX_CPU_THROTTLE}.` };
+  const network = args.network === undefined ? NETWORKS.none : NETWORKS[String(args.network)];
+  if (!network) return { ok: false, error: `Rete non supportata: ${String(args.network)}.` };
+  const features = [
+    ["prefers-color-scheme", args.colorScheme],
+    ["prefers-reduced-motion", args.reducedMotion],
+  ].flatMap(([name, value]) => (value === undefined ? [] : [{ name, value: String(value) }]));
+  const send = await hold(tabId);
+  await send("Emulation.setEmulatedMedia", { media: String(args.media ?? ""), features });
+  await send("Network.emulateNetworkConditions", network);
+  await send("Emulation.setCPUThrottlingRate", { rate });
+  const set = Object.entries(args).map(([k, v]) => `${k}=${String(v)}`);
+  return text(set.length ? `Emulazione attiva (fino alla fine della risposta): ${set.join(", ")}.` : "Emulazione ripristinata.");
+}
+
 /** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
 /** `excluded` tells the sites the user excluded: their titles and URLs are not returned. */
+async function visualDiff(tabId: number, args: Record<string, unknown>, excluded: (url?: string) => boolean): Promise<ToolResult> {
+  const take = () => executeTool("browser_screenshot", args.ref === undefined ? {} : { ref: args.ref }, tabId, excluded);
+  let shot = await take();
+  // Chrome allows only a couple of captures of the visible tab per second.
+  if (!shot.ok && shot.error.startsWith("Troppi screenshot")) {
+    await sleep(1100);
+    shot = await take();
+  }
+  if (!shot.ok) return shot;
+  const image = shot.content.find((c) => c.type === "image");
+  if (image?.type !== "image") return { ok: false, error: "Screenshot non riuscito." };
+  const current = `data:${image.mimeType};base64,${image.data}`;
+  // Per site: a name reused elsewhere must not compare two different sites.
+  const url = (await chrome.tabs.get(tabId)).url;
+  const name = `${url ? new URL(url).origin : ""}|${String(args.name)}`;
+  if (args.action === "save") {
+    await saveBaseline(name, current);
+    return text(`Riferimento «${String(args.name)}» salvato.`);
+  }
+  const baseline = await baselineOf(name);
+  if (!baseline) return { ok: false, error: `Nessun riferimento «${String(args.name)}» per questo sito: salvalo prima con action 'save'.` };
+  const d = await compare(baseline, current);
+  return {
+    ok: true,
+    content: [
+      { type: "text", text: `${d.percent}% di pixel diversi (${d.sizes}).` },
+      { type: "image", data: d.image.slice(d.image.indexOf(",") + 1), mimeType: "image/jpeg" },
+    ],
+  };
+}
+
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,
@@ -616,7 +781,8 @@ export async function executeTool(
       case "browser_tabs_list": {
         const tabs = await chrome.tabs.query({});
         const current = await targetTab().catch(() => undefined);
-        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${excluded(t.url) ? "(sito escluso)" : `${t.title}\t${t.url}`}`).join("\n"));
+        const line = (t: chrome.tabs.Tab) => (excluded(t.url) ? "(sito escluso)" : redactText(`${t.title}\t${t.url}`));
+        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${line(t)}`).join("\n"));
       }
       case "browser_tab_select": {
         // Target only: the tab is not brought to the front, so the user keeps their current tab.
@@ -628,7 +794,7 @@ export async function executeTool(
       case "browser_get_page_text": {
         const p = await runInTab(await tid(), getPageText, [Number(args.offset ?? 0)]);
         const more = p.next === undefined ? "" : `\n(${p.total} caratteri in tutto: continua con offset=${p.next})`;
-        return text(`Title: ${p.title}\nURL: ${p.url}\n\n${p.text}${more}`);
+        return text(`Title: ${p.title}\nURL: ${redactText(p.url)}\n\n${p.text}${more}`);
       }
       case "browser_get_links":
         return text(redactText(await runInTab(await tid(), getLinks, [args.filter ? String(args.filter) : null])));
@@ -636,7 +802,7 @@ export async function executeTool(
         return text(await runInTab(await tid(), getTables));
       case "browser_read_page": {
         const id = await tid();
-        const top = await runInTab(id, readPage);
+        const top = (await runInTab(id, readPage)).replace(/^URL: .*$/m, (line) => redactText(line));
         // Without the three header lines: frames with nothing to show are skipped.
         const frames = await framesOutput(id, excluded, readPage, [], (o) => o.split("\n").slice(3).join("\n"));
         return text(clip([top, ...frames].join("\n"), MAX_TREE));
@@ -657,6 +823,46 @@ export async function executeTool(
         const dataUrl = await captureTab(id);
         return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: dataUrl.split(",")[1] }] };
       }
+      case "browser_request":
+        return requestDetail(await tid(), Number(args.id), excluded);
+      case "browser_mock":
+        return mock(await tid(), args);
+      case "browser_accessibility":
+        return accessibilityTree(await tid());
+      case "browser_styles": {
+        const { frameId, local } = parseRef(args.ref);
+        const r = await runInTab(await tid(), stylesOf, [local], frameId);
+        return r.ok ? text(r.text) : { ok: false, error: r.text };
+      }
+      case "browser_storage":
+        return storage(await tid(), String(args.kind));
+      case "browser_upload": {
+        const { frameId, local } = parseRef(args.ref);
+        const r = await runInTab(await tid(), uploadFile, [local, String(args.name), String(args.content), String(args.mimeType ?? "text/plain")], frameId);
+        return r.ok ? text(r.text) : { ok: false, error: r.text };
+      }
+      case "browser_request_file": {
+        // Put there by the service worker after the user picked it: the model cannot pass one.
+        const file = args.file as { name: string; mimeType: string; data: string } | undefined;
+        if (!file) return { ok: false, error: "Nessun file scelto." };
+        const { frameId, local } = parseRef(args.ref);
+        const r = await runInTab(await tid(), uploadBytes, [local, file.name, file.mimeType, file.data], frameId);
+        return r.ok ? text(r.text) : { ok: false, error: r.text };
+      }
+      case "browser_downloads":
+        return text(await downloadsOf(await tid(), Math.min(Math.max(Number(args.wait ?? 0) || 0, 0), MAX_WAIT_SECONDS), excluded));
+      case "browser_visual_diff":
+        return visualDiff(await tid(), args, excluded);
+      case "browser_audit": {
+        const id = await tid();
+        if (args.full !== "true") return text(clip(redactText(await runInTab(id, auditPage))));
+        await chrome.scripting.executeScript({ target: { tabId: id }, files: ["axe.min.js"] });
+        return text(clip(redactText(await runInTab(id, runAxe as unknown as () => string))));
+      }
+      case "browser_performance":
+        return text(clip(redactText(await runInTab(await tid(), pagePerformance as unknown as () => string))));
+      case "browser_emulate":
+        return await emulate(await tid(), args);
       case "browser_evaluate":
         return await evaluate(await tid(), String(args.code));
       case "browser_set_viewport":
@@ -670,7 +876,7 @@ export async function executeTool(
         const id = await tid();
         await hold(id);
         return text(
-          redactText(tail(matching(networkLines(id), args.filter))) ||
+          redactText(tail(matching(networkLines(id, args.failed === "true"), args.filter))) ||
             "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.",
         );
       }
@@ -684,7 +890,7 @@ export async function executeTool(
         else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
         const t = await chrome.tabs.get(id);
-        return text(excluded(t.url) ? "Pagina caricata (sito escluso)." : `Pagina caricata: ${t.title} (${t.url})`);
+        return text(excluded(t.url) ? "Pagina caricata (sito escluso)." : redactText(`Pagina caricata: ${t.title} (${t.url})`));
       }
       case "browser_click": {
         const id = await tid();
@@ -747,7 +953,7 @@ export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint:
   if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
   await joinGroup(tab.id);
   // No time limit here: the user takes their time, and the script gives up by itself.
-  const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElement, args: [hint] });
+  const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElement, args: [hint, await accentColor()] });
   const element = res?.result as PickedElement | null | undefined;
   return element ? { selector: element.selector, text: redactText(element.text), html: redactText(element.html) } : undefined;
 }

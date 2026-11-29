@@ -9,6 +9,13 @@ const PAGE_TOOLS = new Set([
   "browser_find",
   "browser_console",
   "browser_network",
+  "browser_request",
+  "browser_downloads",
+  "browser_accessibility",
+  "browser_styles",
+  "browser_storage",
+  "browser_audit",
+  "browser_performance",
   "browser_evaluate",
   "browser_tabs_list",
 ]);

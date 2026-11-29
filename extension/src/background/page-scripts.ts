@@ -38,7 +38,8 @@ export function readPage(): string {
     );
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
-    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
+      if (n.closest("[hidden],[aria-hidden=true],cib-agent-overlay,cib-selection")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;
@@ -135,7 +136,7 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
   // innerText stops at shadow roots: add what each of them shows.
   const deepText = (from: HTMLElement): string => {
     const own = (el: Element) => (/^(STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName) ? "" : ((el as HTMLElement).innerText ?? el.textContent ?? ""));
-    const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot ? Array.from(h.shadowRoot.children, own) : []));
+    const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot && h.localName !== "cib-agent-overlay" ? Array.from(h.shadowRoot.children, own) : []));
     return [from.innerText || from.textContent || "", ...shadows].filter((t) => t.trim()).join("\n");
   };
   const MAX = 20000;
@@ -201,7 +202,7 @@ export function getTables(): string {
   const MAX = 20000;
   const cell = (c: Element) => (c.textContent ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|").slice(0, 200);
   const out: string[] = [];
-  const tables = (deepAll(document, "table") as HTMLTableElement[]).filter((t) => !t.closest("[hidden],[aria-hidden=true]"));
+  const tables = (deepAll(document, "table") as HTMLTableElement[]).filter((t) => !t.closest("[hidden],[aria-hidden=true],cib-agent-overlay,cib-selection"));
   tables.forEach((table, i) => {
     const rows = Array.from(table.rows).map((r) => Array.from(r.cells).map(cell));
     const width = Math.max(0, ...rows.map((r) => r.length));
@@ -273,7 +274,8 @@ export function findElements(query: string): string {
     );
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
-    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
+      if (n.closest("[hidden],[aria-hidden=true],cib-agent-overlay,cib-selection")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;
@@ -563,7 +565,8 @@ export function waitCheck(text: string | null, selector: string | null, state: s
   };
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
-    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host) if (n.closest("[hidden],[aria-hidden=true]")) return true;
+    for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
+      if (n.closest("[hidden],[aria-hidden=true],cib-agent-overlay,cib-selection")) return true;
     const cv = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
     if (typeof cv === "function") return !cv.call(el, { checkVisibilityCSS: true });
     if (getComputedStyle(el).visibility === "hidden") return true;

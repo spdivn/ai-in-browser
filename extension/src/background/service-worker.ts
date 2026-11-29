@@ -1,30 +1,54 @@
 import type { QuestionAnswer } from "../../../shared/questions";
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
-import { isHistoryStep, toolByName } from "../../../shared/tools";
-import type { ConfirmChoice, PanelToSw, Selection, SelectionMessage, StopMessage, SwToPanel } from "../messages";
+import { isHistoryStep, toolByName, type ToolKind } from "../../../shared/tools";
+import type { ConfirmChoice, PanelToSw, PickedFile, RecordedMessage, Selection, SelectionMessage, StepTarget, StopMessage, SwToPanel } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
-import { resolveLang, setLang, t } from "../i18n";
+import { resolveLang, setLang, t, type Key } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
+import { isRepeatable, locate, testFile, testLines } from "./recording";
+import { highlight, hintsOf, previewOf } from "./page-extras";
+import { markDownloadsStart } from "./downloads";
+import { bugReport } from "./bug-report";
+import { addLine, pageLoaded, recordingTab, startRecording, stopRecording } from "./user-recording";
 import { frameLocation } from "./frames";
+import { appendHistory } from "./history";
 import { joinGroup } from "./tab-group";
 import { lookUpTargets } from "./targets";
-import { armIdle, hideOverlay, showOverlay } from "./overlay";
+import { armIdle, hideOverlay, showOverlay, waitingOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
-import { DEFAULT_PERMISSIONS, addToAllowlist, decide, describeAction, hostOf, isExcluded, type PermissionState } from "./permissions";
+import {
+  DEFAULT_PERMISSIONS,
+  EXCLUDED_REASON,
+  PROTECTED_REASON,
+  addToAllowlist,
+  decide,
+  describeAction,
+  hostOf,
+  isBlockedUrl,
+  isExcluded,
+  type PermissionState,
+} from "./permissions";
 import { markUntrusted } from "./untrusted";
+import { redactText } from "./redact";
 import { executeTool, getPageContext, pickOnActiveTab, resolveTarget, selectedText, webUrl, type ToolTarget } from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
+/** Shorter than the 120 s a terminal call waits. */
+const FILE_TIMEOUT_MS = 100_000;
 const HISTORY_LIMIT = 2000;
 
 let hub: chrome.runtime.Port | undefined;
 let lastStatus: HubToExt | undefined;
 let lastModels: HubToExt | undefined;
+let lastEffort: HubToExt | undefined;
+let lastAgentMode: HubToExt | undefined;
+let lastUsage: HubToExt | undefined;
+let lastTokens: HubToExt | undefined;
 let lastCommands: HubToExt | undefined;
 let lastSession: Extract<HubToExt, { type: "session.info" }> | undefined;
 let hostVersion: string | undefined;
@@ -32,6 +56,10 @@ let hostMismatch: Extract<SwToPanel, { type: "host.mismatch" }> | undefined;
 let chatsChain: Promise<unknown> = Promise.resolve();
 let lastDisconnect = "Host non ancora connesso.";
 let history: SwToPanel[] = [];
+/** The browser steps of the current chat, as Playwright lines. Kept in memory only: they hold typed text. */
+let recorded: string[] = [];
+let recordedStart: string | undefined;
+const MAX_RECORDED = 500;
 let confirmSeq = 0;
 let permState: PermissionState = DEFAULT_PERMISSIONS;
 /** A panel prompt is being answered: only then can an approval last "for this answer". */
@@ -99,8 +127,7 @@ function broadcast(m: SwToPanel): void {
 }
 
 function record(m: SwToPanel): void {
-  history.push(m);
-  if (history.length > HISTORY_LIMIT) history.shift();
+  appendHistory(history, m, HISTORY_LIMIT);
   broadcast(m);
 }
 
@@ -122,6 +149,8 @@ function noteChat(prompt: string): void {
 }
 
 function updateBadge(): void {
+  // The count means "your turn": the same amber as the panel.
+  if (pending.size) chrome.action.setBadgeBackgroundColor?.({ color: "#b25c00" })?.catch(() => {});
   chrome.action.setBadgeText({ text: pending.size ? String(pending.size) : "" }).catch(() => {});
 }
 
@@ -141,6 +170,8 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
     pending.set(id, { message, resolve: finish });
     broadcast(message);
     updateBadge();
+    // The pill on the page must not keep naming the previous action while Copilot waits.
+    void waitingOverlay();
     if (panels.size === 0) {
       chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: t("notification") }).catch(() => {});
     }
@@ -153,19 +184,28 @@ function endAnswer(): void {
 }
 
 const STOPPED = "L'utente ha premuto Ferma sulla pagina.";
+const CANCELLED = "L'utente ha interrotto la risposta.";
 /** Calls from the terminal cannot be cancelled: they are refused for a while instead. */
 const STOP_MS = 10_000;
 let stoppedUntil = 0;
 /** Bumped by every stop: calls already waiting to run are dropped. */
 let stopCount = 0;
+let stopReason = STOPPED;
+
+/** Denies pending confirmations and drops the calls waiting to run: nothing asked before a stop may still happen. */
+function dropWaiting(reason: string): void {
+  stopCount++;
+  stopReason = reason;
+  turnHosts.clear();
+  for (const [id, entry] of [...pending]) if (id.startsWith("c")) entry.resolve("deny");
+}
 
 /** The "Stop" button of the in-page overlay. */
 function stopAll(): void {
-  stopCount++;
   stoppedUntil = Date.now() + STOP_MS;
-  turnHosts.clear();
+  dropWaiting(STOPPED);
   if (answering) hub?.postMessage({ type: "cancel" });
-  for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
+  for (const entry of [...pending.values()]) entry.resolve(null);
   void hideOverlay();
   record({ type: "notice", text: t("stopped") });
 }
@@ -188,17 +228,30 @@ async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
   return !frame || hostOf(tab.url) !== hostOf(target.pageUrl) || hostOf(frame) !== hostOf(target.url);
 }
 
+/** Why the tab, as it is now, must not be touched: excluded sites for every call, protected pages for reads. */
+async function offLimits(kind: ToolKind, tabId: number | undefined): Promise<string | undefined> {
+  if (tabId === undefined) return undefined;
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  for (const url of [tab?.url, tab?.pendingUrl]) {
+    if (isExcluded(permState, url)) return EXCLUDED_REASON;
+    if (kind === "read" && isBlockedUrl(url)) return PROTECTED_REASON;
+  }
+  return undefined;
+}
+
 let logChain: Promise<unknown> = Promise.resolve();
 
 /** What a step did, for the chat: never the typed text. */
 function stepText(name: string, args: Record<string, unknown>, element: string | undefined, url: string | undefined): string {
-  const label = overlayView(name, args)?.label ?? name.replace(/^browser_/, "").replaceAll("_", " ");
+  // Tools without an overlay (tabs, screenshots) have their own wording.
+  const label = overlayView(name, args)?.label ?? t(`step.${name}` as Key);
   return [label, element ? `«${element}»` : "", hostOf(url) ? `· ${hostOf(url)}` : ""].filter(Boolean).join(" ");
 }
 
 /** Shows a tool step in the panels and, once finished, appends it to the activity log (without arguments: they may be private). */
-function activity(name: string, status: "running" | ActivityEntry["status"], detail?: string, url?: string, step?: string): void {
-  record({ type: "tool.activity", name, status, detail, ...(status === "running" ? {} : { step: step ?? stepText(name, {}, undefined, url) }) });
+function activity(name: string, status: "running" | ActivityEntry["status"], detail?: string, url?: string, step?: string, target?: StepTarget): void {
+  const done = status === "running" ? {} : { step: step ?? stepText(name, {}, undefined, url), ...(target ? { target } : {}) };
+  record({ type: "tool.activity", name, status, detail, ...done });
   if (status === "running") return;
   const host = hostOf(url);
   const entry: ActivityEntry = { at: Date.now(), name, status, ...(host ? { host } : {}), ...(detail ? { detail: detail.slice(0, 300) } : {}) };
@@ -236,7 +289,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   const url = target.url;
   await permReady;
   // Inside an iframe the page around it must be allowed too.
-  const onPage = target.frameId ? decide(permState, "read", target.pageUrl) : undefined;
+  // An excluded page cannot be navigated away from either: that is acting on it.
+  const onPage = target.frameId
+    ? decide(permState, "read", target.pageUrl)
+    : isExcluded(permState, target.pageUrl)
+      ? ({ decision: "deny", reason: EXCLUDED_REASON } as const)
+      : undefined;
   const d = onPage?.decision === "deny" ? onPage : decide(permState, spec.kind, url, name);
   if (d.decision === "deny") {
     activity(name, "denied", d.reason, url);
@@ -246,14 +304,53 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   const host = hostOf(url);
   // Scripts are confirmed one by one: the user must read each of them.
   const grantable = name !== "browser_evaluate" && !!host;
-  if (d.decision === "ask" && !(grantable && turnHosts.has(host))) {
+  // Choosing the file is the confirmation, in every mode: no setting lets Copilot take one by itself.
+  const needsFile = name === "browser_request_file";
+  if (needsFile) {
+    const id = `c${++confirmSeq}`;
+    const targets = await lookUpTargets(target.tabId, args, true);
+    const answer = await ask<PickedFile | "deny" | null>(
+      id,
+      { type: "file.request", id, description: describeAction(name, targets.args, url) },
+      FILE_TIMEOUT_MS,
+      null,
+    );
+    await targets.clear();
+    if (!answer || answer === "deny" || stopCount !== stopsBefore) {
+      activity(name, "denied", "Nessun file scelto", url);
+      return { ok: false, error: "L'utente non ha scelto alcun file." };
+    }
+    args = { ...args, file: answer };
+    confirmed = true;
+  }
+  if (!needsFile && d.decision === "ask" && !(grantable && turnHosts.has(host))) {
     const id = `c${++confirmSeq}`;
     const canAllowTurn = grantable && answering;
     // The user sees on the page what they are approving, named as the page names it.
     const targets = await lookUpTargets(target.tabId, args, true);
+    if (stopCount !== stopsBefore) {
+      await targets.clear();
+      activity(name, "denied", stopReason, url);
+      return { ok: false, error: stopReason };
+    }
+    const first = Array.isArray(args.fields) ? (args.fields[0] as { ref?: unknown } | undefined)?.ref : undefined;
+    const preview = await previewOf(target.tabId, args.ref ?? first);
+    if (stopCount !== stopsBefore) {
+      await targets.clear();
+      activity(name, "denied", stopReason, url);
+      return { ok: false, error: stopReason };
+    }
     const choice = await ask<ConfirmChoice>(
       id,
-      { type: "confirm", id, description: describeAction(name, targets.args, url), canAlwaysAllow: d.canAlwaysAllow, canAllowTurn },
+      {
+        type: "confirm",
+        id,
+        description: describeAction(name, targets.args, url),
+        canAlwaysAllow: d.canAlwaysAllow,
+        canAllowTurn,
+        ...(preview ? { preview } : {}),
+        expiresAt: Date.now() + CONFIRM_TIMEOUT_MS,
+      },
       CONFIRM_TIMEOUT_MS,
       "deny",
     );
@@ -271,8 +368,14 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
   }
   return serialized(async () => {
     if (stopCount !== stopsBefore) {
-      activity(name, "denied", STOPPED, url);
-      return { ok: false, error: STOPPED };
+      activity(name, "denied", stopReason, url);
+      return { ok: false, error: stopReason };
+    }
+    // The tab may have moved while this call waited: reads are not re-checked below.
+    const refused = await offLimits(spec.kind, target.tabId);
+    if (refused) {
+      activity(name, "denied", refused, url);
+      return { ok: false, error: refused };
     }
     // Re-check every action: an earlier queued call may have navigated the tab off the approved host.
     if (spec.kind !== "read" && (await pageChanged(name, target))) {
@@ -286,27 +389,69 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     // The tab Copilot is about to use (a new one joins when it is created).
     if (name !== "browser_tab_close") await joinGroup(target.tabId);
     const view = overlayView(name, args);
+    const located = isRepeatable(name) ? await locate(target.tabId, args) : undefined;
     // Looked up before acting: a click may remove the element.
     const { name: element } = await lookUpTargets(target.tabId, args, false);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
     armIdle();
-    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url, stepText(name, args, element, url));
+    if (located && result.ok && recorded.length < MAX_RECORDED) {
+      if (recorded.length === 0) recordedStart = name === "browser_navigate" || name === "browser_tab_new" ? undefined : url;
+      recorded.push(...testLines(name, args, located));
+    }
+    const ref = typeof args.ref === "string" ? args.ref : undefined;
+    const shown = ref && target.tabId !== undefined ? { tabId: target.tabId, ref } : undefined;
+    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url, stepText(name, args, element, url), shown);
     return result;
   });
 }
 
-async function onHubMessage(msg: HubToExt): Promise<void> {
+/** Reads the active tab for a bug report the user asked for: same exclusions and redaction as the tools. */
+async function collectBug(): Promise<string> {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error("Nessuna tab attiva.");
+  if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
+  if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
+  const id = tab.id;
+  const excluded = (u?: string) => isExcluded(permState, u);
+  const lines = async (name: string, empty: RegExp): Promise<string[]> => {
+    const r = await executeTool(name, {}, id, excluded);
+    const first = r.ok && r.content[0]?.type === "text" ? r.content[0].text : "";
+    return first && !empty.test(first) ? first.split("\n") : [];
+  };
+  const shot = await executeTool("browser_screenshot", {}, id, excluded);
+  const image = shot.ok ? shot.content.find((c) => c.type === "image") : undefined;
+  const report = bugReport({
+    url: redactText(tab.url ?? ""),
+    title: redactText(tab.title ?? ""),
+    at: new Date(),
+    userAgent: navigator.userAgent,
+    ...(tab.width ? { viewport: `${tab.width}×${tab.height}` } : {}),
+    console: await lines("browser_console", /^Nessun messaggio/),
+    network: await lines("browser_network", /^Nessuna richiesta/),
+    steps: recorded.length ? testFile(recorded, recordedStart) : "",
+    ...(image?.type === "image" ? { screenshot: `data:${image.mimeType};base64,${image.data}` } : {}),
+  });
+  // Nothing else holds the debugger when no answer is running.
+  if (!answering) await releaseAll();
+  return report;
+}
+
+async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<void> {
+  // A restarted hub numbers its calls and requests from scratch: a late reply would answer the wrong one.
+  const reply = (m: object) => {
+    if (hub === from) from.postMessage(m);
+  };
   switch (msg.type) {
     case "tool.call": {
       const result = await handleToolCall(msg.name, msg.args);
-      hub?.postMessage({ type: "tool.result", callId: msg.callId, result });
+      reply({ type: "tool.result", callId: msg.callId, result });
       break;
     }
     case "permission.request": {
       const id = `p${msg.requestId}`;
       const optionId = await ask<string | null>(id, { type: "permission", id, requestId: msg.requestId, title: msg.title, options: msg.options }, 0, null);
-      hub?.postMessage({ type: "permission.reply", requestId: msg.requestId, optionId });
+      reply({ type: "permission.reply", requestId: msg.requestId, optionId });
       break;
     }
     case "permission.cancelled":
@@ -316,7 +461,7 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
     case "question.request": {
       const id = `q${msg.requestId}`;
       const answer = await ask<QuestionAnswer | null>(id, { type: "question", id, requestId: msg.requestId, question: msg.question }, 0, null);
-      hub?.postMessage({ type: "question.reply", requestId: msg.requestId, answer: answer ?? { action: "cancel" } });
+      reply({ type: "question.reply", requestId: msg.requestId, answer: answer ?? { action: "cancel" } });
       break;
     }
     case "question.cancelled":
@@ -342,6 +487,26 @@ async function onHubMessage(msg: HubToExt): Promise<void> {
       break;
     case "models":
       lastModels = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    case "effort":
+      lastEffort = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    case "agentMode":
+      lastAgentMode = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    case "tokens":
+      lastTokens = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    case "usage":
+      lastUsage = msg;
+      broadcast({ type: "hub", msg });
+      break;
+    case "agents":
+    case "sessions":
       broadcast({ type: "hub", msg });
       break;
     case "prompt.done":
@@ -382,14 +547,20 @@ function connectHub(): void {
   const port = chrome.runtime.connectNative(HOST_NAME);
   hub = port;
   hubBackoff.connected(Date.now());
-  port.onMessage.addListener((msg: HubToExt) => void onHubMessage(msg));
+  port.onMessage.addListener((msg: HubToExt) => void onHubMessage(msg, port));
   port.onDisconnect.addListener(() => {
     lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
     hub = undefined;
+    // Queued calls belong to an answer that is gone.
+    dropWaiting(CANCELLED);
     endAnswer();
     iconAnimator.stop();
     lastStatus = undefined;
     lastModels = undefined;
+    lastEffort = undefined;
+    lastAgentMode = undefined;
+    lastUsage = undefined;
+    lastTokens = undefined;
     lastCommands = undefined;
     lastSession = undefined;
     hostVersion = undefined;
@@ -397,7 +568,7 @@ function connectHub(): void {
     void hideOverlay();
     void serialized(releaseAll);
     // Nobody can receive the answers any more: deny pending confirmations, drop permission cards.
-    for (const [id, entry] of [...pending]) entry.resolve(id.startsWith("c") ? "deny" : null);
+    for (const entry of [...pending.values()]) entry.resolve(null);
     // Keep trying, also with no panel open: terminal tools need the hub too.
     hubBackoff.disconnected(Date.now());
     const retryMs = hubBackoff.next();
@@ -422,6 +593,11 @@ chrome.runtime.onConnect.addListener((port) => {
   if (lastSession) port.postMessage({ type: "hub", msg: lastSession } satisfies SwToPanel);
   if (lastStatus) port.postMessage({ type: "hub", msg: lastStatus } satisfies SwToPanel);
   if (lastModels) port.postMessage({ type: "hub", msg: lastModels } satisfies SwToPanel);
+  if (lastEffort) port.postMessage({ type: "hub", msg: lastEffort } satisfies SwToPanel);
+  if (lastUsage) port.postMessage({ type: "hub", msg: lastUsage } satisfies SwToPanel);
+  if (lastTokens) port.postMessage({ type: "hub", msg: lastTokens } satisfies SwToPanel);
+  if (recordingTab() !== undefined) port.postMessage({ type: "record.state", on: true } satisfies SwToPanel);
+  if (lastAgentMode) port.postMessage({ type: "hub", msg: lastAgentMode } satisfies SwToPanel);
   if (lastCommands) port.postMessage({ type: "hub", msg: lastCommands } satisfies SwToPanel);
   for (const m of history) port.postMessage(m);
   for (const e of pending.values()) port.postMessage(e.message);
@@ -444,9 +620,24 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         // another panel already started a session: ignore the duplicate.
         if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
         history = [];
+        recorded = [];
+        lastUsage = undefined;
+        lastTokens = undefined;
+        markDownloadsStart();
+        lastEffort = undefined;
+        lastAgentMode = undefined;
+        // The hub reports nothing for the answer a new session replaces: wind it up here.
+        if (answering) {
+          dropWaiting(CANCELLED);
+          void serialized(releaseAll);
+        }
         endAnswer();
       }
-      if (m.msg.type === "cancel") turnHosts.clear();
+      if (m.msg.type === "cancel") {
+        // Without a panel answer the waiting cards are the terminal's: Stop is not about them.
+        if (answering) dropWaiting(CANCELLED);
+        else turnHosts.clear();
+      }
       if (m.msg.type === "prompt") {
         stoppedUntil = 0;
         answering = true;
@@ -467,6 +658,45 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       break;
     case "question.reply":
       pending.get(m.id)?.resolve(m.answer);
+      break;
+    case "highlight":
+    case "page.hints":
+      try {
+        await permReady;
+        const tab = m.type === "highlight" ? await chrome.tabs.get(m.target.tabId) : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+        if (!tab?.id || isExcluded(permState, tab.url) || isBlockedUrl(tab.url)) break;
+        if (m.type === "highlight") await highlight(tab.id, m.target.ref);
+        else port.postMessage({ type: "page.hints.result", ...(await hintsOf(tab.id)) } satisfies SwToPanel);
+      } catch {
+        // The tab is gone or cannot be scripted: nothing to show.
+      }
+      break;
+    case "file.reply":
+      pending.get(m.id)?.resolve(m.file);
+      break;
+    case "record.user":
+      try {
+        await permReady;
+        if (m.on) {
+          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          if (!tab?.id || isExcluded(permState, tab.url) || isBlockedUrl(tab.url)) throw new Error(EXCLUDED_REASON);
+          await startRecording(tab.id, tab.url);
+        } else port.postMessage({ type: "recording", code: await stopRecording() } satisfies SwToPanel);
+      } catch (e) {
+        port.postMessage({ type: "notice", text: errorText(e) } satisfies SwToPanel);
+      }
+      broadcast({ type: "record.state", on: recordingTab() !== undefined });
+      break;
+    case "bug.report":
+      try {
+        await permReady;
+        port.postMessage({ type: "bug.report.result", markdown: await serialized(collectBug) } satisfies SwToPanel);
+      } catch (e) {
+        port.postMessage({ type: "bug.report.result", error: errorText(e) } satisfies SwToPanel);
+      }
+      break;
+    case "recording.export":
+      port.postMessage({ type: "recording", code: recorded.length ? testFile(recorded, recordedStart) : "" } satisfies SwToPanel);
       break;
     case "hub.retry":
       connectHubNow();
@@ -563,14 +793,19 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // The button next to selected text. Only our content script can send this (web pages cannot).
 // Also the overlay's Stop button.
-chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage, sender) => {
+chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage | RecordedMessage, sender) => {
   if (sender.id !== chrome.runtime.id || !sender.tab) return;
   if (m?.type === "stop") return void stopAll();
+  if (m?.type === "recorded") return addLine(sender.tab.id, String(m.line));
   if (m?.type !== "selection" || !m.text) return;
   openPanel(sender.tab);
   void permReady.then(() => toPanel(selectionMessage(m.action, selectionOf(String(m.text), sender.tab, sender.url))));
 });
 
+// The recording script does not survive a page load: put it back.
+chrome.tabs?.onUpdated?.addListener((tabId, change, tab) => {
+  if (change.status === "complete" && tabId === recordingTab()) void pageLoaded(tabId, tab.url, (url) => isExcluded(permState, url) || isBlockedUrl(url));
+});
 // Alt+Shift+S: the same, from the keyboard.
 chrome.commands?.onCommand.addListener((command, tab) => {
   if (command !== "add-selection" || tab?.id === undefined) return;

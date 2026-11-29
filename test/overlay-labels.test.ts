@@ -1,3 +1,5 @@
+import { TOOLS } from "../shared/tools";
+import { t, type Key } from "../extension/src/i18n";
 import { describe, expect, it } from "vitest";
 import { overlayView } from "../extension/src/background/overlay-labels";
 
@@ -30,5 +32,11 @@ describe("overlayView", () => {
     for (const n of ["browser_tabs_list", "browser_tab_select", "browser_tab_new", "browser_tab_close", "browser_screenshot"]) {
       expect(overlayView(n, {})).toBeNull();
     }
+  });
+});
+
+describe("step wording", () => {
+  it("exists for every tool without an overlay, so no raw tool name reaches the chat", () => {
+    for (const { name } of TOOLS) if (!overlayView(name, {})) expect(t(`step.${name}` as Key), name).toBeTruthy();
   });
 });

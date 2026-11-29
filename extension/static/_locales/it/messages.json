@@ -1,0 +1,11 @@
+{
+  "description": {
+    "message": "GitHub Copilot CLI nel side panel, con lettura e controllo delle pagine."
+  },
+  "openPanel": {
+    "message": "Apri Copilot in Browser"
+  },
+  "addSelection": {
+    "message": "Aggiungi il testo selezionato al prompt"
+  }
+}

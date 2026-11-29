@@ -107,7 +107,7 @@ body.settings-page {
 .settings-page :is(button[type="submit"], #import-confirm) {
   border: 0;
   border-radius: 10px;
-  background: var(--grad);
+  background: var(--user-bg);
   color: var(--user-fg);
   font-weight: 600;
 }
@@ -146,4 +146,43 @@ body.settings-page {
   background: var(--brand-1);
   color: var(--user-fg);
   box-shadow: none;
+}
+
+@media (max-width: 420px) {
+  .settings-page .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  #settings-root .tabs button {
+    flex: 1 0 auto;
+    padding: 7px 2px;
+    font-size: 11px;
+  }
+}
+#settings-root .activity-empty {
+  margin: 12px 0 0;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  text-align: center;
+}
+#settings-root .activity-empty[hidden] {
+  display: none;
+}
+
+.swatches.detailed label {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 64px;
+}
+.swatches.detailed i {
+  display: block;
+  width: 44px;
+  height: 14px;
+  border-radius: 8px 8px 2px 8px;
+}
+.swatches.detailed small {
+  font-size: 11px;
+  color: var(--muted);
 }

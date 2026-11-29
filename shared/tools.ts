@@ -30,6 +30,12 @@ export const MODIFIERS = ["Alt", "Control", "Meta", "Shift"];
 
 const filter: ParamSpec = { type: "string", description: "Keep only the lines containing this text (case-insensitive)", optional: true };
 
+export const COLOR_SCHEMES = ["light", "dark"];
+export const REDUCED_MOTION = ["reduce", "no-preference"];
+export const MEDIA_TYPES = ["screen", "print"];
+export const NETWORK_PROFILES = ["offline", "slow-3g", "fast-3g"];
+export const MAX_CPU_THROTTLE = 20;
+
 export const MAX_FORM_FIELDS = 20;
 export const MAX_WAIT_SECONDS = 30;
 
@@ -86,8 +92,95 @@ export const TOOLS: ToolSpec[] = [
     name: "browser_network",
     kind: "read",
     description:
-      "Network requests of the target tab (method, status, type, URL). Recording starts with the first browser_console, browser_network or browser_set_viewport call: reload the page afterwards to see its load requests.",
-    params: { filter },
+      "Network requests of the target tab (#number, method, status, type, URL); failed 'true' lists only errors. Use the number with browser_request for headers and body. The log survives reloads and navigations within the same origin. Recording starts with the first browser_console, browser_network or browser_set_viewport call: reload the page afterwards to see its load requests.",
+    params: { filter, failed: { type: "string", description: "'true' keeps only failed requests", enum: ["true", "false"], optional: true } },
+  },
+  {
+    name: "browser_request",
+    kind: "action",
+    description: "Details of one request listed by browser_network: request and response headers, sent body, response body and timing. Secrets are redacted.",
+    params: { id: { type: "number", description: "The #number from browser_network" } },
+  },
+  {
+    name: "browser_mock",
+    kind: "action",
+    description:
+      "Answer or block the target tab's requests that match a URL pattern, to test error and edge cases. Adds a rule (same pattern replaces it); omit pattern to remove them all. Lasts until the end of the answer.",
+    params: {
+      pattern: { type: "string", description: "URL, with * as wildcard, e.g. */api/users*", optional: true },
+      status: { type: "number", description: "Response status (default 200)", optional: true },
+      body: { type: "string", description: "Response body", optional: true },
+      contentType: { type: "string", description: "Default application/json", optional: true },
+      block: { type: "string", description: "'true' makes the request fail", enum: ["true", "false"], optional: true },
+    },
+  },
+  {
+    name: "browser_accessibility",
+    kind: "read",
+    description: "The accessibility tree Chrome gives to screen readers for the target tab: roles, names and states.",
+    params: {},
+  },
+  {
+    name: "browser_styles",
+    kind: "read",
+    description: "Box model and computed styles of an element.",
+    params: { ref },
+  },
+  {
+    name: "browser_storage",
+    kind: "action",
+    description: "List the target tab's localStorage, sessionStorage or cookies. Secret values and all cookie values are hidden.",
+    params: { kind: { type: "string", description: "local, session or cookies", enum: ["local", "session", "cookies"] } },
+  },
+  {
+    name: "browser_upload",
+    kind: "action",
+    description: "Put a file you write (name and text content) into a file input, to test uploads. It cannot read files from the user's computer.",
+    params: {
+      ref,
+      name: { type: "string", description: "File name, e.g. data.csv" },
+      content: { type: "string", description: "Text content of the file" },
+      mimeType: { type: "string", description: "Default text/plain", optional: true },
+    },
+  },
+  {
+    name: "browser_request_file",
+    kind: "action",
+    description:
+      "Ask the user to choose a file from their computer and put it into a file input. You never see its path or content. Needs the side panel open.",
+    params: { ref },
+  },
+  {
+    name: "browser_downloads",
+    kind: "read",
+    description:
+      "Downloads that the target tab's site started during this chat: file name, state, size, type and URL. wait: seconds to wait for one to finish (max 30). The content cannot be read.",
+    params: { wait: { type: "number", description: "Seconds, default 0", optional: true } },
+  },
+  {
+    name: "browser_visual_diff",
+    kind: "read",
+    description:
+      "Visual regression of the target tab's visible area (or an element with ref): action 'save' stores a baseline under a name, 'compare' returns the percentage of changed pixels and an image with the differences in red. Baselines persist, per site.",
+    params: {
+      action: { type: "string", description: "save or compare", enum: ["save", "compare"] },
+      name: { type: "string", description: "Baseline name, e.g. home-desktop" },
+      ref: { ...ref, optional: true },
+    },
+  },
+  {
+    name: "browser_audit",
+    kind: "read",
+    description:
+      "Check the target tab for common accessibility and markup defects: missing alt, labels and accessible names, broken images, duplicate ids, heading order, missing lang/title/viewport. Each finding has a CSS selector for browser_find. Includes text contrast over solid backgrounds. full 'true' runs the axe-core engine instead: many more WCAG rules, with impact and a help link. Top page only; keyboard use is not checked.",
+    params: { full: { type: "string", description: "'true' for the axe-core audit", enum: ["true", "false"], optional: true } },
+  },
+  {
+    name: "browser_performance",
+    kind: "read",
+    description:
+      "Performance of the current page load: TTFB, DOMContentLoaded, load, FCP, LCP, CLS, long tasks, DOM size, transferred bytes and the slowest and heaviest resources. Reload first (browser_navigate 'reload') for fresh figures.",
+    params: {},
   },
   {
     name: "browser_evaluate",
@@ -104,6 +197,19 @@ export const TOOLS: ToolSpec[] = [
     params: {
       width: { type: "number", description: "Viewport width", optional: true },
       height: { type: "number", description: "Viewport height (default 900)", optional: true },
+    },
+  },
+  {
+    name: "browser_emulate",
+    kind: "action",
+    description:
+      "Emulate conditions on the target tab to test it: color scheme, reduced motion, print media, a slow or offline network, a slower CPU. Each call replaces the previous emulation; omit every parameter to reset. Lasts until the end of the answer.",
+    params: {
+      colorScheme: { type: "string", description: "prefers-color-scheme", enum: COLOR_SCHEMES, optional: true },
+      reducedMotion: { type: "string", description: "prefers-reduced-motion", enum: REDUCED_MOTION, optional: true },
+      media: { type: "string", description: "CSS media type", enum: MEDIA_TYPES, optional: true },
+      network: { type: "string", description: "Network conditions", enum: NETWORK_PROFILES, optional: true },
+      cpuThrottle: { type: "number", description: `CPU slowdown factor, 1 to ${MAX_CPU_THROTTLE} (4 is a mid-range phone)`, optional: true },
     },
   },
   {

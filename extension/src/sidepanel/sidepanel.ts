@@ -1,6 +1,6 @@
-import type { CopilotState, HubToExt, ImageData, ModelInfo, PromptBlock } from "../../../shared/protocol";
+import type { AgentMode, CopilotSession, CopilotState, HubToExt, ImageData, ModelInfo, PromptBlock } from "../../../shared/protocol";
 import { DEFAULT_PERMISSIONS, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
-import type { ConfirmChoice, PageContext, PanelToSw, Selection, SwToPanel } from "../messages";
+import type { ConfirmChoice, PageContext, PanelToSw, PickedFile, Selection, StepTarget, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
 import { mentionAt, pushHistory, quote } from "./composer";
 import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
@@ -16,6 +16,10 @@ import { download, fileName } from "./download";
 import { transcript } from "./transcript";
 import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
+import { fieldError, undoToast } from "./feedback";
+import { icon, toolIcon } from "./icons";
+import { casePrompt, suiteReport, verdictOf, type QaResult, type QaSuite } from "./qa-suite";
+import { profileValues, type Profile } from "./profiles";
 import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, applyTheme, type Scheme, type ThemeSettings } from "./theme";
@@ -40,6 +44,10 @@ reducedMotion.addEventListener("change", () => post({ type: "motion", reduce: re
 const thinkingTextEl = $("thinking-text");
 const debugEl = $<HTMLInputElement>("debug");
 const modelEl = $<HTMLSelectElement>("model");
+const effortEl = $<HTMLSelectElement>("effort");
+const agentModeEl = $<HTMLSelectElement>("agent-mode");
+const browserOnlyEl = $<HTMLInputElement>("browser-only");
+const sessionsEl = $<HTMLDetailsElement>("sessions");
 const historyEl = $("history");
 const chatListEl = $("chat-list");
 const chatSearchEl = $<HTMLInputElement>("chat-search");
@@ -91,6 +99,14 @@ const TOOL_STATUS: Record<string, Key> = {
 function setMode(mode: Mode): void {
   for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
   $("all-warning").hidden = mode !== "all";
+  document.body.dataset.mode = mode;
+  renderModeNote();
+}
+
+/** One sentence under the composer border color: what the current mode lets Copilot do. */
+function renderModeNote(): void {
+  const mode = document.body.dataset.mode as Mode | undefined;
+  if (mode) $("mode-note").title = $("mode-note").textContent = t(`mode.${mode}.title`);
 }
 
 const RECONNECT_MIN_MS = 500;
@@ -126,6 +142,7 @@ let submitting = false;
 let perm: PermissionState = DEFAULT_PERMISSIONS;
 let pageContextResolver: ((r: { context?: PageContext; error?: string }) => void) | null = null;
 const toolEls = new Map<string, HTMLElement>();
+const runningPills = new Map<string, HTMLElement>();
 const cards = new Map<string, HTMLElement>();
 
 /** Sent prompts recalled with ↑/↓; `recall` is -1 while editing the draft. */
@@ -170,9 +187,26 @@ function isOverlayOpen(): boolean {
   }
 }
 
-function scrollToEnd(): void {
-  chatEl.scrollTop = chatEl.scrollHeight;
+const toEndEl = $<HTMLButtonElement>("to-end");
+/** The chat follows new content only while the user is at the bottom. */
+let stick = true;
+let lastScrollTop = 0;
+
+function scrollToEnd(force = false): void {
+  if (force) stick = true;
+  toEndEl.hidden = stick;
+  if (stick) chatEl.scrollTop = chatEl.scrollHeight;
 }
+
+chatEl.addEventListener("scroll", () => {
+  const top = chatEl.scrollTop;
+  if (chatEl.scrollHeight - top - chatEl.clientHeight < 40) stick = true;
+  // Only the user scrolls upwards: our own smooth scroll goes down.
+  else if (top < lastScrollTop) stick = false;
+  lastScrollTop = top;
+  if (stick) toEndEl.hidden = true;
+});
+toEndEl.onclick = () => scrollToEnd(true);
 
 function add(cls: string, text = ""): HTMLElement {
   const el = document.createElement("div");
@@ -268,7 +302,7 @@ function refreshComposer(): void {
   stopEl.hidden = !busy;
   sendEl.hidden = busy;
   for (const c of document.querySelectorAll<HTMLButtonElement>(".chip")) c.disabled = sendEl.disabled;
-  thinkingEl.hidden = !busy || agentEl !== null;
+  thinkingEl.hidden = !busy || agentEl !== null || cards.size > 0;
   if (!thinkingEl.hidden) scrollToEnd();
 }
 
@@ -286,11 +320,12 @@ function pill(el: HTMLElement, label: string, status?: string): void {
   el.replaceChildren(dot, text);
 }
 
-const STEP_ICON: Record<string, string> = { done: "✔", denied: "⛔", error: "✖" };
+const STEP_ICON: Record<string, string> = { running: "▶", done: "✔", denied: "⛔", error: "✖" };
 /** The collapsible list of what Copilot did in the browser during the current answer. */
 let stepsEl: HTMLDetailsElement | undefined;
 
-function addStep(status: string, text: string, detail: string | undefined): void {
+/** The step being done now is shown at once, and replaced by its outcome. */
+function addStep(name: string, status: string, text: string, detail: string | undefined, target?: StepTarget): void {
   if (!stepsEl?.isConnected) {
     stepsEl = document.createElement("details");
     stepsEl.className = "steps";
@@ -300,9 +335,21 @@ function addStep(status: string, text: string, detail: string | undefined): void
   }
   const li = document.createElement("li");
   li.dataset.status = status;
-  li.textContent = `${STEP_ICON[status] ?? ""} ${text}`;
+  li.dataset.name = name;
+  const row = document.createElement(target ? "button" : "span");
+  row.className = "step-row";
+  row.append(icon(toolIcon(name)), `${STEP_ICON[status] ?? ""} ${text}`);
+  if (target) {
+    const button = row as HTMLButtonElement;
+    button.type = "button";
+    button.title = t("step.show");
+    button.onclick = () => void post({ type: "highlight", target });
+  }
+  li.append(row);
   if (detail) li.title = detail;
-  stepsEl.querySelector("ol")!.append(li);
+  const running = stepsEl.querySelector(`li[data-status="running"][data-name="${CSS.escape(name)}"]`);
+  if (running && status !== "running") running.replaceWith(li);
+  else stepsEl.querySelector("ol")!.append(li);
   renderStepsSummary(stepsEl);
   scrollToEnd();
 }
@@ -311,6 +358,14 @@ function renderStepsSummary(el: HTMLDetailsElement): void {
   const items = el.querySelectorAll("li");
   const last = items[items.length - 1]?.textContent ?? "";
   el.querySelector("summary")!.textContent = t("steps", { n: items.length, last });
+}
+
+/** A step cut short (stop, crash) never gets an outcome: drop its row. */
+function dropRunningSteps(): void {
+  for (const li of stepsEl?.querySelectorAll('li[data-status="running"]') ?? []) li.remove();
+  if (!stepsEl) return;
+  if (stepsEl.querySelector("li")) renderStepsSummary(stepsEl);
+  else stepsEl.remove();
 }
 
 function setDebug(on: boolean): void {
@@ -364,9 +419,22 @@ function onTitle(title: string): void {
   post({ type: "chat.title", title });
 }
 
+/** What the header would say if nothing was waiting for the user. */
+let statusNow: [string, string] = ["", ""];
+
 function setStatus(text: string, cls: string): void {
-  statusEl.textContent = text;
-  statusEl.className = `status ${cls}`;
+  statusNow = [text, cls];
+  const waiting = cards.size > 0 && cls !== "error" && cls !== "exited";
+  statusEl.textContent = waiting ? t("status.waiting") : text;
+  statusEl.className = `status ${waiting ? "waiting" : cls}`;
+}
+
+/** Header, robot and thinking line follow the cards: with one open it is the user's turn. */
+function refreshWaiting(): void {
+  if (cards.size > 0) setBot("asking");
+  else if (botState() === "asking") setBot(busy ? "thinking" : "idle");
+  setStatus(...statusNow);
+  refreshComposer();
 }
 
 function renderCopilotStatus(): void {
@@ -384,6 +452,10 @@ function applyLang(lang: Lang): void {
   if (!busy) thinkingTextEl.textContent = t("thinking");
   renderSwatches(themesEl);
   setTheme(theme);
+  void renderContext();
+  renderModeNote();
+  renderSuites();
+  setStatus(...statusNow);
   renderChats();
   renderMentions();
   renderCopilotStatus();
@@ -412,7 +484,14 @@ function showBanner(text: string | null, retry = false): void {
 function clearTranscript(): void {
   messagesEl.replaceChildren();
   chatEl.classList.remove("has-messages");
+  // A new session ends the suite that was running in the old one.
+  running = undefined;
   toolEls.clear();
+  runningPills.clear();
+  stepsEl = undefined;
+  $("announce").textContent = "";
+  stick = true;
+  toEndEl.hidden = true;
   lastBlocks = undefined;
   sentInstructions = new Set();
   endAgent();
@@ -611,6 +690,8 @@ function renderSlash(reset = true): void {
     );
   }
   const open = menu.length > 0;
+  const tabList = menu.some((e) => e.kind === "tab") || menu[0]?.name === t("menu.noTabs");
+  slashListEl.setAttribute("aria-label", t(tabList ? "menu.tabs" : "menu.aria"));
   slashListEl.hidden = !open;
   inputEl.setAttribute("aria-expanded", String(open));
   if (open) inputEl.setAttribute("aria-activedescendant", `cmd-${menuIndex}`);
@@ -722,6 +803,7 @@ async function renderTabMenu(): Promise<void> {
     tabs.filter((tab) => !isExcluded(perm, tab.url)),
     at.query,
   );
+  if (menu.length === 0) menu = [{ kind: "hint", name: t("menu.noTabs"), detail: "" }];
   menuIndex = 0;
   renderSlash(false);
 }
@@ -836,7 +918,7 @@ function renderWelcomePrompts(): void {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "chip";
-      chip.textContent = `⭐ /${p.name}`;
+      chip.append(icon("star"), `/${p.name}`);
       chip.title = p.text;
       chip.disabled = sendEl.disabled;
       chip.onclick = () => {
@@ -852,10 +934,21 @@ function renderWelcomePrompts(): void {
 async function startSession(resumeId?: string, auto = false): Promise<void> {
   recovering = auto;
   await settingsReady;
-  const { model } = await chrome.storage.local.get("model").catch(() => ({}) as { model?: unknown });
+  const { browserOnly } = await chrome.storage.local.get("browserOnly").catch(() => ({}) as { browserOnly?: unknown });
+  const { contextTier, agent } = await chrome.storage.local.get(["contextTier", "agent"]).catch(() => ({}) as { contextTier?: unknown; agent?: unknown });
+  const { model, effort } = await chrome.storage.local.get(["model", "effort"]).catch(() => ({}) as { model?: unknown; effort?: unknown });
   post({
     type: "hub",
-    msg: { type: "session.start", cwd, ...(typeof model === "string" && model ? { model } : {}), ...(resumeId ? { resumeId } : {}) },
+    msg: {
+      type: "session.start",
+      cwd,
+      ...(typeof model === "string" && model ? { model } : {}),
+      ...(typeof effort === "string" && effort ? { effort } : {}),
+      ...(resumeId ? { resumeId } : {}),
+      ...(browserOnly === true ? { browserOnly: true } : {}),
+      ...(contextTier === "default" || contextTier === "long_context" ? { contextTier } : {}),
+      ...(typeof agent === "string" && agent ? { agent } : {}),
+    },
   });
 }
 
@@ -927,16 +1020,170 @@ function renderChats(): void {
         (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
         if (c.id !== currentChat) void startSession(c.id);
       };
-      const pin = chatButton("chat-pin", "📌", t(c.pinned ? "history.unpin" : "history.pin"), () => storeChats(togglePin(chats, c.id)));
+      const pin = chatButton("chat-pin", "", t(c.pinned ? "history.unpin" : "history.pin"), () => storeChats(togglePin(chats, c.id)));
+      pin.append(icon("pin"));
       pin.setAttribute("aria-pressed", String(!!c.pinned));
       const rename = chatButton("chat-edit", "✎", t("history.rename"), () => {
         renaming = c.id;
         renderChats();
         chatListEl.querySelector<HTMLInputElement>(".chat-rename")?.select();
       });
-      const del = chatButton("chat-del", "✕", t("history.remove"), () => void chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) }));
+      const del = chatButton("chat-del", "✕", t("history.remove"), () => {
+        void chrome.storage.local.set({ chats: chats.filter((x) => x.id !== c.id) });
+        undoToast(historyEl, t("undo.chat"), () => {
+          const restored = [...chats.filter((x) => x.id !== c.id), c].sort((a, b) => b.updatedAt - a.updatedAt);
+          void chrome.storage.local.set({ chats: restored });
+        });
+      });
       del.setAttribute("aria-label", t("remove.named", { name: c.title }));
       li.append(open, pin, rename, del);
+      return li;
+    }),
+  );
+}
+
+const usageEl = $<HTMLButtonElement>("usage");
+const contextTierEl = $<HTMLSelectElement>("context-tier");
+const agentEl2 = $<HTMLSelectElement>("agent");
+const COMPACT_AT = 80;
+const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+/** How full the model's context is, as the CLI's /context counts it. */
+function renderUsage(used: number, size: number): void {
+  const percent = Math.min(100, Math.round((used / size) * 100));
+  usageEl.hidden = false;
+  usageEl.dataset.level = percent >= 90 ? "full" : percent >= 70 ? "high" : "ok";
+  $("usage-fill").style.width = `${Math.max(2, percent)}%`;
+  $("usage-text").textContent = `${tokens(used)} / ${tokens(size)} · ${percent}%`;
+  usageEl.title = t("usage.title", { percent });
+  usageEl.setAttribute("aria-label", usageEl.title);
+  // Suggested while there is still room to summarize in.
+  $("compact-hint").hidden = percent < COMPACT_AT;
+  $("compact-hint").textContent = t("compact.hint", { percent });
+  $("usage-detail").textContent = t("usage.detail", { used: used.toLocaleString(getLang()), size: size.toLocaleString(getLang()), percent });
+}
+
+function renderAgents(list: string[]): void {
+  const chosen = agentEl2.dataset.chosen ?? "";
+  const none = agentEl2.options[0]!;
+  agentEl2.replaceChildren(
+    none,
+    ...[...new Set([...list, ...(chosen ? [chosen] : [])])].map((name) => {
+      const o = document.createElement("option");
+      o.value = name;
+      o.textContent = name;
+      return o;
+    }),
+  );
+  agentEl2.value = chosen;
+}
+
+/** Copilot takes these only when it starts: restart it, keeping a chat that has something in it. */
+function restart(): void {
+  void startSession(messagesEl.querySelector(".msg.user") ? currentChat : undefined);
+}
+
+const attachedEl = $<HTMLButtonElement>("attached");
+/** Outside the menu, a chip says the page goes with the next message; clicking it takes that back. */
+function renderAttached(): void {
+  attachedEl.hidden = !attachEl.checked;
+  attachedEl.textContent = `${$("attach-label").textContent} ✕`;
+  attachedEl.title = t("attach.remove");
+}
+
+let suites: QaSuite[] = [];
+let running: { suite: QaSuite; results: QaResult[] } | undefined;
+
+function runCase(): void {
+  if (!running) return;
+  const { suite, results } = running;
+  const next = suite.cases[results.length]!;
+  post({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: casePrompt(next, results.length + 1, suite.cases.length) }] } });
+}
+
+/** One case ended: with its answer, or undefined when it was stopped or failed. */
+function suiteStep(answer: string | undefined): void {
+  if (!running) return;
+  const { suite, results } = running;
+  if (answer !== undefined) {
+    results.push({ ...suite.cases[results.length]!, ...verdictOf(answer) });
+    if (results.length < suite.cases.length) return runCase();
+  }
+  running = undefined;
+  const passed = results.filter((r) => r.passed).length;
+  const line = add("msg notice", t("suite.done", { name: suite.name, passed, total: suite.cases.length }));
+  const report = suiteReport(suite, results, new Date());
+  line.append(labelButton("retry", "suite.report", () => download(fileName(suite.name, "md"), report, "text/markdown")));
+}
+
+function runSuite(suite: QaSuite): void {
+  if (!ready || busy || running || suite.cases.length === 0) return;
+  (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  running = { suite, results: [] };
+  add("msg notice", t("suite.start", { name: suite.name, total: suite.cases.length }));
+  runCase();
+}
+
+function renderSuites(): void {
+  const button = (suite: QaSuite, cls: string) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = t("suite.run", { name: suite.name });
+    b.onclick = () => runSuite(suite);
+    return b;
+  };
+  $("welcome-suites").replaceChildren(...suites.map((s) => button(s, "chip")));
+  $("suite-list").replaceChildren(
+    ...suites.map((s) => {
+      const li = document.createElement("li");
+      li.append(button(s, "chat-open"));
+      return li;
+    }),
+  );
+}
+
+const profileEl = $<HTMLSelectElement>("profile");
+let profiles: Profile[] = [];
+
+function renderProfiles(chosen: unknown): void {
+  profileEl.replaceChildren(
+    profileEl.options[0]!,
+    ...profiles.map((p) => {
+      const o = document.createElement("option");
+      o.value = o.textContent = p.name;
+      return o;
+    }),
+  );
+  profileEl.value = typeof chosen === "string" && profiles.some((p) => p.name === chosen) ? chosen : "";
+}
+
+/** The record button and banner follow what the service worker says. */
+function setRecording(on: boolean): void {
+  $("record-banner").hidden = !on;
+  $("record-user").textContent = t(on ? "record.stop" : "record.start");
+  $("record-user").setAttribute("aria-pressed", String(on));
+}
+
+/** Copilot's own sessions, terminal ones included: picking one resumes it here. */
+function renderSessions(list: CopilotSession[]): void {
+  $("session-list").replaceChildren(
+    ...list.map((s) => {
+      const li = document.createElement("li");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "chat-open";
+      open.title = `${s.title}\n${s.cwd}`;
+      const title = document.createElement("span");
+      title.textContent = s.title;
+      const date = document.createElement("small");
+      date.textContent = `${DATE_FMT.format(s.updatedAt)} · ${s.cwd}`;
+      open.append(title, date);
+      open.onclick = () => {
+        (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+        if (s.id !== currentChat) void startSession(s.id);
+      };
+      li.append(open);
       return li;
     }),
   );
@@ -968,10 +1215,22 @@ function onHub(msg: HubToExt): void {
       renderCopilotStatus();
       ready = msg.copilot === "ready";
       // The service worker drops its history on session.start: mirror that in every open panel.
-      if (msg.copilot === "starting") clearTranscript();
+      if (msg.copilot === "starting") {
+        clearTranscript();
+        effortEl.hidden = true;
+        agentModeEl.hidden = true;
+        usageEl.hidden = true;
+        $("compact-hint").hidden = true;
+        $("usage-tokens").textContent = "";
+      }
       recover(msg.copilot);
       if (ready && pendingRun) runFromMenu(pendingRun);
       if (!ready) setBusy(false);
+      if (msg.copilot === "error" && /No such agent/i.test(msg.message ?? "")) {
+        agentEl2.dataset.chosen = "";
+        agentEl2.value = "";
+        void chrome.storage.local.set({ agent: "" });
+      }
       if (msg.copilot === "error" || msg.copilot === "exited") setBot("sad");
       else if (botState() === "sad") setBot("idle");
       refreshComposer();
@@ -994,6 +1253,45 @@ function onHub(msg: HubToExt): void {
       modelEl.value = msg.current;
       modelEl.hidden = msg.available.length === 0;
       break;
+    case "effort":
+      effortEl.replaceChildren(
+        ...msg.available.map((level) => {
+          const o = document.createElement("option");
+          o.value = level;
+          o.textContent = t("effort.option", { level });
+          return o;
+        }),
+      );
+      effortEl.value = msg.current;
+      effortEl.hidden = msg.available.length === 0;
+      break;
+    case "agentMode":
+      agentModeEl.replaceChildren(
+        ...msg.available.map((m) => {
+          const o = document.createElement("option");
+          o.value = m;
+          o.textContent = t(`agentMode.${m}`);
+          return o;
+        }),
+      );
+      agentModeEl.value = msg.current;
+      agentModeEl.hidden = msg.available.length < 2;
+      break;
+    case "sessions":
+      renderSessions(msg.list);
+      break;
+    case "tokens":
+      $("usage-tokens").textContent = t("usage.tokens", {
+        input: msg.input.toLocaleString(getLang()),
+        output: msg.output.toLocaleString(getLang()),
+      });
+      break;
+    case "usage":
+      renderUsage(msg.used, msg.size);
+      break;
+    case "agents":
+      renderAgents(msg.list);
+      break;
     case "session.update":
       renderUpdate(describeUpdate(msg.update));
       break;
@@ -1001,53 +1299,156 @@ function onHub(msg: HubToExt): void {
       copilotCommands = msg.commands;
       renderSlash();
       break;
-    case "prompt.done":
+    case "prompt.done": {
+      dropRunningSteps();
       stepsEl = undefined;
       endAgent();
       setBusy(false);
       if (msg.stopReason !== "end_turn") offerRetry(add("msg notice", t("interrupted", { reason: msg.stopReason })));
       else {
         setBot("happy", 1600);
-        offerRetry([...messagesEl.querySelectorAll(".msg.agent")].at(-1));
+        const answer = [...messagesEl.querySelectorAll(".msg.agent")].at(-1);
+        offerRetry(answer);
+        // Announced once, when complete: reading every chunk would repeat the answer over and over.
+        $("announce").textContent = answer?.getAttribute("data-source") ?? "";
       }
+      suiteStep(msg.stopReason === "end_turn" ? ([...messagesEl.querySelectorAll(".msg.agent")].at(-1)?.getAttribute("data-source") ?? "") : undefined);
       break;
+    }
     case "prompt.error":
+      dropRunningSteps();
+      $("announce").textContent = t("error", { message: msg.message });
       endAgent();
       setBusy(false);
       offerRetry(add("msg notice error", t("error", { message: msg.message })));
+      suiteStep(undefined);
       setBot("sad", 2500);
       break;
   }
 }
 
-function addCard(id: string, description: string, buttons: { label: string; onClick: () => void }[]): void {
+const countdowns = new Map<string, ReturnType<typeof setInterval>>();
+
+/** Time left before the service worker denies by itself. */
+function countdown(id: string, expiresAt: number): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "countdown";
+  // Not read aloud every second.
+  el.setAttribute("aria-hidden", "true");
+  const total = Math.max(1, expiresAt - Date.now());
+  const tick = () => {
+    const left = Math.max(0, expiresAt - Date.now());
+    el.textContent = t("confirm.expires", { s: Math.ceil(left / 1000) });
+    el.style.setProperty("--left", String(left / total));
+    if (!left) clearInterval(countdowns.get(id));
+  };
+  countdowns.set(id, setInterval(tick, 1000));
+  tick();
+  return el;
+}
+
+function addCard(
+  id: string,
+  kind: string,
+  description: string,
+  buttons: { label: string; onClick: () => void; key?: "y" | "x" }[],
+  expiresAt?: number,
+  preview?: string,
+): void {
   if (cards.has(id)) return;
   const card = document.createElement("div");
   card.className = "card";
   const p = document.createElement("div");
   p.className = "text";
-  p.textContent = description;
+  p.append(icon(kind), ` ${description}`);
   const row = document.createElement("div");
   row.className = "buttons";
   for (const b of buttons) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = b.label;
+    if (b.key) {
+      btn.dataset.key = b.key;
+      btn.setAttribute("aria-keyshortcuts", `Alt+${b.key.toUpperCase()}`);
+    }
     btn.onclick = () => {
       removeCard(id);
       b.onClick();
     };
     row.append(btn);
   }
+  card.setAttribute("role", "group");
+  p.id = `card-${id}`;
+  card.setAttribute("aria-labelledby", p.id);
+  card.append(p);
+  if (preview?.startsWith("data:image/")) {
+    const img = document.createElement("img");
+    img.className = "card-preview";
+    img.src = preview;
+    img.alt = t("confirm.preview");
+    card.append(img);
+  }
+  card.append(row);
+  if (expiresAt) {
+    const keys = document.createElement("div");
+    keys.className = "keys";
+    keys.textContent = t("confirm.keys");
+    card.append(countdown(id, expiresAt), keys);
+  }
+  card.dataset.shownAt = String(Date.now());
+  cards.set(id, card);
+  requestsEl.append(card);
+  refreshWaiting();
+}
+
+const MAX_UPLOAD = 5 * 1024 * 1024;
+
+/** Copilot asks for a file: the user picks it here, or declines. Copilot never learns its path. */
+function addFileCard(id: string, description: string): void {
+  if (cards.has(id)) return;
+  const card = document.createElement("div");
+  card.className = "card";
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", description);
+  const p = document.createElement("div");
+  p.className = "text";
+  p.append(icon("shield"), ` ${description}`);
+  const input = document.createElement("input");
+  input.type = "file";
+  input.setAttribute("aria-label", t("file.choose"));
+  const reply = (file: PickedFile | null) => {
+    removeCard(id);
+    post({ type: "file.reply", id, file });
+  };
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_UPLOAD) return void add("msg notice error", t("file.tooBig"));
+    const reader = new FileReader();
+    reader.onload = () => reply({ name: file.name, mimeType: file.type || "application/octet-stream", data: String(reader.result).split(",")[1] ?? "" });
+    reader.readAsDataURL(file);
+  };
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = t("deny");
+  cancel.onclick = () => reply(null);
+  const row = document.createElement("div");
+  row.className = "buttons";
+  row.append(input, cancel);
   card.append(p, row);
   cards.set(id, card);
   requestsEl.append(card);
+  refreshWaiting();
 }
 
 function removeCard(id: string): void {
   const card = cards.get(id);
   cards.delete(id);
-  if (card) void removeAnimated(card);
+  clearInterval(countdowns.get(id));
+  countdowns.delete(id);
+  if (!card) return;
+  void removeAnimated(card);
+  refreshWaiting();
 }
 
 /** Lets the element play its `.leaving` exit animation (if any) before it leaves the DOM. */
@@ -1134,6 +1535,7 @@ function onMessage(m: SwToPanel): void {
     case "user.prompt": {
       endAgent();
       stepsEl = undefined;
+      scrollToEnd(true);
       const bubble = add("msg user");
       if (m.text) {
         userTextEl(bubble).textContent = m.text;
@@ -1146,15 +1548,15 @@ function onMessage(m: SwToPanel): void {
     }
     case "confirm": {
       const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
-      const buttons = [{ label: t("allow"), onClick: () => reply("allow") }];
+      const buttons: Parameters<typeof addCard>[3] = [{ label: t("allow"), onClick: () => reply("allow"), key: "y" }];
       if (m.canAllowTurn) buttons.push({ label: t("allowTurn"), onClick: () => reply("turn") });
       if (m.canAlwaysAllow) buttons.push({ label: t("allowAlways"), onClick: () => reply("always") });
-      buttons.push({ label: t("deny"), onClick: () => reply("deny") });
-      addCard(m.id, `🌐 ${m.description}`, buttons);
+      buttons.push({ label: t("deny"), onClick: () => reply("deny"), key: "x" });
+      addCard(m.id, "globe", m.description, buttons, m.expiresAt, m.preview);
       break;
     }
     case "permission":
-      addCard(m.id, `🔐 ${m.title}`, [
+      addCard(m.id, "shield", m.title, [
         ...m.options.map((o) => ({ label: o.name, onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: o.optionId }) })),
         { label: t("cancel"), onClick: () => post({ type: "permission.reply", id: m.id, requestId: m.requestId, optionId: null }) },
       ]);
@@ -1168,18 +1570,29 @@ function onMessage(m: SwToPanel): void {
       });
       cards.set(m.id, card);
       requestsEl.append(card);
+      refreshWaiting();
       break;
     }
+    case "file.request":
+      addFileCard(m.id, m.description);
+      break;
     case "request.resolved":
       removeCard(m.id);
       break;
-    case "tool.activity":
+    case "tool.activity": {
       endAgent();
-      if (m.status !== "running" && m.step) addStep(m.status, m.step, m.detail);
-      pill(add("activity"), `🌐 ${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
-      if (m.status === "running") setActivity(`${overlayView(m.name, {})?.label ?? t("activity.page")}…`);
+      const doing = overlayView(m.name, {})?.label;
+      if (m.status === "running") addStep(m.name, m.status, `${doing ?? t("activity.page")}…`, undefined);
+      else if (m.step) addStep(m.name, m.status, m.step, m.detail, m.target);
+      // The "running" pill of this call becomes its outcome.
+      const el = (m.status !== "running" && runningPills.get(m.name)) || add("activity");
+      if (m.status === "running") runningPills.set(m.name, el);
+      else runningPills.delete(m.name);
+      pill(el, `${m.name}${m.detail ? ` (${m.detail})` : ""}`, m.status);
+      if (m.status === "running") setActivity(`${doing ?? t("activity.page")}…`);
       refreshComposer();
       break;
+    }
     case "page.context.result":
       resolvePageContext(m);
       break;
@@ -1195,6 +1608,20 @@ function onMessage(m: SwToPanel): void {
       break;
     case "notice":
       add("msg notice", m.text);
+      break;
+    case "recording":
+      if (m.code) download("copilot.spec.ts", m.code, "text/typescript");
+      else add("msg notice", t("recording.empty"));
+      break;
+    case "page.hints.result":
+      renderPageHints(m);
+      break;
+    case "record.state":
+      setRecording(m.on);
+      break;
+    case "bug.report.result":
+      if (m.markdown) download("bug.md", m.markdown, "text/markdown");
+      else add("msg notice error", t("error", { message: m.error ?? "" }));
       break;
     case "pick.result":
       pickEl.setAttribute("aria-pressed", "false");
@@ -1215,6 +1642,46 @@ function requestPageContext(tabId?: number): Promise<{ context?: PageContext; er
 const pageBlock = (page: PageContext): PromptBlock => ({
   type: "text",
   text: `${pageMarker()}\n${t("page.title")}: ${page.title}\nURL: ${page.url}\n\n${page.text}`,
+});
+
+const attachIconEl = $<HTMLImageElement>("attach-icon");
+const pageHintsEl = $("page-hints");
+attachIconEl.onerror = () => (attachIconEl.hidden = true);
+
+/** The "attach page" chip names the page it would attach. */
+async function renderContext(): Promise<void> {
+  const [tab] = (await chrome.tabs?.query({ active: true, lastFocusedWindow: true }).catch(() => [])) ?? [];
+  const known = tab?.title && /^https?:/.test(tab.url ?? "") && !isExcluded(perm, tab.url);
+  $("attach-label").textContent = known ? tab.title! : t("attach.label");
+  renderAttached();
+  const favicon = known && /^(https?:|data:image\/)/.test(tab.favIconUrl ?? "") ? tab.favIconUrl! : "";
+  attachIconEl.hidden = !favicon;
+  if (favicon) attachIconEl.src = favicon;
+  pageHintsEl.replaceChildren();
+  if (known && !chatEl.classList.contains("has-messages")) post({ type: "page.hints" });
+}
+
+function renderPageHints(hints: { form: boolean; table: boolean }): void {
+  const wanted = [hints.form && ("form" as const), hints.table && ("table" as const)].filter((h) => !!h);
+  pageHintsEl.replaceChildren(
+    ...wanted.map((kind) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.append(icon(kind), t(`chip.${kind}`));
+      chip.disabled = sendEl.disabled;
+      chip.onclick = () => {
+        inputEl.value = t(`chip.${kind}.prompt`);
+        composerEl.requestSubmit();
+      };
+      return chip;
+    }),
+  );
+}
+
+chrome.tabs?.onActivated?.addListener(() => void renderContext());
+chrome.tabs?.onUpdated?.addListener((_id, change, tab) => {
+  if (tab.active && (change.title || change.favIconUrl || change.status === "complete")) void renderContext();
 });
 
 /** Fills {{url}}, {{title}}, {{selection}} and {{date}}; undefined (with a notice) if the page cannot be read. */
@@ -1335,8 +1802,7 @@ savePromptFormEl.addEventListener("submit", (e) => {
   const name = savePromptNameEl.value.trim().replace(/^\//, "");
   const asked = [...messagesEl.querySelectorAll(".msg.user .msg-text")].map((el) => el.textContent?.trim() ?? "").filter(Boolean);
   const valid = isValidName(name) && asked.length > 0;
-  savePromptNameEl.setAttribute("aria-invalid", String(!valid));
-  savePromptNameEl.title = valid ? "" : t(asked.length ? "prompts.badName" : "prompts.emptyChat");
+  fieldError(savePromptNameEl, valid ? "" : t(asked.length ? "prompts.badName" : "prompts.emptyChat"));
   if (!valid) return;
   const text = asked.length === 1 ? asked[0]! : asked.map((a, i) => `${i + 1}. ${a}`).join("\n");
   savedPrompts = savePrompt(savedPrompts, name, text);
@@ -1351,10 +1817,25 @@ pickEl.onclick = () => {
   pickEl.setAttribute("aria-pressed", "true");
   post({ type: "pick" });
 };
+$("chat-test").onclick = () => {
+  (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  post({ type: "recording.export" });
+};
 $("chat-export").onclick = () => {
   const title = chatTitleEl.textContent || "Copilot";
   download(fileName(title, "md"), transcript(messagesEl, title, t("export.you")), "text/markdown");
 };
+/** A card just shown cannot be approved by a keystroke meant for something else. */
+const KEY_GRACE_MS = 600;
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.code !== "KeyY" && e.code !== "KeyX")) return;
+  const card = requestsEl.querySelector<HTMLElement>(".card:not(.leaving)");
+  if (!card || Date.now() - Number(card.dataset.shownAt) < KEY_GRACE_MS) return;
+  const button = card.querySelector<HTMLButtonElement>(`button[data-key="${e.code === "KeyY" ? "y" : "x"}"]`);
+  if (!button) return;
+  e.preventDefault();
+  button.click();
+});
 /** Esc stops the answer (unless it just closed a menu or a popup), Alt+N starts a new session. */
 document.addEventListener("keydown", (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === "KeyN") {
@@ -1391,7 +1872,10 @@ composerEl.addEventListener("drop", (e) => {
   e.preventDefault();
   void addImages(files);
 });
-$("add-image").onclick = () => imageFileEl.click();
+$("add-image").onclick = () => {
+  ($("attach-menu") as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  imageFileEl.click();
+};
 imageFileEl.onchange = () => {
   void addImages([...(imageFileEl.files ?? [])]);
   imageFileEl.value = "";
@@ -1415,6 +1899,7 @@ for (const chip of chipEls) {
   chip.onclick = () => {
     inputEl.value = chip.dataset.prompt ?? "";
     if (chip.hasAttribute("data-attach")) attachEl.checked = true;
+    renderAttached();
     composerEl.requestSubmit();
   };
 }
@@ -1423,6 +1908,16 @@ $("new-session").onclick = () => void startSession();
 bannerRetryEl.onclick = () => post({ type: "hub.retry" });
 const allDialogEl = $<HTMLDialogElement>("all-dialog");
 const savePermMode = (mode: Mode) => chrome.storage.local.set({ perm: { ...perm, mode } });
+modeEl.addEventListener("keydown", (e) => {
+  const radios = [...modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")];
+  const at = radios.indexOf(e.target as HTMLInputElement);
+  if (at < 0) return;
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (step) radios[(at + step + radios.length) % radios.length]!.focus();
+  else if (e.key === "Enter") radios[at]!.click();
+  else return;
+  e.preventDefault();
+});
 modeEl.onchange = (e) => {
   const mode = (e.target as HTMLInputElement).value as Mode;
   if (mode !== "all") return void savePermMode(mode);
@@ -1437,6 +1932,79 @@ $("all-confirm").onclick = () => {
 $("all-cancel").onclick = () => allDialogEl.close();
 $("all-off").onclick = () => void savePermMode("ask");
 modelEl.onchange = switchModel;
+attachEl.addEventListener("change", renderAttached);
+attachedEl.onclick = () => {
+  attachEl.checked = false;
+  renderAttached();
+  inputEl.focus();
+};
+for (const b of $("usage-menu").querySelectorAll<HTMLButtonElement>("[data-command]")) {
+  b.onclick = () => {
+    inputEl.value = b.dataset.command!;
+    composerEl.requestSubmit();
+  };
+}
+contextTierEl.onchange = () => void chrome.storage.local.set({ contextTier: contextTierEl.value });
+agentEl2.onchange = () => {
+  agentEl2.dataset.chosen = agentEl2.value;
+  void chrome.storage.local.set({ agent: agentEl2.value });
+};
+void chrome.storage.local
+  .get(["contextTier", "agent"])
+  .then((r) => {
+    contextTierEl.value = typeof r.contextTier === "string" ? r.contextTier : "";
+    agentEl2.dataset.chosen = typeof r.agent === "string" ? r.agent : "";
+    renderAgents([]);
+  })
+  .catch(() => {});
+// Listed when the quick settings open: agent files can change at any time.
+$("settings").addEventListener("toggle", (e) => {
+  if ((e as ToggleEvent).newState === "open") post({ type: "hub", msg: { type: "agents.list", cwd } });
+});
+const closeHistory = () => (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+$("bug-report").onclick = () => {
+  closeHistory();
+  add("msg notice", t("bug.collecting"));
+  post({ type: "bug.report" });
+};
+$("record-user").onclick = () => {
+  closeHistory();
+  post({ type: "record.user", on: $("record-banner").hidden === true });
+};
+$("record-stop").onclick = () => void post({ type: "record.user", on: false });
+$("compact-hint").onclick = () => {
+  $("compact-hint").hidden = true;
+  inputEl.value = "/compact";
+  composerEl.requestSubmit();
+};
+profileEl.onchange = () => {
+  const profile = profiles.find((p) => p.name === profileEl.value);
+  if (profile) void chrome.storage.local.set(profileValues(profile, perm));
+  else void chrome.storage.local.set({ profile: "" });
+};
+void chrome.storage.local
+  .get(["qaSuites", "profiles", "profile"])
+  .then((r) => {
+    suites = (r.qaSuites as QaSuite[] | undefined) ?? [];
+    profiles = (r.profiles as Profile[] | undefined) ?? [];
+    renderSuites();
+    renderProfiles(r.profile);
+  })
+  .catch(() => {});
+agentModeEl.onchange = () => void post({ type: "hub", msg: { type: "mode.set", value: agentModeEl.value as AgentMode } });
+// Listed only when asked for: Copilot reads them from disk.
+sessionsEl.addEventListener("toggle", () => {
+  if (sessionsEl.open && ready) post({ type: "hub", msg: { type: "sessions.list" } });
+});
+browserOnlyEl.onchange = () => void chrome.storage.local.set({ browserOnly: browserOnlyEl.checked });
+void chrome.storage.local
+  .get("browserOnly")
+  .then((r) => (browserOnlyEl.checked = r.browserOnly === true))
+  .catch(() => {});
+effortEl.onchange = () => {
+  post({ type: "hub", msg: { type: "effort.set", value: effortEl.value } });
+  void chrome.storage.local.set({ effort: effortEl.value });
+};
 renderSwatches(themesEl);
 setTheme(theme);
 schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
@@ -1450,6 +2018,7 @@ $("open-settings").onclick = () => {
 };
 
 connect();
+void settingsReady.then(renderContext);
 
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.lang) applyLang(resolveLang(changes.lang.newValue));
@@ -1461,6 +2030,20 @@ chrome.storage.onChanged.addListener((changes) => {
   }
   if (changes.instructions) instructions = (changes.instructions.newValue as Instructions | undefined) ?? NO_INSTRUCTIONS;
   if (changes.cwd) cwd = (changes.cwd.newValue as string | undefined) ?? "";
+  if (changes.qaSuites) {
+    suites = (changes.qaSuites.newValue as QaSuite[] | undefined) ?? [];
+    renderSuites();
+  }
+  if (changes.profiles) {
+    profiles = (changes.profiles.newValue as Profile[] | undefined) ?? [];
+    renderProfiles(profileEl.value);
+  }
+  if (changes.contextTier) contextTierEl.value = String(changes.contextTier.newValue ?? "");
+  if (changes.agent) {
+    agentEl2.dataset.chosen = String(changes.agent.newValue ?? "");
+    renderAgents([]);
+  }
+  if (changes.browserOnly) browserOnlyEl.checked = changes.browserOnly.newValue === true;
   if (changes.selectionButton) selectionEl.checked = changes.selectionButton.newValue !== false;
   if (changes.savedPrompts) {
     savedPrompts = (changes.savedPrompts.newValue as SavedPrompt[] | undefined) ?? [];
@@ -1471,4 +2054,7 @@ chrome.storage.onChanged.addListener((changes) => {
     perm = changes.perm.newValue as PermissionState;
     setMode(perm.mode);
   }
+  if (changes.profile) profileEl.value = String(changes.profile.newValue ?? "");
+  // Copilot takes these only when it starts, wherever they were changed (here or in the settings page).
+  if (changes.browserOnly || changes.contextTier || changes.agent || changes.profile?.newValue) restart();
 });

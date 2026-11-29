@@ -8,13 +8,15 @@
   --surface: #ffffff;
   --surface-2: #f0eef8;
   --fg: #1f2328;
-  --muted: #6a6f7a;
+  --muted: #5c616b;
   --border: #e2dff0;
-  --accent: var(--brand-2);
+  --ink: var(--ink-light, #6e40c9);
+  --accent: var(--ink);
+  --field-border: #8a8794;
   --ok: #1a7f37;
   --warn: #9a6700;
   --err: #cf222e;
-  --user-bg: var(--grad);
+  --user-bg: linear-gradient(135deg, var(--user-from, #6e40c9), var(--user-to, #8250d8));
   --user-fg: #fff;
   --code-bg: #f3f1fa;
   --shadow: 0 1px 2px rgb(30 20 60 / 0.06), 0 6px 24px rgb(30 20 60 / 0.08);
@@ -27,7 +29,9 @@
     --surface: light-dark(#ffffff, color-mix(in oklab, var(--brand-2) 8%, #131316));
     --surface-2: light-dark(color-mix(in oklab, var(--brand-2) 9%, #f6f6f8), color-mix(in oklab, var(--brand-2) 14%, #1a1a1e));
     --fg: light-dark(#1f2328, #ececf1);
-    --muted: light-dark(#6a6f7a, #9d9ba8);
+    --muted: light-dark(#5c616b, #a8a6b3);
+    --ink: light-dark(var(--ink-light, #6e40c9), var(--ink-dark, #bf8bff));
+    --field-border: light-dark(#8a8794, #716f7c);
     --border: light-dark(color-mix(in oklab, var(--brand-2) 14%, #e6e6ea), color-mix(in oklab, var(--brand-2) 22%, #29292f));
     --ok: light-dark(#1a7f37, #3fb950);
     --warn: light-dark(#9a6700, #d29922);
@@ -81,7 +85,7 @@ button:disabled {
   cursor: default;
 }
 :focus-visible {
-  outline: 2px solid var(--brand-3);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 .visually-hidden {
@@ -240,7 +244,7 @@ button:disabled {
     inset 0 0 0 1px color-mix(in srgb, var(--brand-3) 35%, transparent);
 }
 .segmented input:focus-visible + span {
-  outline: 2px solid var(--brand-3);
+  outline: 2px solid var(--ink);
 }
 
 /* Settings popover */
@@ -492,7 +496,7 @@ button:disabled {
   margin: 8px 0 0;
   font-size: 19px;
   letter-spacing: -0.02em;
-  background: var(--grad);
+  background: linear-gradient(135deg, var(--ink), color-mix(in oklab, var(--ink) 65%, var(--fg)));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -829,7 +833,7 @@ body:not(.debug) .activity {
 .card button:first-child,
 .banner button {
   border-color: transparent;
-  background: var(--grad);
+  background: var(--user-bg);
   color: var(--user-fg);
 }
 .card button:hover,
@@ -884,6 +888,11 @@ body:not(.debug) .activity {
 .model-select[hidden] {
   display: none;
 }
+.selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
 .model-select:hover,
 .model-select:focus-visible {
   color: var(--fg);
@@ -911,6 +920,7 @@ body:not(.debug) .activity {
   padding: 4px 10px 4px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
+  background: transparent;
   font-size: 12px;
   color: var(--muted);
   cursor: pointer;
@@ -934,7 +944,7 @@ body:not(.debug) .activity {
   background: color-mix(in srgb, var(--brand-3) 18%, transparent);
 }
 .toggle:has(input:focus-visible) {
-  outline: 2px solid var(--brand-3);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 .round-btn {
@@ -999,11 +1009,12 @@ body:not(.debug) .activity {
     transform: translateY(4px);
   }
 }
+/* Movement stops; fades and color changes stay. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before {
     animation: none !important;
-    transition: none !important;
+    transition-property: opacity, color, background-color, border-color, display, overlay !important;
     scroll-behavior: auto !important;
   }
 }
@@ -1093,6 +1104,8 @@ body:not(.debug) .activity {
   --brand-2: var(--brand-1);
   --grad: var(--brand-1);
   --accent: var(--brand-1);
+  --ink: var(--brand-1);
+  --field-border: var(--fg);
   --bg: light-dark(#fff, #000);
   --surface: var(--bg);
   --surface-2: var(--bg);
@@ -1225,7 +1238,6 @@ body:not(.debug) .activity {
 }
 #add-image {
   padding: 4px 8px;
-  background: none;
 }
 #add-image:hover {
   color: var(--fg);
@@ -2233,4 +2245,478 @@ body[data-bot="sad"] .bot-eye {
   border-color: var(--border);
   background: var(--surface-2);
   color: var(--fg);
+}
+
+/* ---- Readability, states and small screens ---- */
+.msg {
+  min-width: 0;
+}
+.table-wrap {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+:is(
+  .field input:not([type="checkbox"], [type="radio"]),
+  .field textarea,
+  .field select,
+  .allow-form input,
+  .allow-form textarea,
+  .history-tools input,
+  .chat-rename
+),
+.question-field input:not([type="checkbox"], [type="radio"]),
+.field.check input[type="checkbox"] {
+  border-color: var(--field-border);
+}
+.history-tools #chat-search {
+  flex-basis: 100%;
+}
+/* Under the bubble: on its side it was cut off by wide messages. */
+.msg.user {
+  margin-bottom: 16px;
+}
+.edit-prompt {
+  right: 0;
+  top: 100%;
+  bottom: auto;
+}
+.edit-prompt,
+.retry,
+.msg-actions .copy,
+.msg-actions .retry,
+.copy,
+.allowlist button {
+  min-height: 24px;
+}
+.allowlist button {
+  flex: none;
+  white-space: nowrap;
+}
+/* Nothing to send yet: the button says so (it still works as a submit target). */
+.composer:has(textarea:placeholder-shown):not(:has(.thumbs:not([hidden]), .mentions:not([hidden]))) #send {
+  opacity: 0.35;
+}
+.requests {
+  max-height: 55vh;
+  overflow-y: auto;
+  flex: none;
+}
+.card {
+  flex: none;
+}
+.card .countdown {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.card .countdown::after {
+  content: "";
+  display: block;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: var(--ink);
+  width: calc(var(--left, 1) * 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .card .countdown::after {
+    transition: width 1s linear;
+  }
+  body[data-bot="asking"] .bot-antenna {
+    animation: bot-antenna 1.2s ease-in-out 4;
+  }
+}
+body[data-bot="asking"] .bot-eye {
+  translate: 0 1.2px;
+}
+.status.waiting {
+  color: var(--fg);
+}
+.status.waiting::before {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 25%, transparent);
+}
+
+/* The composer border tells which permission mode is on. */
+body[data-mode="ask"] .composer {
+  border-color: color-mix(in srgb, var(--ink) 55%, var(--border));
+}
+body[data-mode="auto"] .composer {
+  border-color: var(--warn);
+}
+body[data-mode="all"] .composer {
+  border-color: var(--err);
+  border-width: 2px;
+}
+.mode-note {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.to-end {
+  align-self: center;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  flex: none;
+  min-height: 28px;
+  padding: 4px 14px;
+  border: 1px solid var(--field-border);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.to-end[hidden] {
+  display: none;
+}
+.steps li[data-status="running"] {
+  color: var(--fg);
+}
+
+.toast {
+  position: fixed;
+  z-index: 10;
+  left: 50%;
+  bottom: 16px;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+#history .toast {
+  position: sticky;
+  bottom: 0;
+}
+.toast button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 600;
+}
+.form-error {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--err);
+}
+.form-error[hidden] {
+  display: none;
+}
+.log-tools .field.check {
+  margin: 0;
+}
+
+/* A short panel keeps the suggestions in view. */
+@media (max-height: 560px) {
+  .mode-note,
+  .welcome .logo-xl,
+  .welcome p {
+    display: none;
+  }
+  .welcome h1 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .chips {
+    margin-top: 4px;
+    gap: 4px;
+  }
+  .chip {
+    padding: 6px 10px;
+  }
+}
+[data-contrast="high"] :is(.to-end, .toast) {
+  border: 2px solid var(--fg);
+}
+
+#sessions summary {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.hint-text {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Icons instead of emoji */
+.ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  vertical-align: -2px;
+}
+.segmented span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.segmented span svg {
+  width: 13px;
+  height: 13px;
+}
+.segmented b {
+  font-weight: inherit;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chip svg {
+  width: 15px;
+  height: 15px;
+  color: var(--ink);
+}
+.chat-pin svg {
+  width: 14px;
+  height: 14px;
+}
+#page-hints:empty {
+  display: none;
+}
+.step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+button.step-row:hover {
+  text-decoration: underline;
+}
+.card-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 120px;
+  margin-top: 8px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+}
+.card .keys {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+/* The mode sentence shares the row of the model choices. */
+.selects {
+  align-items: center;
+  margin-bottom: 6px;
+}
+.selects .model-select {
+  margin: 0;
+}
+.selects .mode-note {
+  flex: 1 1 120px;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: end;
+}
+.toggle:has(#attach) {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+#attach-label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#attach-icon {
+  width: 14px;
+  height: 14px;
+}
+#attach-icon:not([hidden]) + #attach-label {
+  max-width: 120px;
+}
+.toggle:has(#attach-icon:not([hidden])) > svg {
+  display: none;
+}
+
+/* One compact bar: attachments behind "+", choices beside it, context meter above. */
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 16px;
+}
+.meta .mode-note {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: end;
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage[hidden] {
+  display: none;
+}
+.usage-track {
+  width: 56px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--field-border);
+}
+#usage-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+.usage[data-level="high"] #usage-fill {
+  background: var(--warn);
+}
+.usage[data-level="full"] {
+  color: var(--err);
+}
+.usage[data-level="full"] #usage-fill {
+  background: var(--err);
+}
+#attach-menu,
+#usage-menu {
+  position: fixed;
+  inset: auto auto 76px 18px;
+  margin: 0;
+  padding: 8px;
+  max-width: calc(100vw - 36px);
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+#attach-menu:popover-open,
+#usage-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+#usage-menu p {
+  margin: 0;
+  font-size: 12px;
+}
+#usage-menu button {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-size: 12px;
+  text-align: start;
+}
+.composer-bar {
+  gap: 6px;
+}
+.composer-bar .model-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  text-overflow: ellipsis;
+}
+.composer-bar .hint {
+  display: none;
+}
+.composer-bar #send,
+.composer-bar #stop {
+  margin-inline-start: auto;
+}
+#more {
+  padding: 4px 8px;
+}
+#attached {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 130px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+#attached[hidden] {
+  display: none;
+}
+.card input[type="file"] {
+  max-width: 100%;
+  font-size: 12px;
+}
+.composer-bar .selects {
+  display: flex;
+  flex: 1;
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+#settings .field.inline select {
+  max-width: 180px;
+}
+#attach-menu .toggle {
+  justify-content: flex-start;
+  min-height: 30px;
+}
+.compact-hint {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  font-size: 12px;
+  text-align: start;
+}
+.compact-hint[hidden] {
+  display: none;
+}
+#usage-tokens:empty {
+  display: none;
+}
+#suite-list:empty,
+#welcome-suites:empty {
+  display: none;
+}
+#record-user[aria-pressed="true"] {
+  border-color: var(--err);
+  color: var(--err);
 }

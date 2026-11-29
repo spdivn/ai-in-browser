@@ -149,4 +149,35 @@ describe("settings page", () => {
     el("import-confirm").click();
     expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ perm: expect.objectContaining({ mode: "ask", allowlist: ["ok.it"] }) }));
   });
+
+  it("says why a field was refused, and can bring back what was removed", () => {
+    const input = el<HTMLInputElement>("block-input");
+    input.value = "non valido";
+    el("block-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(el("block-input-error").textContent).toContain("Scrivi un sito valido");
+    expect(input.getAttribute("aria-describedby")).toBe("block-input-error");
+
+    changed({ savedPrompts: [{ name: "uno", text: "Testo" }] });
+    el("prompt-list").querySelector("button")!.click();
+    document.querySelector<HTMLButtonElement>(".toast button")!.click();
+    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ savedPrompts: [{ name: "uno", text: "Testo" }] });
+  });
+
+  it("saves QA suites and project profiles", async () => {
+    el<HTMLInputElement>("suite-name").value = "carrello";
+    el<HTMLTextAreaElement>("suite-cases").value = "senza esito";
+    el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(el("suite-cases-error").textContent).toContain("almeno un caso");
+    el<HTMLTextAreaElement>("suite-cases").value = "apri => si apre";
+    el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ qaSuites: [{ name: "carrello", cases: [{ action: "apri", expected: "si apre" }] }] });
+
+    el<HTMLInputElement>("profile-name").value = "shop";
+    el("profile-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await vi.waitFor(() =>
+      expect(chrome.storage.local.set).toHaveBeenLastCalledWith({
+        profiles: [{ name: "shop", cwd: "", agent: "", contextTier: "", browserOnly: false, allowlist: [] }],
+      }),
+    );
+  });
 });

@@ -82,7 +82,7 @@ describe("debugger session", () => {
       request: { method: "GET", url: "https://a.it/new" },
     });
     fake.emit(1, "Network.responseReceived", { requestId: "a", response: { status: 200 } });
-    expect(dbg.networkLines(1)).toEqual(["GET 302 Document https://a.it/old", "GET 200 Document https://a.it/new"]);
+    expect(dbg.networkLines(1)).toEqual(["#1 GET 302 Document https://a.it/old", "#2 GET 200 Document https://a.it/new"]);
   });
 
   it("starts over on a main frame navigation, keeping the new document's requests", async () => {
@@ -96,7 +96,7 @@ describe("debugger session", () => {
     expect(dbg.networkLines(1)).toHaveLength(2);
     fake.emit(1, "Page.frameNavigated", { frame: { id: "main", loaderId: "L2" } });
     expect(dbg.consoleLines(1)).toEqual([]);
-    expect(dbg.networkLines(1)).toEqual(["GET pending Document https://a.it/new"]);
+    expect(dbg.networkLines(1)).toEqual(["#2 GET pending Document https://a.it/new"]);
   });
 
   it("collects requests without headers or bodies, keeping the last 500", async () => {
@@ -109,10 +109,44 @@ describe("debugger session", () => {
     fake.emit(1, "Network.responseReceived", { requestId: "a", response: { status: 404 } });
     fake.emit(1, "Network.requestWillBeSent", { requestId: "b", type: "Image", request: { method: "GET", url: "https://a.it/i.png" } });
     fake.emit(1, "Network.loadingFailed", { requestId: "b", errorText: "net::ERR_FAILED" });
-    expect(dbg.networkLines(1)).toEqual(["POST 404 Fetch https://a.it/api", "GET net::ERR_FAILED Image https://a.it/i.png"]);
+    expect(dbg.networkLines(1)).toEqual(["#1 POST 404 Fetch https://a.it/api", "#2 GET net::ERR_FAILED Image https://a.it/i.png"]);
     for (let i = 0; i < 600; i++)
       fake.emit(1, "Network.requestWillBeSent", { requestId: `r${i}`, type: "XHR", request: { method: "GET", url: `https://a.it/${i}` } });
     expect(dbg.networkLines(1)).toHaveLength(500);
-    expect(dbg.networkLines(1).at(-1)).toBe("GET pending XHR https://a.it/599");
+    expect(dbg.networkLines(1).at(-1)).toBe("#602 GET pending XHR https://a.it/599");
+  });
+
+  it("keeps the log across a reload, not across another origin", async () => {
+    await dbg.hold(1);
+    const navigate = (url: string, loaderId: string) => {
+      fake.emit(1, "Network.requestWillBeSent", { requestId: loaderId, loaderId, type: "Document", request: { method: "GET", url } });
+      fake.emit(1, "Page.frameNavigated", { frame: { id: "main", loaderId, url } });
+    };
+    navigate("https://a.it/one", "L1");
+    navigate("https://a.it/two", "L2");
+    expect(dbg.networkLines(1)).toHaveLength(2);
+    expect(dbg.consoleLines(1).at(-1)).toContain("navigazione: https://a.it/two");
+    navigate("https://bank.it/", "L3");
+    expect(dbg.networkLines(1)).toEqual(["#3 GET pending Document https://bank.it/"]);
+    expect(dbg.consoleLines(1)).toEqual([]);
+  });
+
+  it("answers or blocks the requests that match a mock, and turns interception off", async () => {
+    await dbg.setMocks(1, [
+      { pattern: "*/api/*", block: false, status: 500, body: "no", contentType: "text/plain" },
+      { pattern: "*.png", block: true, status: 200, body: "", contentType: "text/plain" },
+    ]);
+    expect(fake.chrome.debugger.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Fetch.enable", {
+      patterns: [{ urlPattern: "*/api/*" }, { urlPattern: "*.png" }],
+    });
+    fake.emit(1, "Fetch.requestPaused", { requestId: "p1", request: { url: "https://a.it/api/x?y=1" } });
+    fake.emit(1, "Fetch.requestPaused", { requestId: "p2", request: { url: "https://a.it/i.png" } });
+    fake.emit(1, "Fetch.requestPaused", { requestId: "p3", request: { url: "https://a.it/page" } });
+    const calls = fake.chrome.debugger.sendCommand.mock.calls.map((c) => [c[1], c[2]?.requestId, c[2]?.responseCode]);
+    expect(calls).toContainEqual(["Fetch.fulfillRequest", "p1", 500]);
+    expect(calls).toContainEqual(["Fetch.failRequest", "p2", undefined]);
+    expect(calls).toContainEqual(["Fetch.continueRequest", "p3", undefined]);
+    await dbg.setMocks(1, []);
+    expect(fake.chrome.debugger.sendCommand).toHaveBeenCalledWith({ tabId: 1 }, "Fetch.disable", undefined);
   });
 });

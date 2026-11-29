@@ -63,6 +63,26 @@ function labelled(name: string, args: Record<string, unknown>): OverlayView | nu
       return { label: t("overlay.evaluate"), ref: null, click: false };
     case "browser_set_viewport":
       return { label: t("overlay.viewport"), ref: null, click: false };
+    case "browser_emulate":
+      return { label: t("overlay.emulate"), ref: null, click: false };
+    case "browser_request":
+      return { label: t("overlay.network"), ref: null, click: false };
+    case "browser_mock":
+      return { label: t("overlay.mock"), ref: null, click: false };
+    case "browser_accessibility":
+      return { label: t("overlay.audit"), ref: null, click: false };
+    case "browser_styles":
+      return { label: t("overlay.styles"), ref: refOf(args), click: false };
+    case "browser_storage":
+      return { label: t("overlay.storage"), ref: null, click: false };
+    case "browser_request_file":
+      return { label: t("overlay.upload"), ref: refOf(args), click: false };
+    case "browser_upload":
+      return { label: t("overlay.upload"), ref: refOf(args), click: false };
+    case "browser_audit":
+      return { label: t("overlay.audit"), ref: null, click: false };
+    case "browser_performance":
+      return { label: t("overlay.performance"), ref: null, click: false };
     case "browser_console":
       return { label: t("overlay.console"), ref: null, click: false };
     case "browser_network":

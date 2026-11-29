@@ -11,15 +11,36 @@ export interface Viewport {
 }
 
 interface NetworkEntry {
+  /** Number shown to the model, to ask for the details. */
+  n: number;
   id: string;
   loader: string;
   method: string;
   url: string;
   type: string;
   status: string;
+  requestHeaders?: Record<string, unknown>;
+  postData?: string;
+  responseHeaders?: Record<string, unknown>;
+  mimeType?: string;
+  startedAt?: number;
+  ms?: number;
+}
+
+/** A request answered (or blocked) by us instead of the network. */
+export interface MockRule {
+  pattern: string;
+  block: boolean;
+  status: number;
+  body: string;
+  contentType: string;
 }
 
 interface Session {
+  mocks: MockRule[];
+  /** Origin of the current page: logs survive reloads and navigations within it. */
+  origin?: string;
+  seq: number;
   console: string[];
   network: NetworkEntry[];
   viewport?: Viewport;
@@ -67,6 +88,45 @@ function push<T>(list: T[], item: T): void {
 const argText = (a: any): string =>
   a.value !== undefined ? (typeof a.value === "string" ? a.value : JSON.stringify(a.value)) : String(a.description ?? a.type);
 
+const originOf = (url: unknown): string | undefined => {
+  try {
+    return new URL(String(url)).origin;
+  } catch {
+    return undefined;
+  }
+};
+
+/** CDP url patterns: `*` and `?` are wildcards. */
+const matches = (pattern: string, url: string): boolean =>
+  new RegExp(
+    `^${pattern
+      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      .replace(/\*/g, ".*")
+      .replace(/\?/g, ".")}$`,
+  ).test(url);
+
+const base64 = (s: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+
+function answerPaused(tabId: number, s: Session, params: any): void {
+  const rule = s.mocks.find((m) => matches(m.pattern, String(params.request.url)));
+  const send = sender(tabId);
+  const { requestId } = params;
+  const done = !rule
+    ? send("Fetch.continueRequest", { requestId })
+    : rule.block
+      ? send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
+      : send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: rule.status,
+          responseHeaders: [
+            { name: "Content-Type", value: rule.contentType },
+            { name: "Access-Control-Allow-Origin", value: "*" },
+          ],
+          body: base64(rule.body),
+        });
+  void done.catch(() => {});
+}
+
 function onEvent(source: chrome.debugger.Debuggee, method: string, params: any): void {
   const s = source.tabId === undefined ? undefined : held.get(source.tabId);
   if (!s) return;
@@ -83,8 +143,15 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
     case "Page.frameNavigated":
       // New document in the main frame: drop the old page's entries. Its own requests are already in, under its loaderId.
       if (!params.frame.parentId) {
-        s.console.length = 0;
-        s.network = s.network.filter((r) => r.loader === params.frame.loaderId);
+        const origin = originOf(params.frame.url);
+        // Another origin (maybe an excluded one before or after): nothing is carried over.
+        if (!origin || origin !== s.origin) {
+          s.console.length = 0;
+          s.network = s.network.filter((r) => r.loader === params.frame.loaderId);
+        } else {
+          log(`--- navigazione: ${params.frame.url}`);
+        }
+        s.origin = origin;
       }
       break;
     case "Runtime.consoleAPICalled":
@@ -101,6 +168,10 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
       const previous = params.redirectResponse && request();
       if (previous) previous.status = String(params.redirectResponse.status);
       push(s.network, {
+        n: ++s.seq,
+        requestHeaders: params.request.headers,
+        postData: params.request.postData,
+        startedAt: params.timestamp,
         id: params.requestId,
         loader: params.loaderId,
         method: params.request.method,
@@ -112,9 +183,21 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
     }
     case "Network.responseReceived": {
       const r = request();
-      if (r) r.status = String(params.response.status);
+      if (r) {
+        r.status = String(params.response.status);
+        r.responseHeaders = params.response.headers;
+        r.mimeType = params.response.mimeType;
+      }
       break;
     }
+    case "Network.loadingFinished": {
+      const r = request();
+      if (r?.startedAt !== undefined) r.ms = Math.round((params.timestamp - r.startedAt) * 1000);
+      break;
+    }
+    case "Fetch.requestPaused":
+      answerPaused(source.tabId!, s, params);
+      break;
     case "Network.loadingFailed": {
       const r = request();
       if (r) r.status = String(params.errorText);
@@ -181,7 +264,8 @@ export async function hold(tabId: number): Promise<Send> {
   listen();
   if (!held.has(tabId)) {
     await attach(tabId);
-    held.set(tabId, { console: [], network: [] });
+    const tab = await chrome.tabs.get?.(tabId)?.catch(() => undefined);
+    held.set(tabId, { console: [], network: [], mocks: [], seq: 0, origin: originOf(tab?.url) });
     try {
       // Enabling Runtime and Log replays what the page already logged; Network only reports from now on.
       for (const domain of ["Page", "Runtime", "Log", "Network"]) await sender(tabId)(`${domain}.enable`);
@@ -219,4 +303,20 @@ export async function releaseAll(): Promise<void> {
 
 export const consoleLines = (tabId: number): string[] => [...(held.get(tabId)?.console ?? [])];
 
-export const networkLines = (tabId: number): string[] => (held.get(tabId)?.network ?? []).map((r) => `${r.method} ${r.status} ${r.type} ${r.url}`);
+export const networkLines = (tabId: number, failedOnly = false): string[] =>
+  (held.get(tabId)?.network ?? [])
+    .filter((r) => !failedOnly || !/^(pending|[123]\d\d)$/.test(r.status))
+    .map((r) => `#${r.n} ${r.method} ${r.status} ${r.type} ${r.url}`);
+
+export const requestOf = (tabId: number, n: number): Readonly<NetworkEntry> | undefined => held.get(tabId)?.network.find((r) => r.n === n);
+
+/** Replaces the tab's mock rules; none turns interception off. */
+export async function setMocks(tabId: number, rules: MockRule[]): Promise<void> {
+  const send = await hold(tabId);
+  const s = held.get(tabId)!;
+  s.mocks = rules;
+  if (rules.length) await send("Fetch.enable", { patterns: rules.map((r) => ({ urlPattern: r.pattern })) });
+  else await send("Fetch.disable");
+}
+
+export const mocksOf = (tabId: number): MockRule[] => [...(held.get(tabId)?.mocks ?? [])];

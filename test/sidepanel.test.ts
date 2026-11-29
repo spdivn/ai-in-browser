@@ -544,6 +544,20 @@ describe("side panel connection", () => {
     expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ model: "auto" });
   });
 
+  it("offers the reasoning efforts only for models that have them", () => {
+    const effort = (current: string, available: string[]) => last().emit({ type: "hub", msg: { type: "effort", current, available } });
+    effort("medium", ["low", "medium", "high"]);
+    const sel = el<HTMLSelectElement>("effort");
+    expect(sel.hidden).toBe(false);
+    expect(sel.value).toBe("medium");
+    sel.value = "high";
+    sel.dispatchEvent(new Event("change"));
+    expect(last().sent).toContainEqual({ type: "hub", msg: { type: "effort.set", value: "high" } });
+    expect((globalThis as any).chrome.storage.local.set).toHaveBeenCalledWith({ effort: "high" });
+    effort("", []);
+    expect(sel.hidden).toBe(true);
+  });
+
   it("attaches the page inline as text, not as a file resource", async () => {
     el<HTMLInputElement>("attach").checked = true;
     el<HTMLTextAreaElement>("input").value = "riassumi";
@@ -846,6 +860,143 @@ describe("side panel connection", () => {
     expect(last().sent).toContainEqual({ type: "hub.retry" });
     last().emit({ type: "hub", msg: { type: "status", copilot: "idle" } });
     expect(el("banner").hidden).toBe(true);
+  });
+
+  it("says it is the user's turn while a card is open, with the time left", () => {
+    last().emit({ type: "user.prompt", text: "ciao" });
+    last().emit({ type: "confirm", id: "c1", description: "Clic", canAlwaysAllow: false, expiresAt: Date.now() + 60_000 });
+    expect(el("status").textContent).toBe("In attesa di te");
+    expect(el("thinking").hidden).toBe(true);
+    expect(document.body.dataset.bot).toBe("asking");
+    vi.advanceTimersByTime(5000);
+    expect(el("requests").querySelector(".countdown")!.textContent).toContain("55 s");
+    last().emit({ type: "request.resolved", id: "c1" });
+    expect(el("status").textContent).not.toBe("In attesa di te");
+    expect(el("thinking").hidden).toBe(false);
+    expect(document.body.dataset.bot).toBe("thinking");
+  });
+
+  it("keeps one pill and one step per tool call, from running to its outcome", () => {
+    last().emit({ type: "tool.activity", name: "browser_find", status: "running" });
+    expect(el("messages").querySelector(".steps li")!.getAttribute("data-status")).toBe("running");
+    last().emit({ type: "tool.activity", name: "browser_find", status: "done", step: "Ricerca" });
+    expect(el("messages").querySelectorAll(".activity")).toHaveLength(1);
+    expect(el("messages").querySelector(".activity")!.getAttribute("data-status")).toBe("done");
+    expect(el("messages").querySelectorAll(".steps li")).toHaveLength(1);
+
+    last().emit({ type: "tool.activity", name: "browser_click", status: "running" });
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "cancelled" } });
+    expect(el("messages").querySelectorAll('.steps li[data-status="running"]')).toHaveLength(0);
+  });
+
+  it("moves between permission modes with the arrows without applying them", () => {
+    const radios = [...el("mode").querySelectorAll<HTMLInputElement>("input")];
+    const ask = radios.find((r) => r.value === "ask")!;
+    ask.focus();
+    const key = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
+    ask.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(true);
+    expect((document.activeElement as HTMLInputElement).value).toBe("auto");
+    expect(chrome.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ perm: expect.anything() }));
+    expect(el("all-cancel").hasAttribute("autofocus")).toBe(true);
+  });
+
+  it("can bring back a removed chat", () => {
+    el("chat-list").querySelector<HTMLButtonElement>(".chat-del")!.click();
+    el("history").querySelector<HTMLButtonElement>(".toast button")!.click();
+    const calls = vi.mocked(chrome.storage.local.set).mock.calls as unknown as [{ chats?: { id: string }[] }][];
+    expect(calls.at(-1)![0].chats!.map((c) => c.id)).toEqual(["old", "cur"]);
+  });
+
+  it("stops following the answer once the user scrolls up", () => {
+    const chat = el("chat");
+    Object.defineProperty(chat, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(chat, "clientHeight", { value: 300, configurable: true });
+    chat.scrollTop = 700;
+    chat.dispatchEvent(new Event("scroll"));
+    chat.scrollTop = 100;
+    chat.dispatchEvent(new Event("scroll"));
+    last().emit(agentChunk("altro testo"));
+    expect(chat.scrollTop).toBe(100);
+    expect(el("to-end").hidden).toBe(false);
+    el("to-end").click();
+    expect(chat.scrollTop).toBe(1000);
+    expect(el("to-end").hidden).toBe(true);
+  });
+
+  it("answers the first card with Alt+Y / Alt+X, only once it has been on screen for a moment", () => {
+    const card = { type: "confirm", description: "Clic", canAlwaysAllow: false, expiresAt: Date.now() + 60_000 };
+    last().emit({ ...card, id: "c1", preview: "data:image/jpeg;base64,AA" });
+    expect(el("requests").querySelector("img.card-preview")).not.toBeNull();
+    const press = (code: string) => document.dispatchEvent(new KeyboardEvent("keydown", { code, altKey: true, cancelable: true }));
+    press("KeyY");
+    expect(last().sent.filter((m: any) => m.type === "confirm.reply")).toHaveLength(0);
+    vi.advanceTimersByTime(700);
+    press("KeyY");
+    expect(last().sent).toContainEqual({ type: "confirm.reply", id: "c1", choice: "allow" });
+    last().emit({ ...card, id: "c2", preview: "javascript:alert(1)" });
+    expect(el("requests").querySelector(".card:not(.leaving) img.card-preview")).toBeNull();
+    vi.advanceTimersByTime(700);
+    press("KeyX");
+    expect(last().sent).toContainEqual({ type: "confirm.reply", id: "c2", choice: "deny" });
+  });
+
+  it("shows a step's element again, and suggests what the page offers", () => {
+    last().emit({ type: "tool.activity", name: "browser_click", status: "done", step: "Clic", target: { tabId: 3, ref: "e1" } });
+    el("messages").querySelector<HTMLButtonElement>("button.step-row")!.click();
+    expect(last().sent).toContainEqual({ type: "highlight", target: { tabId: 3, ref: "e1" } });
+    last().emit({ type: "page.hints.result", form: true, table: false });
+    expect([...el("page-hints").children].map((c) => c.textContent)).toEqual(["Compila il modulo"]);
+  });
+
+  it("fills the context meter and warns when it is nearly full", () => {
+    last().emit({ type: "hub", msg: { type: "usage", used: 6793, size: 872_000 } });
+    expect(el("usage").hidden).toBe(false);
+    expect(el("usage-text").textContent).toBe("7k / 872k · 1%");
+    expect(el("usage").dataset.level).toBe("ok");
+    last().emit({ type: "hub", msg: { type: "usage", used: 190_000, size: 200_000 } });
+    expect(el("usage").dataset.level).toBe("full");
+    last().emit({ type: "hub", msg: { type: "status", copilot: "starting" } });
+    expect(el("usage").hidden).toBe(true);
+  });
+
+  it("suggests compacting a nearly full context", async () => {
+    last().emit({ type: "hub", msg: { type: "usage", used: 79, size: 100 } });
+    expect(el("compact-hint").hidden).toBe(true);
+    last().emit({ type: "hub", msg: { type: "usage", used: 85, size: 100 } });
+    expect(el("compact-hint").textContent).toContain("85%");
+  });
+
+  it("runs a saved suite one case at a time and sums up the verdicts", async () => {
+    const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
+    listener({
+      qaSuites: {
+        newValue: [
+          {
+            name: "s",
+            cases: [
+              { action: "a", expected: "b" },
+              { action: "c", expected: "d" },
+            ],
+          },
+        ],
+      },
+    });
+    el("suite-list").querySelector("button")!.click();
+    for (const answer of ["ESITO: PASS", "ESITO: FAIL - no"]) {
+      last().emit({ type: "user.prompt", text: "caso" });
+      last().emit(agentChunk(answer));
+      last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    }
+    expect(sentOfType("prompt")).toHaveLength(2);
+    expect(el("messages").textContent).toContain("1 superati su 2");
+  });
+
+  it("restarts Copilot when the tool set is changed from the settings page", async () => {
+    const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
+    const before = sentOfType("session.start").length;
+    listener({ browserOnly: { newValue: true } });
+    await vi.waitFor(() => expect(sentOfType("session.start").length).toBe(before + 1));
   });
 
   describe("automatic recovery", () => {

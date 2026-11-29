@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import type { OverlayView } from "./overlay-labels";
-import { overlayHide, overlayShow } from "./overlay-page";
+import { DEFAULT_THEME, readableColors, type ThemeSettings } from "../sidepanel/theme";
+import { overlayHide, overlayShow, overlayWaiting } from "./overlay-page";
 
 const IDLE_HIDE_MS = 15_000;
 
@@ -14,6 +15,23 @@ async function run<T>(tabId: number, func: (...a: any[]) => T, args: unknown[]):
   return res?.result as Awaited<T> | undefined;
 }
 
+/** The user's theme, dark enough for the white text on it. */
+async function themeAccent(): Promise<[string, string]> {
+  const stored = await chrome.storage.local.get("theme").then(
+    (r) => r.theme as Partial<ThemeSettings> | undefined,
+    () => undefined,
+  );
+  const c = readableColors({ ...DEFAULT_THEME, ...stored, contrast: false });
+  return c.fg === "#fff" ? [c.userFrom, c.userTo] : ["#6e40c9", "#8250d8"];
+}
+
+export const accentColor = async (): Promise<string> => (await themeAccent())[0];
+
+/** Relabels a visible overlay while a confirmation or a question is open. Never throws. */
+export async function waitingOverlay(): Promise<void> {
+  if (overlayTabId !== undefined) await run(overlayTabId, overlayWaiting, [t("overlay.waiting")]).catch(() => {});
+}
+
 /** Show/move the in-page overlay, then wait for the cursor animation. Never throws (chrome:// pages etc.). */
 export async function showOverlay(tabId: number, view: OverlayView): Promise<void> {
   clearTimeout(idleTimer);
@@ -21,7 +39,7 @@ export async function showOverlay(tabId: number, view: OverlayView): Promise<voi
   overlayTabId = tabId;
   try {
     last = view;
-    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, t("overlay.title"), null, stopLabel(view)]);
+    const shown = await run(tabId, overlayShow, [view.label, view.ref, view.click, t("overlay.title"), null, stopLabel(view), await themeAccent()]);
     if (shown?.wait) await new Promise((r) => setTimeout(r, shown.wait));
   } catch {
     // Page not scriptable: act without overlay.

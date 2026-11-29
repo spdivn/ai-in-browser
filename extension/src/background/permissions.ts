@@ -42,10 +42,11 @@ export function isExcluded(state: PermissionState, url: string | undefined): boo
 }
 
 export const EXCLUDED_REASON = "Sito escluso dall'utente: Copilot non può leggerlo né agire su di esso.";
+export const PROTECTED_REASON = "Pagina protetta: Copilot non può operare su pagine interne del browser o sul Web Store.";
 
 /** `url` is the page the tool works on, or the destination for browser_navigate/browser_tab_new. */
 export function decide(state: PermissionState, kind: ToolKind, url: string | undefined, tool?: string): Decision {
-  if (isBlockedUrl(url)) return { decision: "deny", reason: "Pagina protetta: Copilot non può operare su pagine interne del browser o sul Web Store." };
+  if (isBlockedUrl(url)) return { decision: "deny", reason: PROTECTED_REASON };
   if (isExcluded(state, url)) return { decision: "deny", reason: EXCLUDED_REASON };
   if (kind === "read") return { decision: "allow" };
   if (state.mode === "readonly") return { decision: "deny", reason: "Modalità sola lettura: le azioni sono disattivate dall'utente." };
@@ -78,6 +79,14 @@ export function addToBlocklist(state: PermissionState, host: string): Permission
   };
 }
 
+const MAX_SHOWN = 500;
+
+/** A value inside a confirmation: when it is cut, the card says how much is not shown. */
+const shown = (v: unknown): string => {
+  const s = String(v);
+  return s.length > MAX_SHOWN ? `${s.slice(0, MAX_SHOWN)}… (+${s.length - MAX_SHOWN})` : s;
+};
+
 export function describeAction(name: string, args: Record<string, unknown>, url: string | undefined): string {
   const host = hostOf(url) ?? "browser";
   switch (name) {
@@ -93,7 +102,7 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
       return args.text === undefined ? t("action.dialogAccept", { host }) : t("action.dialogText", { text: String(args.text), host });
     }
     case "browser_type":
-      return t("action.type", { text: String(args.text).slice(0, 60), ref: String(args.ref), host });
+      return t("action.type", { text: shown(args.text), ref: String(args.ref), host });
     case "browser_navigate":
       if (isHistoryStep(args.url)) return t(`action.${args.url as "back" | "forward" | "reload"}`, { host });
       return t("action.navigate", { url: String(args.url) });
@@ -101,7 +110,7 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
       return t("action.hover", { ref: String(args.ref), host });
     case "browser_fill_form": {
       const fields = Array.isArray(args.fields) ? (args.fields as Record<string, unknown>[]) : [];
-      const list = fields.map((f) => `${String(f?.ref)} = "${String(f?.value ?? "").slice(0, 60)}"`).join("\n");
+      const list = fields.map((f) => `${String(f?.ref)} = "${shown(f?.value ?? "")}"`).join("\n");
       return t("action.fill", { n: String(fields.length), host, list });
     }
     case "browser_evaluate":
@@ -109,10 +118,29 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
       return t("action.evaluate", { code: String(args.code), host });
     case "browser_set_viewport":
       return args.width === undefined ? t("action.viewportReset", { host }) : t("action.viewport", { size: `${args.width}×${args.height ?? 900}`, host });
+    case "browser_emulate": {
+      const list = Object.entries(args)
+        .map(([k, v]) => `${k}=${shown(v)}`)
+        .join(", ");
+      return list ? t("action.emulate", { list, host }) : t("action.emulateReset", { host });
+    }
     case "browser_press_key":
       return t("action.key", { key: args.modifiers ? `${args.modifiers}+${args.key}` : String(args.key), host });
     case "browser_scroll":
       return t("action.scroll", { host });
+    case "browser_request":
+      return t("action.request", { id: String(args.id), host });
+    case "browser_mock": {
+      if (!args.pattern) return t("action.mockReset", { host });
+      const what = args.block === "true" ? t("action.mockBlock") : `${String(args.status ?? 200)}\n${shown(args.body ?? "")}`;
+      return t("action.mock", { pattern: shown(args.pattern), what, host });
+    }
+    case "browser_storage":
+      return t("action.storage", { kind: String(args.kind), host });
+    case "browser_request_file":
+      return t("action.requestFile", { ref: String(args.ref), host });
+    case "browser_upload":
+      return t("action.upload", { name: shown(args.name), content: shown(args.content), ref: String(args.ref), host });
     case "browser_tab_new":
       return t("action.tabNew", { url: String(args.url) });
     case "browser_tab_close":

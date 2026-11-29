@@ -164,57 +164,59 @@ svg {
 }
 
 /* The selection slides between the choices of a segmented control */
-.segmented,
-.settings-page .tabs {
-  anchor-scope: --selected;
-}
-.segmented {
-  position: relative;
-}
-.segmented label:has(input:checked),
-.settings-page .tabs button[aria-selected="true"] {
-  anchor-name: --selected;
-}
-.segmented label,
-.settings-page .tabs button {
-  position: relative;
-  z-index: 1;
-}
-.segmented::after,
-.settings-page .tabs::after {
-  content: "";
-  position: absolute;
-  position-anchor: --selected;
-  top: anchor(top);
-  right: anchor(right);
-  bottom: anchor(bottom);
-  left: anchor(left);
-  border: 1px solid color-mix(in srgb, var(--brand-3) 35%, transparent);
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.segmented input:checked + span,
-.settings-page .tabs button[aria-selected="true"] {
-  background: transparent;
-  box-shadow: none;
-}
-@media (prefers-reduced-motion: no-preference) {
+@supports (anchor-name: --a) {
+  .segmented,
+  .settings-page .tabs {
+    anchor-scope: --selected;
+  }
+  .segmented {
+    position: relative;
+  }
+  .segmented label:has(input:checked),
+  .settings-page .tabs button[aria-selected="true"] {
+    anchor-name: --selected;
+  }
+  .segmented label,
+  .settings-page .tabs button {
+    position: relative;
+    z-index: 1;
+  }
   .segmented::after,
   .settings-page .tabs::after {
-    transition:
-      top 0.25s ease-out,
-      right 0.25s ease-out,
-      bottom 0.25s ease-out,
-      left 0.25s ease-out;
+    content: "";
+    position: absolute;
+    position-anchor: --selected;
+    top: anchor(top);
+    right: anchor(right);
+    bottom: anchor(bottom);
+    left: anchor(left);
+    border: 1px solid color-mix(in srgb, var(--brand-3) 35%, transparent);
+    border-radius: 9px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
   }
-}
-[data-contrast="high"] :is(.segmented, .settings-page .tabs)::after {
-  content: none;
-}
-[data-contrast="high"] .segmented input:checked + span,
-[data-contrast="high"] .settings-page .tabs button[aria-selected="true"] {
-  background: var(--brand-1);
+  .segmented input:checked + span,
+  .settings-page .tabs button[aria-selected="true"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .segmented::after,
+    .settings-page .tabs::after {
+      transition:
+        top 0.25s ease-out,
+        right 0.25s ease-out,
+        bottom 0.25s ease-out,
+        left 0.25s ease-out;
+    }
+  }
+  [data-contrast="high"] :is(.segmented, .settings-page .tabs)::after {
+    content: none;
+  }
+  [data-contrast="high"] .segmented input:checked + span,
+  [data-contrast="high"] .settings-page .tabs button[aria-selected="true"] {
+    background: var(--brand-1);
+  }
 }
 
 @keyframes wiggle {

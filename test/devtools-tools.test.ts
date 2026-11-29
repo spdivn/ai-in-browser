@@ -51,6 +51,13 @@ describe("browser_evaluate", () => {
     await expect(textOf("browser_evaluate", { code: "f" })).resolves.toBe("function f() {}");
   });
 
+  it("awaits a promise given as last expression, which replMode alone returns as is", async () => {
+    replies["Runtime.evaluate"] = { result: { type: "object", subtype: "promise", objectId: "p1" } };
+    replies["Runtime.awaitPromise"] = { result: { type: "string", value: "done" } };
+    await expect(textOf("browser_evaluate", { code: "fetch(u).then(f)" })).resolves.toBe('"done"');
+    expect(calls("Runtime.awaitPromise")[0]).toMatchObject({ promiseObjectId: "p1" });
+  });
+
   it("reports exceptions as errors", async () => {
     replies["Runtime.evaluate"] = { result: {}, exceptionDetails: { text: "Uncaught", exception: { description: "ReferenceError: nope" } } };
     await expect(exec("browser_evaluate", { code: "nope" }, 1)).resolves.toEqual({ ok: false, error: "ReferenceError: nope" });

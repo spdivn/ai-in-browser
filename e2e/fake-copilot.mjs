@@ -109,6 +109,7 @@ async function runPrompt(blocks) {
   const steps = parseSteps(text.trim());
   if (!steps) {
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ECHO ${text}` } });
+    update({ sessionUpdate: "usage_update", used: 152_000, size: 200_000 });
     return "end_turn";
   }
   const results = [];

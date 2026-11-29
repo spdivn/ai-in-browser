@@ -21,7 +21,9 @@ test("Excluded sites are not attached to a prompt either", async ({ panel, ext, 
   const { page } = await openSite("form.html");
   await ext.sw.evaluate(() => chrome.storage.local.set({ perm: { mode: "ask", allowlist: [], blocklist: ["127.0.0.1"] } }));
   await page.bringToFront();
+  await panel.page.locator("#more").click();
   await panel.page.locator("#attach").check();
+  await panel.page.keyboard.press("Escape");
   await panel.page.fill("#input", "ciao");
   await panel.page.press("#input", "Enter");
   await expect(panel.page.locator("#messages .msg.notice.error")).toContainText("Sito escluso");

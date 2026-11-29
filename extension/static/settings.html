@@ -87,10 +87,29 @@
           ><span data-i18n="cwd">Cartella di lavoro</span>
           <input id="cwd" placeholder="Home utente" data-i18n-placeholder="cwd.placeholder" spellcheck="false" />
         </label>
+        <label class="field check"
+          ><input id="browser-only" type="checkbox" /> <span data-i18n="browserOnly">Solo strumenti del browser (MCP disattivati)</span></label
+        >
+        <p class="hint-text" data-i18n="browserOnly.title">Nella chat Copilot usa solo gli strumenti del browser: niente server MCP, web o file</p>
         <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
         <label class="field check"
           ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Bottone sul testo selezionato nelle pagine</span></label
         >
+        <div class="field" data-i18n="profiles">Profili di progetto: cartella, agente, finestra di contesto, strumenti e siti consentiti</div>
+        <form id="profile-form" class="allow-form">
+          <input
+            id="profile-name"
+            maxlength="40"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="nome"
+            aria-label="Nome del profilo"
+            data-i18n-placeholder="prompts.name"
+            data-i18n-aria="profile"
+          />
+          <button type="submit" data-i18n="profiles.save">Salva le impostazioni attuali</button>
+        </form>
+        <ul id="profile-list" class="allowlist"></ul>
         <div class="field log-head">
           <span data-i18n="backup">Impostazioni salvate su file</span>
           <span>
@@ -189,6 +208,29 @@
           <button type="submit" data-i18n="save">Salva</button>
         </form>
         <ul id="site-list" class="allowlist"></ul>
+        <div class="field" data-i18n="suites">Suite QA: un caso per riga, «azione =&gt; risultato atteso»</div>
+        <form id="suite-form" class="allow-form prompt-form">
+          <input
+            id="suite-name"
+            maxlength="40"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="nome"
+            aria-label="Nome della suite"
+            data-i18n-placeholder="prompts.name"
+            data-i18n-aria="suites.name"
+          />
+          <textarea
+            id="suite-cases"
+            rows="4"
+            placeholder="Apri il carrello vuoto => compare «Il carrello è vuoto»"
+            aria-label="Casi di test"
+            data-i18n-placeholder="suites.placeholder"
+            data-i18n-aria="suites.cases"
+          ></textarea>
+          <button type="submit" data-i18n="save">Salva</button>
+        </form>
+        <ul id="suite-list" class="allowlist"></ul>
       </section>
       <section id="tab-appearance" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-appearance" hidden>
         <h2 data-i18n="appearance">Aspetto</h2>
@@ -200,7 +242,7 @@
             <option value="dark" data-i18n="scheme.dark">Scuro</option>
           </select>
         </label>
-        <fieldset id="themes" class="swatches" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
+        <fieldset id="themes" class="swatches detailed" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
         <label class="field check"><input id="contrast" type="checkbox" /> <span data-i18n="contrast">Alto contrasto (WCAG AAA)</span></label>
         <div id="custom-colors" class="custom-colors" hidden>
           <label><span data-i18n="color1">Colore 1</span> <input id="color-from" type="color" /></label>
@@ -214,11 +256,11 @@
           <button id="activity-clear" type="button" data-i18n="activity.clear">Svuota</button>
         </div>
         <div class="log-tools">
-          <label class="check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Solo errori e rifiuti</span></label>
+          <label class="field check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Solo errori e rifiuti</span></label>
           <button id="activity-export" type="button" data-i18n="activity.export">Esporta</button>
         </div>
         <ol id="activity-log" class="activity-log"></ol>
-        <p id="activity-empty" class="chat-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>
+        <p id="activity-empty" class="chat-empty activity-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>
       </section>
     </div>
     <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
@@ -226,7 +268,7 @@
       <p id="import-summary" class="import-summary"></p>
       <div class="actions">
         <button id="import-confirm" type="button" data-i18n="backup.import">Importa</button>
-        <button id="import-cancel" type="button" data-i18n="cancel">Annulla</button>
+        <button id="import-cancel" type="button" autofocus data-i18n="cancel">Annulla</button>
       </div>
     </dialog>
     <p id="import-error" class="banner" role="alert" hidden></p>

@@ -2,6 +2,9 @@ import { DEFAULT_PERMISSIONS, addToAllowlist, addToBlocklist, hostOf, type Permi
 import type { ActivityEntry } from "../background/activity-log";
 import { getLang, localize, resolveLang, setLang, t, type Lang } from "../i18n";
 import { download } from "../sidepanel/download";
+import { fieldError, undoToast } from "../sidepanel/feedback";
+import { casesText, parseCases, type QaSuite } from "../sidepanel/qa-suite";
+import { saveProfile, type Profile } from "../sidepanel/profiles";
 import { NO_INSTRUCTIONS, saveSiteInstruction, type Instructions } from "../sidepanel/instructions";
 import { isValidName, savePrompt, type SavedPrompt } from "../sidepanel/saved-prompts";
 import { exportBackup, mergeBackup, parseBackup, type Backup } from "../sidepanel/settings-io";
@@ -38,9 +41,11 @@ $("settings-root")
   .querySelector("nav")!
   .addEventListener("keydown", (e) => {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
+    const edge = e.key === "Home" ? tabs[0] : e.key === "End" ? tabs.at(-1) : undefined;
+    if (!step && !edge) return;
+    e.preventDefault();
     const at = tabs.findIndex((b) => b.getAttribute("aria-selected") === "true");
-    const next = tabs[(at + step + tabs.length) % tabs.length]!;
+    const next = edge ?? tabs[(at + step + tabs.length) % tabs.length]!;
     next.click();
     next.focus();
   });
@@ -51,6 +56,8 @@ const langEl = $<HTMLSelectElement>("lang");
 const cwdEl = $<HTMLInputElement>("cwd");
 const debugEl = $<HTMLInputElement>("debug");
 const selectionEl = $<HTMLInputElement>("selection-button");
+const browserOnlyEl = $<HTMLInputElement>("browser-only");
+browserOnlyEl.onchange = () => store({ browserOnly: browserOnlyEl.checked });
 langEl.onchange = () => store({ lang: langEl.value });
 cwdEl.onchange = () => store({ cwd: cwdEl.value });
 debugEl.onchange = () => store({ debug: debugEl.checked });
@@ -77,6 +84,12 @@ function removeButton(name: string, onClick: () => void): HTMLButtonElement {
   return rm;
 }
 
+/** Removes something, offering to put it back. */
+function removeWithUndo(name: string, remove: () => void, restore: () => void): void {
+  remove();
+  undoToast(document.body, t("undo.removed", { name }), restore);
+}
+
 /** A list row: a bold name, a one-line preview and Remove. */
 function entry(name: string, preview: string, remove: () => void): HTMLLIElement {
   const li = document.createElement("li");
@@ -96,7 +109,15 @@ function renderSites(): void {
       ...hosts.map((host) => {
         const li = document.createElement("li");
         li.textContent = host;
-        li.append(removeButton(host, () => store({ perm: { ...perm, [key]: hosts.filter((h) => h !== host) } })));
+        li.append(
+          removeButton(host, () =>
+            removeWithUndo(
+              host,
+              () => store({ perm: { ...perm, [key]: hosts.filter((h) => h !== host) } }),
+              () => store({ perm: { ...perm, [key]: [...(perm[key] ?? []).filter((h) => h !== host), host] } }),
+            ),
+          ),
+        );
         return li;
       }),
     );
@@ -108,14 +129,14 @@ for (const { form, input, add } of SITE_LISTS) {
     e.preventDefault();
     const host = typedHost(input.value.trim());
     if (!host) {
-      input.setAttribute("aria-invalid", "true");
+      fieldError(input, t("allowlist.invalid"));
       return;
     }
-    input.removeAttribute("aria-invalid");
+    fieldError(input, "");
     input.value = "";
     store({ perm: add(perm, host) });
   });
-  input.oninput = () => input.removeAttribute("aria-invalid");
+  input.oninput = () => fieldError(input, "");
 }
 
 // Saved prompts and custom instructions.
@@ -126,7 +147,17 @@ function storePrompts(list: SavedPrompt[]): void {
 }
 
 function renderPrompts(): void {
-  $("prompt-list").replaceChildren(...savedPrompts.map((p) => entry(`/${p.name}`, p.text, () => storePrompts(savedPrompts.filter((q) => q.name !== p.name)))));
+  $("prompt-list").replaceChildren(
+    ...savedPrompts.map((p) =>
+      entry(`/${p.name}`, p.text, () =>
+        removeWithUndo(
+          `/${p.name}`,
+          () => storePrompts(savedPrompts.filter((q) => q.name !== p.name)),
+          () => storePrompts(savePrompt(savedPrompts, p.name, p.text)),
+        ),
+      ),
+    ),
+  );
 }
 
 const promptNameEl = $<HTMLInputElement>("prompt-name");
@@ -136,8 +167,8 @@ $<HTMLFormElement>("prompt-form").addEventListener("submit", (e) => {
   const name = promptNameEl.value.trim().replace(/^\//, "");
   const text = promptTextEl.value.trim();
   const valid = isValidName(name);
-  promptNameEl.setAttribute("aria-invalid", String(!valid));
-  promptNameEl.title = valid ? "" : t("prompts.badName");
+  fieldError(promptNameEl, valid ? "" : t("prompts.badName"));
+  if (valid) fieldError(promptTextEl, text ? "" : t("prompts.noText"));
   if (!valid || !text) return;
   storePrompts(savePrompt(savedPrompts, name, text));
   promptNameEl.value = "";
@@ -158,7 +189,13 @@ function renderInstructions(): void {
   if (document.activeElement !== instructionsEl) instructionsEl.value = instructions.global;
   $("site-list").replaceChildren(
     ...instructions.sites.map((site) =>
-      entry(site.host, site.text, () => storeInstructions({ ...instructions, sites: instructions.sites.filter((s) => s !== site) })),
+      entry(site.host, site.text, () =>
+        removeWithUndo(
+          site.host,
+          () => storeInstructions({ ...instructions, sites: instructions.sites.filter((s) => s !== site) }),
+          () => storeInstructions(saveSiteInstruction(instructions, site.host, site.text)),
+        ),
+      ),
     ),
   );
 }
@@ -168,11 +205,99 @@ $<HTMLFormElement>("site-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const host = typedHost(siteHostEl.value.trim());
   const text = siteTextEl.value.trim();
-  siteHostEl.setAttribute("aria-invalid", String(!host));
+  fieldError(siteHostEl, host ? "" : t("allowlist.invalid"));
+  if (host) fieldError(siteTextEl, text ? "" : t("prompts.noText"));
   if (!host || !text) return;
   storeInstructions(saveSiteInstruction(instructions, host, text));
   siteHostEl.value = "";
   siteTextEl.value = "";
+});
+
+// QA suites.
+let suites: QaSuite[] = [];
+const suiteNameEl = $<HTMLInputElement>("suite-name");
+const suiteCasesEl = $<HTMLTextAreaElement>("suite-cases");
+
+function storeSuites(list: QaSuite[]): void {
+  suites = list;
+  renderSuites();
+  store({ qaSuites: list });
+}
+
+function renderSuites(): void {
+  $("suite-list").replaceChildren(
+    ...suites.map((suite) => {
+      const li = entry(suite.name, casesText(suite.cases), () =>
+        removeWithUndo(
+          suite.name,
+          () => storeSuites(suites.filter((s) => s.name !== suite.name)),
+          () => storeSuites([...suites.filter((s) => s.name !== suite.name), suite]),
+        ),
+      );
+      // Clicking the name brings the suite back into the form, to change it.
+      li.querySelector("strong")!.onclick = () => {
+        suiteNameEl.value = suite.name;
+        suiteCasesEl.value = casesText(suite.cases);
+      };
+      return li;
+    }),
+  );
+}
+
+$<HTMLFormElement>("suite-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = suiteNameEl.value.trim();
+  const cases = parseCases(suiteCasesEl.value);
+  fieldError(suiteNameEl, name ? "" : t("prompts.noText"));
+  if (name) fieldError(suiteCasesEl, cases.length ? "" : t("suites.invalid"));
+  if (!name || !cases.length) return;
+  storeSuites([...suites.filter((s) => s.name !== name), { name, cases }]);
+  suiteNameEl.value = "";
+  suiteCasesEl.value = "";
+});
+
+// Project profiles.
+let profiles: Profile[] = [];
+const profileNameEl = $<HTMLInputElement>("profile-name");
+
+function storeProfiles(list: Profile[]): void {
+  profiles = list;
+  renderProfiles();
+  store({ profiles: list });
+}
+
+function renderProfiles(): void {
+  $("profile-list").replaceChildren(
+    ...profiles.map((p) =>
+      entry(p.name, [p.cwd, p.agent, p.allowlist.join(", ")].filter(Boolean).join(" · "), () =>
+        removeWithUndo(
+          p.name,
+          () => storeProfiles(profiles.filter((q) => q.name !== p.name)),
+          () => storeProfiles(saveProfile(profiles, p)),
+        ),
+      ),
+    ),
+  );
+}
+
+$<HTMLFormElement>("profile-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = profileNameEl.value.trim();
+  fieldError(profileNameEl, name ? "" : t("prompts.noText"));
+  if (!name) return;
+  void chrome.storage.local.get(["cwd", "agent", "contextTier", "browserOnly"]).then((r) => {
+    storeProfiles(
+      saveProfile(profiles, {
+        name,
+        cwd: String(r.cwd ?? ""),
+        agent: String(r.agent ?? ""),
+        contextTier: String(r.contextTier ?? ""),
+        browserOnly: r.browserOnly === true,
+        allowlist: perm.allowlist,
+      }),
+    );
+    profileNameEl.value = "";
+  });
 });
 
 // Export and import.
@@ -278,9 +403,16 @@ function renderActivity(): void {
 activityErrorsEl.onchange = () => renderActivity();
 $("activity-export").onclick = () => download("copilot-activity.json", `${JSON.stringify(activityLog, null, 2)}\n`, "application/json");
 $("activity-clear").onclick = () => {
-  activityLog = [];
-  renderActivity();
-  store({ activityLog: [] });
+  const cleared = activityLog;
+  if (cleared.length === 0) return;
+  const set = (list: ActivityEntry[]) => {
+    activityLog = list;
+    renderActivity();
+    store({ activityLog: list });
+  };
+  set([]);
+  // Entries logged after clearing stay.
+  undoToast(document.body, t("undo.log"), () => set([...cleared, ...activityLog]));
 };
 
 function applyLang(lang: Lang): void {
@@ -299,12 +431,21 @@ function applyLang(lang: Lang): void {
 /** Applies stored values, at start and whenever they change (panel, service worker or another tab). */
 function apply(values: Record<string, unknown>): void {
   if ("perm" in values) perm = (values.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
+  if ("qaSuites" in values) {
+    suites = (values.qaSuites as QaSuite[] | undefined) ?? [];
+    renderSuites();
+  }
+  if ("profiles" in values) {
+    profiles = (values.profiles as Profile[] | undefined) ?? [];
+    renderProfiles();
+  }
   if ("savedPrompts" in values) savedPrompts = (values.savedPrompts as SavedPrompt[] | undefined) ?? [];
   if ("instructions" in values) instructions = (values.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
   if ("activityLog" in values) activityLog = (values.activityLog as ActivityEntry[] | undefined) ?? [];
   if ("theme" in values) setTheme({ ...DEFAULT_THEME, ...(values.theme as Partial<ThemeSettings> | undefined) });
   if ("cwd" in values) cwdEl.value = (values.cwd as string | undefined) ?? "";
   if ("debug" in values) debugEl.checked = values.debug === true;
+  if ("browserOnly" in values) browserOnlyEl.checked = values.browserOnly === true;
   if ("selectionButton" in values) selectionEl.checked = values.selectionButton !== false;
   if ("lang" in values) applyLang(resolveLang(values.lang));
   else {
@@ -315,7 +456,7 @@ function apply(values: Record<string, unknown>): void {
   }
 }
 
-const KEYS = ["perm", "savedPrompts", "instructions", "activityLog", "theme", "cwd", "debug", "selectionButton", "lang"];
+const KEYS = ["perm", "savedPrompts", "instructions", "activityLog", "theme", "cwd", "debug", "selectionButton", "lang", "browserOnly", "qaSuites", "profiles"];
 renderSwatches(themesEl);
 setTheme(theme);
 selectionEl.checked = true;

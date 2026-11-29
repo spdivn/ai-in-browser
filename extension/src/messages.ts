@@ -31,6 +31,26 @@ export interface StopMessage {
   type: "stop";
 }
 
+/** The element a step acted on, to show it again. */
+export interface StepTarget {
+  tabId: number;
+  ref: string;
+}
+
+/** A file the user picked, to put into a page's field. */
+export interface PickedFile {
+  name: string;
+  mimeType: string;
+  /** Base64. */
+  data: string;
+}
+
+/** From the recording script injected in a page. */
+export interface RecordedMessage {
+  type: "recorded";
+  line: string;
+}
+
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }
   /** `retryMs`: when the service worker will try to start the host again. */
@@ -38,21 +58,33 @@ export type SwToPanel =
   /** The host was installed from another version (`host` null: a host too old to report it). */
   | { type: "host.mismatch"; host: string | null; ext: string }
   | { type: "user.prompt"; text: string; images?: ImageData[] }
-  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean }
+  | { type: "confirm"; id: string; description: string; canAlwaysAllow: boolean; canAllowTurn?: boolean; expiresAt?: number; preview?: string }
   | { type: "permission"; id: string; requestId: number; title: string; options: PermissionOption[] }
   | { type: "question"; id: string; requestId: number; question: Question }
   | { type: "request.resolved"; id: string }
-  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string; step?: string }
+  /** Copilot wants a file in a field: only the user chooses which. */
+  | { type: "file.request"; id: string; description: string }
+  | { type: "tool.activity"; name: string; status: "running" | "done" | "denied" | "error"; detail?: string; step?: string; target?: StepTarget }
   | { type: "page.context.result"; context?: PageContext; error?: string }
   | { type: "composer.insert"; text: string }
   /** A context menu action: send `prompt` (with the quoted text and the tab's content) as soon as possible. */
   | { type: "composer.run"; prompt: string; selection?: Selection; tab?: { id: number; title: string } }
   | { type: "selection.add"; selection: Selection }
   | { type: "notice"; text: string }
+  /** The chat's browser steps as a Playwright spec; empty when there are none. */
+  | { type: "recording"; code: string }
+  /** Whether the user's own actions are being recorded. */
+  | { type: "record.state"; on: boolean }
+  | { type: "bug.report.result"; markdown?: string; error?: string }
+  /** What the active page offers, to suggest something to do with it. */
+  | { type: "page.hints.result"; form: boolean; table: boolean }
   | { type: "pick.result"; element?: PickedElement; error?: string };
 
 export type PanelToSw =
-  | { type: "hub"; msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "prompt" | "cancel" }> }
+  | {
+      type: "hub";
+      msg: Extract<ExtToHub, { type: "session.start" | "model.set" | "effort.set" | "mode.set" | "sessions.list" | "agents.list" | "prompt" | "cancel" }>;
+    }
   | { type: "confirm.reply"; id: string; choice: ConfirmChoice }
   | { type: "permission.reply"; id: string; requestId: number; optionId: string | null }
   | { type: "question.reply"; id: string; answer: QuestionAnswer }
@@ -62,5 +94,11 @@ export type PanelToSw =
   | { type: "pick" }
   | { type: "chat.title"; title: string }
   | { type: "hub.retry" }
+  | { type: "recording.export" }
+  | { type: "record.user"; on: boolean }
+  | { type: "bug.report" }
+  | { type: "file.reply"; id: string; file: PickedFile | null }
+  | { type: "page.hints" }
+  | { type: "highlight"; target: StepTarget }
   /** The panel's reduced-motion preference: the toolbar icon only animates without it. */
   | { type: "motion"; reduce: boolean };

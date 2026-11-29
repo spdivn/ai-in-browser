@@ -7,18 +7,20 @@ export interface PickedElement {
 }
 
 /** Lets the user click an element of the page and describes it; null on Esc or after a minute. */
-export function pickElement(hint: string): Promise<PickedElement | null> {
+export function pickElement(hint: string, color: string | null = null): Promise<PickedElement | null> {
   type PickerWindow = { __cibCancelPick?: () => void };
   const w = window as unknown as PickerWindow;
   w.__cibCancelPick?.();
   return new Promise((resolve) => {
+    const accent = color ?? "#7c3aed";
+    // The selection button of an earlier selection would sit on top of what is being picked.
+    document.querySelector("cib-selection")?.remove();
     const box = document.createElement("div");
-    box.style.cssText =
-      "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #7c3aed;border-radius:4px;background:rgba(124,58,237,.15);display:none";
+    box.id = "cib-picker";
+    box.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;border:2px solid ${accent};border-radius:4px;background:${accent}26;display:none`;
     const label = document.createElement("div");
     label.textContent = hint;
-    label.style.cssText =
-      "position:fixed;z-index:2147483647;pointer-events:none;left:50%;top:8px;transform:translateX(-50%);padding:6px 12px;border-radius:999px;background:#7c3aed;color:#fff;font:13px system-ui,sans-serif";
+    label.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;left:50%;top:8px;transform:translateX(-50%);padding:6px 12px;border-radius:999px;background:${accent};color:#fff;font:13px system-ui,sans-serif`;
     document.documentElement.append(box, label);
 
     const selectorOf = (el: Element): string => {
