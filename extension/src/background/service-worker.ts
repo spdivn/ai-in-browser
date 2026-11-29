@@ -20,7 +20,8 @@ import { resolveLang, setLang, t, type Key } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
-import { releaseAll } from "./debugger";
+import { hold, networkEntries, releaseAll } from "./debugger";
+import { toHar } from "./har";
 import { clearErrors, pageError, showErrors, syncErrorWatch } from "./error-badge";
 import { isRepeatable, locate, testFile, testLines } from "./recording";
 import { highlight, hintsOf, previewOf } from "./page-extras";
@@ -454,6 +455,28 @@ async function collectBug(): Promise<string> {
   return report;
 }
 
+/** Reloads the active tab with the network recorded and returns the HAR: only the user asks for it. */
+async function collectHar(): Promise<string> {
+  // A reload would pull the page from under the answer.
+  if (answering) throw new Error(t("har.busy"));
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab?.id) throw new Error("Nessuna tab attiva.");
+  if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
+  if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
+  const excluded = (u?: string) => isExcluded(permState, u);
+  await hold(tab.id);
+  try {
+    const reloaded = await executeTool("browser_navigate", { url: "reload" }, tab.id, excluded);
+    if (!reloaded.ok) throw new Error(reloaded.error);
+    // Requests the page makes just after loading.
+    await new Promise((r) => setTimeout(r, 1500));
+    const entries = networkEntries(tab.id).filter((e) => !excluded(e.url));
+    return toHar(entries, chrome.runtime.getManifest().version);
+  } finally {
+    await releaseAll();
+  }
+}
+
 async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<void> {
   // A restarted hub numbers its calls and requests from scratch: a late reply would answer the wrong one.
   const reply = (m: object) => {
@@ -710,6 +733,14 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         port.postMessage({ type: "bug.report.result", markdown: await serialized(collectBug) } satisfies SwToPanel);
       } catch (e) {
         port.postMessage({ type: "bug.report.result", error: errorText(e) } satisfies SwToPanel);
+      }
+      break;
+    case "har.export":
+      try {
+        await permReady;
+        port.postMessage({ type: "har.result", har: await serialized(collectHar) } satisfies SwToPanel);
+      } catch (e) {
+        port.postMessage({ type: "har.result", error: errorText(e) } satisfies SwToPanel);
       }
       break;
     case "recording.export":

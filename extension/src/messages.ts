@@ -81,6 +81,7 @@ export type SwToPanel =
   /** Whether the user's own actions are being recorded. */
   | { type: "record.state"; on: boolean }
   | { type: "bug.report.result"; markdown?: string; error?: string }
+  | { type: "har.result"; har?: string; error?: string }
   /** What the active page offers, to suggest something to do with it. */
   | { type: "page.hints.result"; form: boolean; table: boolean }
   | { type: "pick.result"; element?: PickedElement; error?: string };
@@ -100,6 +101,7 @@ export type PanelToSw =
   | { type: "chat.title"; title: string }
   | { type: "hub.retry" }
   | { type: "recording.export" }
+  | { type: "har.export" }
   | { type: "record.user"; on: boolean }
   | { type: "bug.report" }
   | { type: "file.reply"; id: string; file: PickedFile | null }

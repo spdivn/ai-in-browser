@@ -36,11 +36,20 @@ export function redactText(text: string): string {
 const SECRET_HEADER = /authorization|cookie|token|secret|api[-_]?key|session|csrf|xsrf|credential|password/i;
 export const isSecretName = (name: string): boolean => SECRET_PARAM.test(name) || SECRET_HEADER.test(name);
 
-export function redactHeaders(headers: Record<string, unknown> | undefined): string[] {
-  return Object.entries(headers ?? {}).map(([k, v]) => `  ${k}: ${SECRET_HEADER.test(k) ? REDACTED : redactText(String(v)).slice(0, 500)}`);
+export function headerPairs(headers: Record<string, unknown> | undefined): { name: string; value: string }[] {
+  return Object.entries(headers ?? {}).map(([name, v]) => {
+    // A redirect target may be relative: redactText only sees absolute URLs.
+    const value = /^location$/i.test(name) ? redactUrl(String(v)) : String(v);
+    return { name, value: SECRET_HEADER.test(name) ? REDACTED : redactText(value).slice(0, 500) };
+  });
 }
 
-/** Like redactText, plus secret-named JSON and form fields. */
+export const redactHeaders = (headers: Record<string, unknown> | undefined): string[] => headerPairs(headers).map((h) => `  ${h.name}: ${h.value}`);
+
+/** A multipart field: its headers, then the value up to the next boundary. */
+const PART = /(Content-Disposition:[^\r\n]*\bname="([^"]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n)([\s\S]*?)(?=\r?\n--)/gi;
+
+/** Like redactText, plus secret-named JSON, form and multipart fields. */
 export function redactBody(body: string): string {
   const json = body.replace(/"([^"\\]{1,60})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?)/g, (m, name: string, sep: string) =>
     isSecretName(name) ? `"${name}"${sep}"${REDACTED}"` : m,
@@ -48,5 +57,5 @@ export function redactBody(body: string): string {
   const form = json.replace(/(^|&)([^=&\s{}"]{1,60})=([^&\s]*)/g, (m, sep: string, name: string, value: string) =>
     value && isSecretName(paramName(name)) ? `${sep}${name}=${REDACTED}` : m,
   );
-  return redactText(form);
+  return redactText(form.replace(PART, (m, head: string, name: string) => (isSecretName(name) ? `${head}${REDACTED}` : m)));
 }

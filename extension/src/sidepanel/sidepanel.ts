@@ -1625,6 +1625,10 @@ function onMessage(m: SwToPanel): void {
       if (m.markdown) download("bug.md", m.markdown, "text/markdown");
       else add("msg notice error", t("error", { message: m.error ?? "" }));
       break;
+    case "har.result":
+      if (m.har) download("network.har", m.har, "application/json");
+      else add("msg notice error", t("error", { message: m.error ?? "" }));
+      break;
     case "pick.result":
       pickEl.setAttribute("aria-pressed", "false");
       if (m.element) onPicked(m.element);
@@ -1968,6 +1972,11 @@ $("bug-report").onclick = () => {
   closeHistory();
   add("msg notice", t("bug.collecting"));
   post({ type: "bug.report" });
+};
+$("har-export").onclick = () => {
+  closeHistory();
+  add("msg notice", t("har.collecting"));
+  post({ type: "har.export" });
 };
 $("record-user").onclick = () => {
   closeHistory();

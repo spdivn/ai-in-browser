@@ -10,7 +10,7 @@ export interface Viewport {
   mobile: boolean;
 }
 
-interface NetworkEntry {
+export interface NetworkEntry {
   /** Number shown to the model, to ask for the details. */
   n: number;
   id: string;
@@ -24,6 +24,8 @@ interface NetworkEntry {
   responseHeaders?: Record<string, unknown>;
   mimeType?: string;
   startedAt?: number;
+  /** Seconds since the epoch. */
+  wallTime?: number;
   ms?: number;
 }
 
@@ -172,6 +174,7 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
         requestHeaders: params.request.headers,
         postData: params.request.postData,
         startedAt: params.timestamp,
+        wallTime: params.wallTime,
         id: params.requestId,
         loader: params.loaderId,
         method: params.request.method,
@@ -307,6 +310,8 @@ export const networkLines = (tabId: number, failedOnly = false): string[] =>
   (held.get(tabId)?.network ?? [])
     .filter((r) => !failedOnly || !/^(pending|[123]\d\d)$/.test(r.status))
     .map((r) => `#${r.n} ${r.method} ${r.status} ${r.type} ${r.url}`);
+
+export const networkEntries = (tabId: number): readonly NetworkEntry[] => [...(held.get(tabId)?.network ?? [])];
 
 export const requestOf = (tabId: number, n: number): Readonly<NetworkEntry> | undefined => held.get(tabId)?.network.find((r) => r.n === n);
 
