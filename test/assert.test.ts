@@ -48,6 +48,15 @@ describe("browser_assert", () => {
     expect(result).toEqual({ ok: false, error: "VERIFICA FALLITA\n✖ nessun errore in console (1: leggili con browser_console)" });
   });
 
+  it("ignores the icon the browser asks for by itself", async () => {
+    await run({ noConsoleErrors: "true" });
+    const entry = (url: string) => ({ entry: { level: "error", text: "Failed to load resource: 404", url } });
+    fake.emit(1, "Log.entryAdded", entry("https://a.it/favicon.ico"));
+    await expect(run({ noConsoleErrors: "true" })).resolves.toMatchObject({ ok: true });
+    fake.emit(1, "Log.entryAdded", entry("https://a.it/app.js"));
+    await expect(run({ noConsoleErrors: "true" })).resolves.toMatchObject({ ok: false });
+  });
+
   it("does not certify the network before it was being recorded", async () => {
     const first = await run({ noFailedRequests: "true" });
     expect(first).toMatchObject({ ok: false, error: expect.stringContaining("ricarica la pagina") });

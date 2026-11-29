@@ -468,7 +468,8 @@ async function assertPage(tabId: number, args: Record<string, unknown>): Promise
     }
     if (url) checks.push([!!(await chrome.tabs.get(tabId)).url?.includes(url), `l'URL contiene "${url}"`]);
     if (noErrors) {
-      const errors = consoleLines(tabId).filter((l) => /^\[(error|exception)\]/.test(l)).length;
+      // The browser asks for /favicon.ico on its own: a site without one is not broken.
+      const errors = consoleLines(tabId).filter((l) => /^\[(error|exception)\]/.test(l) && !/\/favicon\.ico\)$/.test(l)).length;
       checks.push([!errors, `nessun errore in console${errors ? ` (${errors}: leggili con browser_console)` : ""}`]);
     }
     if (noFailures) {
