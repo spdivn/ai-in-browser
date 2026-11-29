@@ -14,11 +14,13 @@ export class HubClient {
   private nextId = 1;
   private pending = new Map<number, (r: ToolResult) => void>();
 
+  /** Remembers the hub's socket path and access token; nothing is opened until the first call. */
   constructor(
     private path: string,
     private token: string,
   ) {}
 
+  /** Runs a browser tool through the hub. Never rejects: connection problems and timeouts come back as tool errors. */
   async call(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     let sock: net.Socket;
     try {
@@ -41,12 +43,14 @@ export class HubClient {
     });
   }
 
+  /** Closes the connection for good: later calls fail instead of reconnecting. */
   close(): void {
     this.closed = true;
     this.connectingSock?.destroy();
     this.sock?.destroy();
   }
 
+  /** Returns the open socket, or connects; calls made while connecting share the same attempt. */
   private connect(): Promise<net.Socket> {
     if (this.closed) return Promise.reject(new Error("client closed"));
     if (this.sock && !this.sock.destroyed) return Promise.resolve(this.sock);
@@ -56,12 +60,14 @@ export class HubClient {
     return this.connecting;
   }
 
+  /** Opens the socket, authenticates with the token and routes each result to the call that waits for it. */
   private doConnect(): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
       const sock = net.createConnection(this.path);
       this.connectingSock = sock;
       const decoder = new LineDecoder();
       let authed = false;
+      /** Gives up this connection attempt and rejects it. */
       const fail = (e: Error) => {
         if (this.connectingSock === sock) this.connectingSock = undefined;
         sock.destroy();

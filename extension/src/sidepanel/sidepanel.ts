@@ -25,6 +25,7 @@ import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
 import { DEFAULT_THEME, applyTheme, type Scheme, type ThemeSettings } from "./theme";
 
+/** The page element with this id. */
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const statusEl = $("status");
 const chatTitleEl = $("chat-title");
@@ -97,6 +98,7 @@ const TOOL_STATUS: Record<string, Key> = {
   error: "tool.failed",
 };
 
+/** Shows the chosen permission mode in the selector and its warnings. */
 function setMode(mode: Mode): void {
   for (const r of modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")) r.checked = r.value === mode;
   $("all-warning").hidden = mode !== "all";
@@ -179,6 +181,7 @@ const settingsReady = chrome.storage.local
   })
   .catch(() => {});
 
+/** Whether a dialog or popover is open, so that shortcuts leave the keyboard to it. */
 function isOverlayOpen(): boolean {
   if (document.querySelector("dialog[open]")) return true;
   try {
@@ -193,6 +196,7 @@ const toEndEl = $<HTMLButtonElement>("to-end");
 let stick = true;
 let lastScrollTop = 0;
 
+/** Keeps the chat scrolled to the bottom unless the user scrolled up. */
 function scrollToEnd(force = false): void {
   if (force) stick = true;
   toEndEl.hidden = stick;
@@ -209,6 +213,7 @@ chatEl.addEventListener("scroll", () => {
 });
 toEndEl.onclick = () => scrollToEnd(true);
 
+/** Appends a message element to the chat. */
 function add(cls: string, text = ""): HTMLElement {
   const el = document.createElement("div");
   el.className = cls;
@@ -219,6 +224,7 @@ function add(cls: string, text = ""): HTMLElement {
   return el;
 }
 
+/** The element holding a user bubble's text, created on first use. */
 function userTextEl(bubble: HTMLElement): HTMLElement {
   let t = bubble.querySelector<HTMLElement>(".msg-text");
   if (!t) {
@@ -251,6 +257,7 @@ function addUserImage(bubble: HTMLElement, img: { mimeType: string; data?: strin
   scrollToEnd();
 }
 
+/** Draws the thumbnails of the attached images. */
 function renderThumbs(): void {
   thumbsEl.hidden = pendingImages.length === 0;
   thumbsEl.replaceChildren(
@@ -275,6 +282,7 @@ function renderThumbs(): void {
   );
 }
 
+/** Attaches image files to the next prompt, up to the limit. */
 async function addImages(files: Iterable<File>): Promise<void> {
   for (const file of files) {
     if (pendingImages.length >= MAX_IMAGES) {
@@ -290,6 +298,7 @@ async function addImages(files: Iterable<File>): Promise<void> {
   }
 }
 
+/** Closes the answer being streamed, so that the next text starts a new bubble. */
 const endAgent = () => {
   agentEl = null;
   agentText = "";
@@ -298,6 +307,7 @@ const endAgent = () => {
   userText = "";
 };
 
+/** Enables or disables the composer's controls according to the current state. */
 function refreshComposer(): void {
   sendEl.disabled = !ready || busy || submitting;
   stopEl.hidden = !busy;
@@ -355,6 +365,7 @@ function addStep(name: string, status: string, text: string, detail: string | un
   scrollToEnd();
 }
 
+/** Writes the one-line summary of the browser steps of an answer. */
 function renderStepsSummary(el: HTMLDetailsElement): void {
   const items = el.querySelectorAll("li");
   const last = items[items.length - 1]?.textContent ?? "";
@@ -369,11 +380,13 @@ function dropRunningSteps(): void {
   else stepsEl.remove();
 }
 
+/** Shows or hides the technical details. */
 function setDebug(on: boolean): void {
   debugEl.checked = on;
   document.body.classList.toggle("debug", on);
 }
 
+/** Applies a theme and reflects it in the controls. */
 function setTheme(t: ThemeSettings): void {
   theme = t;
   applyTheme(document.documentElement, t);
@@ -382,6 +395,7 @@ function setTheme(t: ThemeSettings): void {
   themesEl.hidden = !!t.contrast;
 }
 
+/** Applies a theme with a cross-fade and stores it. */
 function saveTheme(t: ThemeSettings): void {
   // A cross-fade between the old and new colors.
   if (document.startViewTransition && !reducedMotion.matches) document.startViewTransition(() => setTheme(t));
@@ -389,6 +403,7 @@ function saveTheme(t: ThemeSettings): void {
   void chrome.storage.local.set({ theme: t });
 }
 
+/** Switches the panel between waiting for the user and Copilot working. */
 function setBusy(b: boolean): void {
   busy = b;
   if (b) setBot("thinking");
@@ -407,12 +422,14 @@ function setActivity(text: string): void {
   if (busy) setStatus(text, "busy");
 }
 
+/** Shows the current chat's title in the header. */
 function renderHeader(): void {
   const title = chats.find((c) => c.id === currentChat)?.title ?? "Copilot";
   chatTitleEl.textContent = title;
   chatTitleEl.title = title;
 }
 
+/** Renames the current chat after the title Copilot proposed. */
 function onTitle(title: string): void {
   if (!currentChat || !title) return;
   chats = renameChat(chats, currentChat, title);
@@ -423,6 +440,7 @@ function onTitle(title: string): void {
 /** What the header would say if nothing was waiting for the user. */
 let statusNow: [string, string] = ["", ""];
 
+/** Writes the status line; a pending confirmation takes precedence. */
 function setStatus(text: string, cls: string): void {
   statusNow = [text, cls];
   const waiting = cards.size > 0 && cls !== "error" && cls !== "exited";
@@ -438,6 +456,7 @@ function refreshWaiting(): void {
   refreshComposer();
 }
 
+/** Shows Copilot's state when no answer is running. */
 function renderCopilotStatus(): void {
   if (!copilotStatus || busy) return;
   const { state, message } = copilotStatus;
@@ -471,17 +490,20 @@ function applyLang(lang: Lang): void {
   }
 }
 
+/** Warns when the installed host is from another version. */
 function renderHostWarning(): void {
   hostWarningEl.hidden = !hostMismatch;
   hostWarningEl.textContent = hostMismatch ? t("hostMismatch", { host: hostMismatch.host ?? t("hostMismatch.old"), ext: hostMismatch.ext }) : "";
 }
 
+/** Shows or hides the banner, optionally with a retry button. */
 function showBanner(text: string | null, retry = false): void {
   bannerEl.hidden = !text;
   bannerTextEl.textContent = text ?? "";
   bannerRetryEl.hidden = !retry;
 }
 
+/** Empties the chat for a new session. */
 function clearTranscript(): void {
   messagesEl.replaceChildren();
   chatEl.classList.remove("has-messages");
@@ -499,6 +521,7 @@ function clearTranscript(): void {
   setBusy(false);
 }
 
+/** Draws one piece of Copilot's streamed update. */
 function renderUpdate(v: UpdateView): void {
   if (!v) return;
   if (v.kind === "user-text") {
@@ -614,6 +637,7 @@ function editButton(bubble: HTMLElement): HTMLButtonElement {
   });
 }
 
+/** Removes the retry buttons of earlier errors. */
 const dropRetry = () => messagesEl.querySelectorAll(".retry").forEach((el) => el.remove());
 
 /** Sends the last prompt again: only offered under the latest answer or error. */
@@ -630,6 +654,7 @@ function offerRetry(under: Element | null | undefined): void {
   );
 }
 
+/** Renders a finished piece of the answer as markdown, with copy buttons. */
 function renderAnswer(el: HTMLElement, body: string): void {
   el.dataset.source = body;
   el.replaceChildren(renderMarkdown(body));
@@ -649,6 +674,7 @@ function insertQuote(text: string): void {
   recall = -1;
 }
 
+/** Remembers a sent prompt for recall with the arrow keys. */
 function rememberPrompt(text: string): void {
   promptHistory = pushHistory(promptHistory, text);
   recall = -1;
@@ -739,6 +765,7 @@ function renderSlash(reset = true): void {
   slashListEl.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
 }
 
+/** Draws the chips of mentioned tabs and attached selections. */
 function renderMentions(): void {
   mentionsEl.hidden = mentions.length === 0 && snippets.length === 0;
   const chips = snippets.map((s) => {
@@ -772,6 +799,7 @@ function renderMentions(): void {
   );
 }
 
+/** Attaches a tab mentioned with @ to the next prompt. */
 function addMention(id: number, title: string): void {
   if (mentions.some((m) => m.id === id)) return;
   if (mentions.length >= MAX_MENTIONS) {
@@ -782,6 +810,7 @@ function addMention(id: number, title: string): void {
   renderMentions();
 }
 
+/** Attaches selected page text to the next prompt. */
 function addSnippet(selection: Selection): void {
   if (snippets.some((s) => s.text === selection.text && s.url === selection.url)) return;
   if (snippets.length >= MAX_SNIPPETS) {
@@ -809,6 +838,7 @@ async function renderTabMenu(): Promise<void> {
   renderSlash(false);
 }
 
+/** Fills the composer from the chosen menu entry. */
 function completeSlash(entry: MenuEntry): void {
   if (entry.kind === "hint") return;
   if (entry.kind === "tab") {
@@ -854,6 +884,7 @@ function runChoice(entry: MenuEntry): void {
   inputEl.focus();
 }
 
+/** Asks Copilot to use the selected model and remembers it. */
 function switchModel(): void {
   post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
   void chrome.storage.local.set({ model: modelEl.value });
@@ -953,16 +984,19 @@ async function startSession(resumeId?: string, auto = false): Promise<void> {
   });
 }
 
+/** The date formatter for chat entries in a language. */
 const dateFormat = (lang: Lang) =>
   new Intl.DateTimeFormat(lang === "en" ? "en-GB" : "it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 let DATE_FMT = dateFormat("it");
 
+/** Saves and redraws the recent chats. */
 const storeChats = (list: ChatEntry[]) => {
   chats = list;
   renderChats();
   void chrome.storage.local.set({ chats }).catch(() => {});
 };
 
+/** A small icon button of a chat entry. */
 function chatButton(cls: string, symbol: string, label: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
@@ -980,6 +1014,7 @@ function renameInput(c: ChatEntry): HTMLInputElement {
   input.className = "chat-rename";
   input.value = c.title;
   input.setAttribute("aria-label", t("history.rename"));
+  /** Ends the renaming of a chat, saving or discarding the new name. */
   const finish = (save: boolean) => {
     if (renaming !== c.id) return;
     renaming = undefined;
@@ -995,6 +1030,7 @@ function renameInput(c: ChatEntry): HTMLInputElement {
   return input;
 }
 
+/** Draws the recent chats that match the search. */
 function renderChats(): void {
   renderHeader();
   const shown = searchChats(chats, chatSearchEl.value);
@@ -1047,6 +1083,7 @@ const usageEl = $<HTMLButtonElement>("usage");
 const contextTierEl = $<HTMLSelectElement>("context-tier");
 const agentEl2 = $<HTMLSelectElement>("agent");
 const COMPACT_AT = 80;
+/** Short form of a token count. */
 const tokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /** How full the model's context is, as the CLI's /context counts it. */
@@ -1064,6 +1101,7 @@ function renderUsage(used: number, size: number): void {
   $("usage-detail").textContent = t("usage.detail", { used: used.toLocaleString(getLang()), size: size.toLocaleString(getLang()), percent });
 }
 
+/** Fills the agent selector, keeping the chosen one. */
 function renderAgents(list: string[]): void {
   const chosen = agentEl2.dataset.chosen ?? "";
   const none = agentEl2.options[0]!;
@@ -1108,6 +1146,7 @@ function offerIssue(report: string): void {
 let suites: QaSuite[] = [];
 let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[]; checks: { check: string; ok: boolean }[] } | undefined;
 
+/** Sends the next case of the running suite. */
 function runCase(): void {
   if (!running) return;
   const { suite, results } = running;
@@ -1133,6 +1172,7 @@ function suiteStep(answer: string | undefined): void {
   line.append(labelButton("retry", "suite.report", () => download(fileName(suite.name, "md"), report, "text/markdown")));
 }
 
+/** Starts a QA suite. */
 function runSuite(suite: QaSuite): void {
   if (!ready || busy || running || suite.cases.length === 0) return;
   (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
@@ -1141,7 +1181,9 @@ function runSuite(suite: QaSuite): void {
   runCase();
 }
 
+/** Draws the buttons that start each suite. */
 function renderSuites(): void {
+  /** A button that starts one suite. */
   const button = (suite: QaSuite, cls: string) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -1163,6 +1205,7 @@ function renderSuites(): void {
 const profileEl = $<HTMLSelectElement>("profile");
 let profiles: Profile[] = [];
 
+/** Fills the project profile selector. */
 function renderProfiles(chosen: unknown): void {
   profileEl.replaceChildren(
     profileEl.options[0]!,
@@ -1224,6 +1267,7 @@ function recover(state: CopilotState): void {
   }
 }
 
+/** Reacts to a message coming from the host: status, session, models, answer end and so on. */
 function onHub(msg: HubToExt): void {
   switch (msg.type) {
     case "status":
@@ -1353,6 +1397,7 @@ function countdown(id: string, expiresAt: number): HTMLElement {
   // Not read aloud every second.
   el.setAttribute("aria-hidden", "true");
   const total = Math.max(1, expiresAt - Date.now());
+  /** Updates the countdown of a confirmation card. */
   const tick = () => {
     const left = Math.max(0, expiresAt - Date.now());
     el.textContent = t("confirm.expires", { s: Math.ceil(left / 1000) });
@@ -1364,6 +1409,7 @@ function countdown(id: string, expiresAt: number): HTMLElement {
   return el;
 }
 
+/** Shows a card that asks the user something, with its buttons. */
 function addCard(
   id: string,
   kind: string,
@@ -1433,6 +1479,7 @@ function addFileCard(id: string, description: string): void {
   const input = document.createElement("input");
   input.type = "file";
   input.setAttribute("aria-label", t("file.choose"));
+  /** Sends the chosen file, or the refusal, and closes the card. */
   const reply = (file: PickedFile | null) => {
     removeCard(id);
     post({ type: "file.reply", id, file });
@@ -1458,6 +1505,7 @@ function addFileCard(id: string, description: string): void {
   refreshWaiting();
 }
 
+/** Closes a card. */
 function removeCard(id: string): void {
   const card = cards.get(id);
   cards.delete(id);
@@ -1478,12 +1526,14 @@ async function removeAnimated(el: HTMLElement): Promise<void> {
   el.remove();
 }
 
+/** Hands the page content to whoever asked for it. */
 function resolvePageContext(r: { context?: PageContext; error?: string }): void {
   const resolve = pageContextResolver;
   pageContextResolver = null;
   resolve?.(r);
 }
 
+/** Opens the connection to the service worker, reconnecting when it drops. */
 function connect(): void {
   reconnectTimer = undefined;
   const p = chrome.runtime.connect({ name: "sidepanel" });
@@ -1518,6 +1568,7 @@ function onDisconnect(p: chrome.runtime.Port): void {
   reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
 }
 
+/** Sends a message to the service worker; false when disconnected. */
 function post(m: PanelToSw): boolean {
   try {
     port.postMessage(m);
@@ -1530,6 +1581,7 @@ function post(m: PanelToSw): boolean {
   }
 }
 
+/** Handles one message from the service worker. */
 function onMessage(m: SwToPanel): void {
   switch (m.type) {
     case "hub":
@@ -1564,6 +1616,7 @@ function onMessage(m: SwToPanel): void {
       break;
     }
     case "confirm": {
+      /** Answers a confirmation card. */
       const reply = (choice: ConfirmChoice) => post({ type: "confirm.reply", id: m.id, choice });
       const buttons: Parameters<typeof addCard>[3] = [{ label: t("allow"), onClick: () => reply("allow"), key: "y" }];
       if (m.canAllowTurn) buttons.push({ label: t("allowTurn"), onClick: () => reply("turn") });
@@ -1658,6 +1711,7 @@ function onMessage(m: SwToPanel): void {
   }
 }
 
+/** Asks the service worker for the content of a page. */
 function requestPageContext(tabId?: number): Promise<{ context?: PageContext; error?: string }> {
   return new Promise((resolve) => {
     pageContextResolver = resolve;
@@ -1688,6 +1742,7 @@ async function renderContext(): Promise<void> {
   if (known && !chatEl.classList.contains("has-messages")) post({ type: "page.hints" });
 }
 
+/** Offers actions that fit the current page (form, table). */
 function renderPageHints(hints: { form: boolean; table: boolean }): void {
   const wanted = [hints.form && ("form" as const), hints.table && ("table" as const)].filter((h) => !!h);
   pageHintsEl.replaceChildren(
@@ -1732,6 +1787,7 @@ async function instructionsToSend(): Promise<{ text: string; keys: string[] } | 
   return dueInstructions(instructions, hostOf(tab?.url), sentInstructions);
 }
 
+/** Sends what is in the composer, with its attachments. */
 async function submit(): Promise<void> {
   const typed = inputEl.value.trim();
   if (ready && (modelCommand(typed) || askForText(typed))) return;
@@ -1807,6 +1863,7 @@ function runFromMenu(m: Extract<SwToPanel, { type: "composer.run" }>): void {
   if (!draftInProgress && !busy) composerEl.requestSubmit();
 }
 
+/** Puts the element picked on the page into the composer. */
 function onPicked(element: { selector: string; text: string; html: string }): void {
   insertQuote([t("pick.quote"), `${t("pick.selector")}: ${element.selector}`, `${t("pick.text")}: ${element.text}`, `HTML: ${element.html}`].join("\n"));
 }
@@ -1885,6 +1942,7 @@ inputEl.addEventListener("paste", (e) => {
   if (!e.clipboardData?.getData?.("text/plain")) e.preventDefault();
   void addImages(files);
 });
+/** Whether a drag carries files. */
 const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes("Files");
 composerEl.addEventListener("dragover", (e) => {
   if (!hasFiles(e)) return;
@@ -1934,6 +1992,7 @@ stopEl.onclick = () => void post({ type: "hub", msg: { type: "cancel" } });
 $("new-session").onclick = () => void startSession();
 bannerRetryEl.onclick = () => post({ type: "hub.retry" });
 const allDialogEl = $<HTMLDialogElement>("all-dialog");
+/** Stores the permission mode. */
 const savePermMode = (mode: Mode) => chrome.storage.local.set({ perm: { ...perm, mode } });
 modeEl.addEventListener("keydown", (e) => {
   const radios = [...modeEl.querySelectorAll<HTMLInputElement>("input[name=mode]")];
@@ -1988,6 +2047,7 @@ void chrome.storage.local
 $("settings").addEventListener("toggle", (e) => {
   if ((e as ToggleEvent).newState === "open") post({ type: "hub", msg: { type: "agents.list", cwd } });
 });
+/** Closes the history menu. */
 const closeHistory = () => (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
 $("bug-report").onclick = () => {
   closeHistory();

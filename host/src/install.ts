@@ -18,6 +18,7 @@ import {
 } from "./install-lib";
 import { appDir, configPath, tokenPath } from "./paths";
 
+/** Prints an installation error and exits with status 1. */
 function fail(msg: string): never {
   console.error(`✖ ${msg}`);
   process.exit(1);

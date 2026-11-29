@@ -14,6 +14,7 @@ export interface BugData {
   screenshot?: string;
 }
 
+/** A fenced block of lines, or a placeholder when there are none. */
 const block = (lines: string[], empty: string) => (lines.length ? ["```", ...lines.map((l) => l.replace(/```/g, "ˋˋˋ")), "```"] : [empty]);
 
 /** Builds the report; everything read from the page loses personal data, the screenshot stays as taken. */

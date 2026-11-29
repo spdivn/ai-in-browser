@@ -86,6 +86,7 @@ const isToolInfo = (u: SessionUpdate) =>
   u.sessionUpdate === "agent_message_chunk" &&
   /^Info: (Disabled tools|Unknown tool name)/.test(String((u.content as { text?: unknown } | undefined)?.text ?? ""));
 
+/** Reads Copilot's model list, dropping duplicates and malformed entries. */
 function parseModels(raw: any): ModelsState | undefined {
   if (!raw || !Array.isArray(raw.availableModels)) return undefined;
   const seen = new Set<string>();
@@ -141,6 +142,7 @@ export function parseEffort(raw: unknown): EffortState {
   return { current: available.length ? String(option.currentValue ?? "") : "", available };
 }
 
+/** Rejects with a labelled error when a promise does not settle in time. */
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
@@ -159,6 +161,7 @@ export class AcpSession {
   private modeState?: AgentModeState;
   private spent = { input: 0, output: 0 };
 
+  /** Prepares a session; `copilot` is only spawned by `start`. */
   constructor(
     private copilotPath: string,
     private events: AcpEvents,
@@ -238,6 +241,7 @@ export class AcpSession {
     };
 
     let finished = false;
+    /** Runs once when the copilot process ends or fails: rejects what is pending and reports the exit. */
     const finish = (code: number | null, err: Error) => {
       if (finished) return;
       finished = true;
@@ -303,6 +307,7 @@ export class AcpSession {
     }
   }
 
+  /** Sends the user's message and resolves with the reason the answer stopped, after reporting token use. */
   async prompt(blocks: PromptBlock[]): Promise<string> {
     if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
     const res = await this.peer.request<{ stopReason: string; usage?: { inputTokens?: number; outputTokens?: number } }>("session/prompt", {
@@ -317,20 +322,24 @@ export class AcpSession {
     return res.stopReason;
   }
 
+  /** The current Copilot session id, if one is open. */
   id(): string | undefined {
     return this.sessionId;
   }
 
+  /** The models offered by Copilot and the one in use. */
   models(): ModelsState | undefined {
     return this.modelState;
   }
 
+  /** Switches the model of the open session. */
   async setModel(modelId: string): Promise<void> {
     if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
     await this.peer.request("session/set_model", { sessionId: this.sessionId, modelId });
     if (this.modelState) this.modelState = { ...this.modelState, current: modelId };
   }
 
+  /** The reasoning effort levels of the current model and the one in use. */
   effort(): EffortState | undefined {
     return this.effortState;
   }
@@ -338,6 +347,7 @@ export class AcpSession {
   /** Ignored when the current model does not offer `value`. */
   async setEffort(value: string): Promise<void> {
     if (!this.effortState?.available.includes(value)) return;
+    /** Asks Copilot to apply the chosen effort, with a time limit. */
     const set = () => {
       if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
       const params = { sessionId: this.sessionId, configId: EFFORT_ID, value };
@@ -354,10 +364,12 @@ export class AcpSession {
     this.effortState = { ...this.effortState, current: value };
   }
 
+  /** The available working modes (agent, plan) and the one in use. */
   agentMode(): AgentModeState | undefined {
     return this.modeState;
   }
 
+  /** Switches between agent and plan mode; unknown modes are ignored. */
   async setAgentMode(mode: AgentMode): Promise<void> {
     if (!this.modeState?.available.includes(mode)) return;
     if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
@@ -372,11 +384,13 @@ export class AcpSession {
     return parseSessions(await withTimeout(this.peer.request("session/list", {}), HANDSHAKE_TIMEOUT_MS, "session/list"));
   }
 
+  /** Asks Copilot to stop the current answer and withdraws its pending permission requests. */
   cancel(): void {
     abortAll(this.permAborts);
     if (this.peer && this.sessionId) this.peer.notify("session/cancel", { sessionId: this.sessionId });
   }
 
+  /** Ends the session and the copilot process. */
   stop(): void {
     const p = this.proc;
     const peer = this.peer;
@@ -392,6 +406,7 @@ export class AcpSession {
     if (p) this.kill(p);
   }
 
+  /** Kills copilot; on Windows the whole process tree, since a shell sits in between. */
   private kill(p: ChildLike): void {
     if (this.platform === "win32" && p.pid) {
       // proc.kill() would only kill the cmd.exe shell, not copilot itself.
@@ -406,6 +421,7 @@ export class AcpSession {
   }
 }
 
+/** Aborts every pending request in the set and empties it. */
 function abortAll(set: Set<AbortController>): void {
   for (const ac of set) ac.abort();
   set.clear();

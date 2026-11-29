@@ -1,5 +1,6 @@
 import type { SwToPanel } from "../messages";
 
+/** The text of a message when it is a piece of Copilot's answer. */
 const chunkText = (m: SwToPanel | undefined): string | undefined => {
   if (m?.type !== "hub" || m.msg.type !== "session.update" || m.msg.update.sessionUpdate !== "agent_message_chunk") return undefined;
   const content = m.msg.update.content as { type?: string; text?: string } | undefined;

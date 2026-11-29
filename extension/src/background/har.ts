@@ -28,8 +28,10 @@ export async function textBodies(entries: readonly NetworkEntry[], get: (request
   return bodies;
 }
 
+/** The value of a header, or an empty string. */
 const headerValue = (headers: { name: string; value: string }[], name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
+/** The query parameters of an address. */
 function queryOf(url: string): { name: string; value: string }[] {
   try {
     return [...new URL(url).searchParams].map(([name, value]) => ({ name, value }));
@@ -38,6 +40,7 @@ function queryOf(url: string): { name: string; value: string }[] {
   }
 }
 
+/** One recorded request as a HAR entry, with secrets redacted. */
 function entryOf(r: NetworkEntry, body: string | undefined) {
   const url = redactUrl(r.url);
   const requestHeaders = headerPairs(r.requestHeaders);
@@ -70,6 +73,7 @@ function entryOf(r: NetworkEntry, body: string | undefined) {
   };
 }
 
+/** The whole HAR file as text, with personal data removed from every string. */
 export function toHar(entries: readonly NetworkEntry[], version: string, bodies: ReadonlyMap<number, string> = new Map()): string {
   const log = { version: "1.2", creator: { name: "copilot-in-browser", version }, entries: entries.map((r) => entryOf(r, bodies.get(r.n))) };
   // Every string of the file: addresses and card numbers hide in URLs, headers and bodies alike.

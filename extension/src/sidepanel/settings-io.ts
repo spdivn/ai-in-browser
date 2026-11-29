@@ -20,15 +20,21 @@ export interface Backup {
 
 const APP = "copilot-in-browser";
 
+/** The settings file content. */
 export const exportBackup = (backup: Backup): string => `${JSON.stringify({ app: APP, version: 1, ...backup }, null, 2)}\n`;
 
+/** Whether a value is a plain object. */
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** The value if it is an array, otherwise an empty one. */
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const HOST = /^(?=.{3,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/** The valid, unique host names of an imported list. */
 const hosts = (v: unknown) => [...new Set(list(v).filter((h): h is string => typeof h === "string" && HOST.test(h)))];
+/** An imported string, truncated; empty when it is not one. */
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const COLOR = /^#[0-9a-f]{6}$/i;
 
+/** The imported theme, or undefined when it is not valid. */
 function themeOf(v: unknown): ThemeSettings | undefined {
   if (!isObject(v) || !isObject(v.custom)) return undefined;
   const { scheme, preset, contrast, custom } = v;
@@ -42,6 +48,7 @@ function themeOf(v: unknown): ThemeSettings | undefined {
 /** One line: that is how a case is edited. */
 const line = (v: unknown, max: number) => text(v, max).replace(/\s+/g, " ").trim();
 
+/** The well formed QA suites of an imported file. */
 const suitesOf = (v: unknown): QaSuite[] =>
   list(v).flatMap((s) => {
     if (!isObject(s)) return [];
@@ -63,6 +70,7 @@ const suitesOf = (v: unknown): QaSuite[] =>
 /** The same shape the host accepts for --agent. */
 const AGENT = /^[\w.-]+(:[\w.-]+)?$/;
 
+/** The well formed project profiles of an imported file. */
 const profilesOf = (v: unknown): Profile[] =>
   list(v).flatMap((p) => {
     if (!isObject(p)) return [];

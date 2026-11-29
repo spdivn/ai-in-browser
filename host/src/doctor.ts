@@ -8,6 +8,7 @@ import { formatChecks, probeHub, runChecks } from "./doctor-lib";
 
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 
+/** The extension ID to check: the `--extension-id` argument, otherwise the one derived from the built manifest's key. */
 function extensionId(argv: string[]): string | undefined {
   const i = argv.indexOf("--extension-id");
   if (i >= 0) return isValidExtensionId(argv[i + 1]) ? argv[i + 1] : undefined;

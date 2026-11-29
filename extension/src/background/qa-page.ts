@@ -75,10 +75,13 @@ export function uploadFile(ref: string, name: string, content: string, mimeType:
 export function locatorOf(ref: string): { locator: string; secret: boolean; select: boolean } | null {
   const el = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs?.get(ref);
   if (!el || !el.isConnected) return null;
+  /** Quotes a string for the generated test code. */
   const q = (s: string) => JSON.stringify(s);
+  /** Collapses spaces; empty for no text. */
   const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
   const secret = el instanceof HTMLInputElement && el.type === "password";
   const select = el instanceof HTMLSelectElement;
+  /** A CSS selector that reaches the element. */
   const css = (node: Element): string => {
     const parts: string[] = [];
     for (let n: Element | null = node; n && n !== document.documentElement; n = n.parentElement) {
@@ -92,6 +95,7 @@ export function locatorOf(ref: string): { locator: string; secret: boolean; sele
     }
     return parts.join(" > ");
   };
+  /** Chooses the most robust Playwright locator: test id, role and name, label, placeholder, then CSS. */
   const make = (): string => {
     const testId = el.getAttribute("data-testid");
     if (testId) return `page.getByTestId(${q(testId)})`;
@@ -140,6 +144,7 @@ export function uploadBytes(ref: string, name: string, mimeType: string, data: s
 
 /** The Playwright expression that reaches this frame: its iframe elements, from the page or from a frame found by address. */
 export function framePath(): string {
+  /** A CSS selector that reaches the element within its own document. */
   const css = (node: Element): string => {
     const parts: string[] = [];
     for (let n: Element | null = node; n && n !== n.ownerDocument.documentElement; n = n.parentElement) {

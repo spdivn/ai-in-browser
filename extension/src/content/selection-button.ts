@@ -11,11 +11,13 @@ let enabled = false;
 let accent = "#8250d8";
 let host: HTMLElement | undefined;
 
+/** Removes the floating button. */
 function hide(): void {
   host?.remove();
   host = undefined;
 }
 
+/** One action of the floating button. */
 function button(label: string, action: SelectionMessage["action"], text: string): HTMLButtonElement {
   const b = document.createElement("button");
   b.type = "button";
@@ -31,6 +33,7 @@ function button(label: string, action: SelectionMessage["action"], text: string)
   return b;
 }
 
+/** Draws the actions next to the selected text. */
 function show(text: string, rect: DOMRect): void {
   hide();
   host = document.createElement(HOST_TAG);
@@ -51,6 +54,7 @@ function show(text: string, rect: DOMRect): void {
   document.documentElement.append(host);
 }
 
+/** Shows or hides the button according to the current selection. */
 function check(): void {
   const selection = window.getSelection();
   const text = String(selection ?? "").trim();
@@ -69,6 +73,7 @@ function check(): void {
   show(text.slice(0, MAX_TEXT), rect);
 }
 
+/** Whether an event happened on our own button. */
 const inside = (e: Event) => !!host && e.composedPath().includes(host);
 // The selection is final only after the event has been handled.
 document.addEventListener("mouseup", (e) => void (e.isTrusted && !inside(e) && setTimeout(check, 0)), true);
@@ -79,6 +84,7 @@ document.addEventListener("keyup", (e) => {
 document.addEventListener("mousedown", (e) => void (!inside(e) && hide()), true);
 document.addEventListener("scroll", hide, { capture: true, passive: true });
 
+/** Re-reads the settings that decide whether and how the button appears. */
 async function refresh(): Promise<void> {
   const r = await chrome.storage.local.get(["selectionButton", "lang", "perm", "theme"]);
   const colors = readableColors({ ...DEFAULT_THEME, ...(r.theme as Partial<ThemeSettings> | undefined), contrast: false });

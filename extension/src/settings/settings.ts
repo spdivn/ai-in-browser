@@ -11,7 +11,9 @@ import { exportBackup, mergeBackup, parseBackup, type Backup } from "../sidepane
 import { renderSwatches } from "../sidepanel/swatches";
 import { DEFAULT_THEME, applyTheme, type Scheme, type ThemeSettings } from "../sidepanel/theme";
 
+/** The page element with this id. */
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+/** Saves settings; the panel and the service worker react to the change. */
 const store = (values: Record<string, unknown>) => void chrome.storage.local.set(values).catch(() => {});
 
 let perm: PermissionState = DEFAULT_PERMISSIONS;
@@ -22,6 +24,7 @@ let activityLog: ActivityEntry[] = [];
 
 // Sections.
 const tabs = [...document.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+/** Shows one section of the settings page. */
 function showTab(name: string): void {
   const known = tabs.some((b) => b.dataset.tab === name) ? name : "general";
   for (const b of tabs) {
@@ -77,6 +80,7 @@ function typedHost(raw: string): string | undefined {
   return raw && host?.includes(".") && !/\s/.test(raw) ? host : undefined;
 }
 
+/** A "remove" button for a list entry. */
 function removeButton(name: string, onClick: () => void): HTMLButtonElement {
   const rm = document.createElement("button");
   rm.type = "button";
@@ -104,6 +108,7 @@ function entry(name: string, preview: string, remove: () => void): HTMLLIElement
   return li;
 }
 
+/** Draws the allowed and excluded sites. */
 function renderSites(): void {
   for (const { key, list } of SITE_LISTS) {
     const hosts = perm[key] ?? [];
@@ -148,6 +153,7 @@ function storePrompts(list: SavedPrompt[]): void {
   store({ savedPrompts });
 }
 
+/** Draws the saved prompts. */
 function renderPrompts(): void {
   $("prompt-list").replaceChildren(
     ...savedPrompts.map((p) =>
@@ -181,12 +187,14 @@ const instructionsEl = $<HTMLTextAreaElement>("instructions");
 const siteHostEl = $<HTMLInputElement>("site-host");
 const siteTextEl = $<HTMLTextAreaElement>("site-text");
 
+/** Saves and redraws the standing instructions. */
 function storeInstructions(next: Instructions): void {
   instructions = next;
   renderInstructions();
   store({ instructions });
 }
 
+/** Draws the global and per-site instructions. */
 function renderInstructions(): void {
   if (document.activeElement !== instructionsEl) instructionsEl.value = instructions.global;
   $("site-list").replaceChildren(
@@ -220,12 +228,14 @@ let suites: QaSuite[] = [];
 const suiteNameEl = $<HTMLInputElement>("suite-name");
 const suiteCasesEl = $<HTMLTextAreaElement>("suite-cases");
 
+/** Saves and redraws the QA suites. */
 function storeSuites(list: QaSuite[]): void {
   suites = list;
   renderSuites();
   store({ qaSuites: list });
 }
 
+/** Draws the QA suites with their edit and remove buttons. */
 function renderSuites(): void {
   $("suite-list").replaceChildren(
     ...suites.map((suite) => {
@@ -265,12 +275,14 @@ $<HTMLFormElement>("suite-form").addEventListener("submit", (e) => {
 let profiles: Profile[] = [];
 const profileNameEl = $<HTMLInputElement>("profile-name");
 
+/** Saves and redraws the project profiles. */
 function storeProfiles(list: Profile[]): void {
   profiles = list;
   renderProfiles();
   store({ profiles: list });
 }
 
+/** Draws the project profiles. */
 function renderProfiles(): void {
   $("profile-list").replaceChildren(
     ...profiles.map((p) =>
@@ -327,6 +339,7 @@ async function importSettings(file: File): Promise<void> {
   importErrorEl.hidden = !!pendingImport;
   importErrorEl.textContent = pendingImport ? "" : t("backup.invalid");
   if (!pendingImport) return;
+  /** Items one per line, or a dash when there are none. */
   const lines = (items: string[]) => (items.length ? `\n${items.join("\n")}` : "—");
   $("import-summary").textContent = t("backup.confirm", {
     prompts: lines(pendingImport.savedPrompts.map((p) => `/${p.name}: ${p.text}`)),
@@ -371,6 +384,7 @@ const customColorsEl = $("custom-colors");
 const colorFromEl = $<HTMLInputElement>("color-from");
 const colorToEl = $<HTMLInputElement>("color-to");
 
+/** Applies a theme and reflects it in the controls. */
 function setTheme(next: ThemeSettings): void {
   theme = next;
   applyTheme(document.documentElement, next);
@@ -383,6 +397,7 @@ function setTheme(next: ThemeSettings): void {
   colorToEl.value = next.custom.to;
 }
 
+/** Applies and stores a theme. */
 const saveTheme = (next: ThemeSettings) => {
   setTheme(next);
   store({ theme: next });
@@ -396,6 +411,7 @@ customColorsEl.oninput = () => saveTheme({ ...theme, custom: { from: colorFromEl
 const ACTIVITY_ICON: Record<ActivityEntry["status"], string> = { done: "✔", denied: "⛔", error: "✖" };
 const activityErrorsEl = $<HTMLInputElement>("activity-errors");
 
+/** Draws the activity log, optionally only what did not succeed. */
 function renderActivity(): void {
   const shown = activityErrorsEl.checked ? activityLog.filter((e) => e.status !== "done") : activityLog;
   $("activity-empty").hidden = shown.length > 0;
@@ -420,6 +436,7 @@ $("activity-export").onclick = () => download("copilot-activity.json", `${JSON.s
 $("activity-clear").onclick = () => {
   const cleared = activityLog;
   if (cleared.length === 0) return;
+  /** Replaces the activity log, on screen and in storage. */
   const set = (list: ActivityEntry[]) => {
     activityLog = list;
     renderActivity();
@@ -430,6 +447,7 @@ $("activity-clear").onclick = () => {
   undoToast(document.body, t("undo.log"), () => set([...cleared, ...activityLog]));
 };
 
+/** Translates the page into the chosen language. */
 function applyLang(lang: Lang): void {
   setLang(lang);
   document.documentElement.lang = lang;

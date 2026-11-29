@@ -22,6 +22,7 @@ export const DEFAULT_THEME: ThemeSettings = { scheme: "system", preset: "viola",
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** Relative luminance of a hex color, as WCAG defines it. */
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -36,6 +37,7 @@ export function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
+/** Blends two hex colors. */
 const mix = (a: string, b: string, amount: number) =>
   `#${[1, 3, 5]
     .map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - amount) + parseInt(b.slice(i, i + 2), 16) * amount))
@@ -50,6 +52,7 @@ export function readable(color: string, on: string): string {
   return out;
 }
 
+/** The six-digit form of white's short notation. */
 const hex6 = (c: string) => (c === "#fff" ? "#ffffff" : c);
 /** The least favorable surfaces text and focus rings sit on, light and dark. */
 const LIGHT_SURFACE = "#eeecf4";
@@ -80,6 +83,7 @@ export function themeColors(t: ThemeSettings): { from: string; to: string; fg: s
   return { from, to, fg };
 }
 
+/** Applies scheme, colors and contrast to the document. */
 export function applyTheme(root: HTMLElement, t: ThemeSettings): void {
   root.dataset.scheme = t.scheme;
   if (t.contrast) {

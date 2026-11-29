@@ -46,6 +46,7 @@ export async function highlight(tabId: number, ref: string): Promise<void> {
   setTimeout(() => void chrome.scripting.executeScript({ target, func: unmarkTargets }).catch(() => {}), SHOW_MS);
 }
 
+/** Whether the tab's page has a form or a table, to suggest matching actions. */
 export async function hintsOf(tabId: number): Promise<{ form: boolean; table: boolean }> {
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: pageShape });
   return res?.result ?? { form: false, table: false };

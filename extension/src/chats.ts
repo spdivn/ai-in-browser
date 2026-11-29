@@ -12,6 +12,7 @@ export interface ChatEntry {
 export const MAX_CHATS = 50;
 const TITLE_MAX = 80;
 
+/** A chat's title from its first prompt: the first line, without markdown marks, shortened. */
 function titleOf(prompt: string): string {
   const line =
     prompt
@@ -31,6 +32,7 @@ export function recordChat(list: ChatEntry[], id: string, prompt: string, now: n
   return [entry, ...list.filter((c) => c.id !== id && (c.pinned || room-- > 0))];
 }
 
+/** Pins the chat with this id, or unpins it. */
 export const togglePin = (list: ChatEntry[], id: string): ChatEntry[] => list.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c));
 
 /** The chats whose title contains `query`, pinned ones first. */

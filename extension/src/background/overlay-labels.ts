@@ -8,6 +8,7 @@ export interface OverlayView {
   trusted?: true;
 }
 
+/** The ref of a call, when it points into the top page. */
 function refOf(args: Record<string, unknown>): string | null {
   return typeof args.ref === "string" && /^e\d+$/.test(args.ref) ? args.ref : null;
 }
@@ -19,6 +20,7 @@ export function overlayView(name: string, args: Record<string, unknown>): Overla
   return view && trusted ? { ...view, trusted } : view;
 }
 
+/** The text and target the on-page overlay shows for a tool call. */
 function labelled(name: string, args: Record<string, unknown>): OverlayView | null {
   switch (name) {
     case "browser_click":

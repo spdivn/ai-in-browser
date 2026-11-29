@@ -10,6 +10,7 @@ let tabId: number | undefined;
 let startUrl: string | undefined;
 let lines: string[] = [];
 
+/** The tab whose actions are being recorded, if any. */
 export const recordingTab = (): number | undefined => tabId;
 
 type Excluded = (url?: string) => boolean;
@@ -31,6 +32,7 @@ async function listen(tab: number, excluded: Excluded): Promise<void> {
   }
 }
 
+/** Starts recording the user's actions on a tab and its frames. */
 export async function startRecording(tab: number, url: string | undefined, excluded: Excluded): Promise<void> {
   // Set first: a frame that loads meanwhile must find the recording running.
   [tabId, startUrl, lines] = [tab, url, []];
@@ -48,6 +50,7 @@ export async function pageLoaded(tab: number, url: string | undefined, excluded:
   await listen(tab, excluded).catch(() => {});
 }
 
+/** Adds one recorded line, if it comes from the recorded tab. */
 export function addLine(tab: number | undefined, line: string): void {
   if (tab !== tabId || tabId === undefined || lines.length >= MAX_LINES) return;
   lines.push(line.slice(0, 2000));

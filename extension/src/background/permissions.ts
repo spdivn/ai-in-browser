@@ -15,6 +15,7 @@ export type Decision = { decision: "allow" } | { decision: "deny"; reason: strin
 
 export const DEFAULT_PERMISSIONS: PermissionState = { mode: "ask", allowlist: [] };
 
+/** The host name of an address, if it has one. */
 export function hostOf(url?: string): string | undefined {
   if (!url) return undefined;
   try {
@@ -24,6 +25,7 @@ export function hostOf(url?: string): string | undefined {
   }
 }
 
+/** Whether the address is a page the extension never touches (browser pages, other extensions, the web store). */
 export function isBlockedUrl(url?: string): boolean {
   if (!url) return false;
   return (
@@ -32,10 +34,12 @@ export function isBlockedUrl(url?: string): boolean {
   );
 }
 
+/** Whether a host is in a list, directly or as a subdomain. */
 function matches(host: string, list: string[]): boolean {
   return list.some((d) => host === d || host.endsWith(`.${d}`));
 }
 
+/** Whether the user excluded the site of an address. */
 export function isExcluded(state: PermissionState, url: string | undefined): boolean {
   const host = hostOf(url);
   return !!host && matches(host, state.blocklist ?? []);
@@ -70,6 +74,7 @@ export function addToAllowlist(state: PermissionState, host: string): Permission
   };
 }
 
+/** Adds a host to the excluded sites, removing it from the allowed ones. */
 export function addToBlocklist(state: PermissionState, host: string): PermissionState {
   const blocklist = state.blocklist ?? [];
   return {
@@ -87,6 +92,7 @@ const shown = (v: unknown): string => {
   return s.length > MAX_SHOWN ? `${s.slice(0, MAX_SHOWN)}… (+${s.length - MAX_SHOWN})` : s;
 };
 
+/** The sentence of a confirmation card: exactly what the user is approving, and where. */
 export function describeAction(name: string, args: Record<string, unknown>, url: string | undefined): string {
   const host = hostOf(url) ?? "browser";
   switch (name) {

@@ -11,6 +11,7 @@ export function setBot(state: BotState, ms?: number): void {
   if (ms) timer = setTimeout(() => setBot("idle"), ms);
 }
 
+/** What the robot logo is currently showing. */
 export function botState(): BotState {
   return (document.body.dataset.bot as BotState | undefined) ?? "idle";
 }

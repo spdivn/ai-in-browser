@@ -24,6 +24,7 @@ if (!fs.existsSync(path.join(root, "dist", "host", "install.js"))) {
 }
 
 let failures = 0;
+/** Prints the outcome of one check and counts failures. */
 const check = (ok, label, detail = "") => {
   console.log(`${ok ? "✔" : "✖"} ${label}${!ok && detail ? `\n    ${detail}` : ""}`);
   if (!ok) failures++;
@@ -86,6 +87,7 @@ function mcpClient() {
       waiters.get(msg.id)?.(msg);
     }
   });
+  /** Sends a JSON-RPC request to the MCP server and resolves with its response. */
   const request = (method, params) =>
     new Promise((resolve) => {
       const id = nextId++;
@@ -93,6 +95,7 @@ function mcpClient() {
       p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
   return {
+    /** Performs the MCP handshake. */
     async init() {
       await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
       p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
@@ -103,6 +106,7 @@ function mcpClient() {
   };
 }
 
+/** Fails when a promise does not settle in time. */
 const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${label}`)), ms))]);
 
 // 2. browser-mcp without a hub
@@ -136,9 +140,11 @@ hub.stdout.on("data", (c) => {
     for (const l of hubListeners) l(msg);
   }
 });
+/** Resolves with the next hub message that matches. */
 const nextHubMsg = (pred, ms, label) =>
   withTimeout(
     new Promise((resolve) => {
+      /** Takes the first matching message and stops listening. */
       const l = (m) => {
         if (pred(m)) {
           hubListeners.delete(l);

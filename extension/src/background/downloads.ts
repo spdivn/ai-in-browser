@@ -2,9 +2,11 @@ import { redactText } from "./redact";
 
 /** Only downloads of the current chat are visible: the older history is the user's business. */
 let since = Date.now();
+/** Marks the moment from which downloads belong to the current session. */
 export const markDownloadsStart = (): void => void (since = Date.now());
 
 const POLL_MS = 250;
+/** The host name of an address, if it has one. */
 const hostOf = (url: string | undefined): string | undefined => {
   try {
     return new URL(url!).hostname || undefined;

@@ -1,6 +1,7 @@
 import type { AnswerValue, Question, QuestionAnswer, QuestionField } from "../../../shared/questions";
 import { t } from "../i18n";
 
+/** Creates an element with a class and text. */
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", content = "") => {
   const node = document.createElement(tag);
   node.className = className;
@@ -8,6 +9,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", conte
   return node;
 };
 
+/** A button that runs `onClick`, or submits the form when there is none. */
 function button(label: string, className: string, onClick?: () => void): HTMLButtonElement {
   const b = el("button", className, label);
   b.type = onClick ? "button" : "submit";
@@ -66,6 +68,7 @@ export function answerText(question: Question, answer: QuestionAnswer): string {
     .flatMap((f) => {
       const value = answer.content?.[f.name];
       if (value === undefined) return [];
+      /** The label of a chosen value. */
       const label = (v: string) => f.options?.find((o) => o.value === v)?.label ?? v;
       const shown =
         typeof value === "boolean"
@@ -86,6 +89,7 @@ export function questionCard(id: string, question: Question, onAnswer: (answer: 
   const card = el("div", "card question");
   const form = el("form");
   const buttons = el("div", "buttons");
+  /** Answers the question with these values. */
   const accept = (content: Record<string, AnswerValue>) => onAnswer({ action: "accept", content });
   const [only] = question.fields;
   const instant = question.fields.length === 1 && (only!.type === "choice" || only!.type === "boolean");

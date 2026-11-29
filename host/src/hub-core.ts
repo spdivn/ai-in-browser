@@ -33,8 +33,10 @@ export interface SessionLike {
 // Longer than browser-mcp's own 120 s IPC timeout, so the client normally gives up first.
 export const TOOL_CALL_TIMEOUT_MS = 130_000;
 
+/** The message of an Error, or the thrown value as a string. */
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Turns a failed Copilot start into a message that tells the user what to do (not installed, not logged in). */
 export function describeStartError(e: unknown): string {
   const m = errMsg(e);
   if (/ENOENT/.test(m)) return "Copilot CLI non trovato. Reinstalla l'host con `npm run setup`.";
@@ -50,6 +52,7 @@ export class Hub {
   private seq = 0;
   private startGen = 0;
 
+  /** Creates the Copilot session and forwards everything it reports (updates, permissions, questions, exit) to the extension. */
   constructor(
     /** Returns false when the message could not be delivered (e.g. too large). */
     private send: (m: HubToExt) => boolean,
@@ -115,6 +118,7 @@ export class Hub {
     this.send({ type: "status", copilot: "idle" });
   }
 
+  /** Carries out one message from the extension: start a session, send a prompt, change a setting or deliver a reply. */
   async handle(msg: ExtToHub): Promise<void> {
     switch (msg.type) {
       case "session.start": {
@@ -215,6 +219,7 @@ export class Hub {
     }
   }
 
+  /** Asks the extension to run a browser tool for an MCP client and resolves with its result, or with an error after a timeout. */
   callTool(name: string, args: Record<string, unknown>, client?: number): Promise<ToolResult> {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
@@ -233,10 +238,12 @@ export class Hub {
     });
   }
 
+  /** Tells the extension that the MCP connection with this number closed. */
   clientGone(client: number): void {
     this.send({ type: "client.gone", client });
   }
 
+  /** Stops Copilot and settles everything still waiting, so that no caller hangs. */
   shutdown(): void {
     this.session.stop();
     for (const r of this.pendingTools.values()) r({ ok: false, error: "Hub terminato" });

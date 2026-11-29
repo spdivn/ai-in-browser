@@ -9,6 +9,7 @@ export interface Targets {
   clear: () => Promise<void>;
 }
 
+/** Cleanup for when nothing was outlined. */
 const nothing = async () => {};
 
 /** Looks up (and with `mark`, outlines) the elements a call points at. Never throws. */
@@ -26,6 +27,7 @@ export async function lookUpTargets(tabId: number | undefined, args: Record<stri
     return { args, clear: nothing };
   }
   const byRef = new Map(refs.map((ref, i) => [ref, names[i]]));
+  /** Replaces a ref with the element's name, for the confirmation card. */
   const label = (ref: unknown) => {
     const name = byRef.get(String(ref));
     return name ? `«${name}» (${String(ref)})` : ref;

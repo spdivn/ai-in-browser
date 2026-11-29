@@ -56,6 +56,7 @@ export interface CheckResult {
   ok: boolean;
 }
 
+/** The prompt that asks Copilot to perform and judge one test case. */
 export const casePrompt = (c: QaCase, n: number, total: number): string =>
   [
     `Caso di test ${n} di ${total}.`,
@@ -87,8 +88,10 @@ export function caseResult(c: QaCase, answer: string, asserts: boolean[], checks
   return { ...c, ...verdictOf(answer), by: c.checks?.length ? "controlli" : asserts.length ? "verifica" : "giudizio" };
 }
 
+/** Makes a value safe inside a markdown table cell. */
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
+/** The markdown report of a suite run. */
 export function suiteReport(suite: QaSuite, results: QaResult[], at: Date): string {
   const passed = results.filter((r) => r.passed).length;
   return [

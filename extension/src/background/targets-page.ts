@@ -8,6 +8,7 @@ export function targetsOf(refs: string[], mark: boolean): string[] {
     const el = w.__cibRefs?.get(ref);
     return el && el.isConnected && el.getAttribute("data-cib-ref") === ref ? el : undefined;
   });
+  /** A short name of an element, for the confirmation card. */
   const nameOf = (el: Element): string => {
     const field = el as HTMLInputElement;
     const label = field.labels?.[0]?.textContent;
@@ -43,6 +44,7 @@ export function targetsOf(refs: string[], mark: boolean): string[] {
     root.append(box);
     return box;
   });
+  /** Keeps the outlines over their elements. */
   const place = () =>
     elements.forEach((el, i) => {
       const r = el.getBoundingClientRect();
@@ -64,6 +66,7 @@ export function targetsOf(refs: string[], mark: boolean): string[] {
   return names;
 }
 
+/** Removes the outlines from the page. */
 export function unmarkTargets(): boolean {
   (window as unknown as { __cibUnmark?: () => void }).__cibUnmark?.();
   return true;

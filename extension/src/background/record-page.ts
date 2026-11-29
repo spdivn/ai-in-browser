@@ -6,8 +6,11 @@ export function recordUser(on: boolean, root: string): void {
   const w = window as unknown as RecordWindow;
   w.__cibStopRecording?.();
   if (!on) return;
+  /** Quotes a string for the generated test code. */
   const q = (s: string) => JSON.stringify(s);
+  /** Collapses spaces; empty for no text. */
   const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+  /** A CSS selector that reaches the element. */
   const css = (node: Element): string => {
     const parts: string[] = [];
     for (let n: Element | null = node; n && n !== document.documentElement; n = n.parentElement) {
@@ -21,6 +24,7 @@ export function recordUser(on: boolean, root: string): void {
     }
     return parts.join(" > ");
   };
+  /** Chooses the most robust Playwright locator: test id, role and name, label, placeholder, then CSS. */
   const locator = (el: Element): string => {
     const testId = el.getAttribute("data-testid");
     if (testId) return `${root}.getByTestId(${q(testId)})`;
@@ -34,13 +38,16 @@ export function recordUser(on: boolean, root: string): void {
     if (placeholder) return `${root}.getByPlaceholder(${q(placeholder)})`;
     return `${root}.locator(${q(css(el))})`;
   };
+  /** Sends one recorded line to the extension. */
   const send = (line: string) => void chrome.runtime.sendMessage({ type: "recorded", line: `await ${line};` }).catch(() => {});
+  /** Whether the element takes a value (typed or selected) rather than a click. */
   const isField = (el: Element) =>
     el instanceof HTMLTextAreaElement ||
     el instanceof HTMLSelectElement ||
     (el instanceof HTMLInputElement && !["button", "submit", "reset", "checkbox", "radio", "file", "image"].includes(el.type));
   // The innermost element inside open shadow roots.
   const targetOf = (e: Event) => (e.composedPath()[0] ?? e.target) as Element;
+  /** Records a click. */
   const click = (e: Event) => {
     // Only what the user does: a script of the page must not write into the test.
     if (!e.isTrusted) return;
@@ -49,6 +56,7 @@ export function recordUser(on: boolean, root: string): void {
     if (isField(el) || el instanceof HTMLLabelElement) return;
     send(`${locator(el)}.click()`);
   };
+  /** Records the new value of a field, never the value of a password. */
   const change = (e: Event) => {
     if (!e.isTrusted) return;
     const el = targetOf(e) as HTMLInputElement;
@@ -57,6 +65,7 @@ export function recordUser(on: boolean, root: string): void {
     if (el instanceof HTMLSelectElement) send(`${locator(el)}.selectOption(${q(el.value)})`);
     else send(`${locator(el)}.fill(${secret ? "process.env.TEST_PASSWORD!" : q(el.value)})`);
   };
+  /** Records Enter and Escape. */
   const key = (e: KeyboardEvent) => {
     const el = targetOf(e);
     if (!e.isTrusted || (e.key !== "Enter" && e.key !== "Escape") || el instanceof HTMLTextAreaElement) return;

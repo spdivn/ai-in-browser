@@ -10,6 +10,7 @@ export type ToolHandler = (name: string, args: Record<string, unknown>, client: 
 const AUTH_TIMEOUT_MS = 5000;
 const MAX_PREAUTH_BYTES = 64 * 1024;
 
+/** Compares the client's token with ours in constant time. */
 function tokenMatches(given: unknown, expected: string): boolean {
   if (typeof given !== "string") return false;
   const a = Buffer.from(given);
@@ -17,6 +18,7 @@ function tokenMatches(given: unknown, expected: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** File information without following links, or undefined when the path does not exist. */
 function lstatOrUndefined(p: string): fs.Stats | undefined {
   try {
     return fs.lstatSync(p);
@@ -26,6 +28,7 @@ function lstatOrUndefined(p: string): fs.Stats | undefined {
   }
 }
 
+/** Serves tool calls on a local socket (a named pipe on Windows) to clients that present the token. */
 export async function startIpcServer(opts: {
   path: string;
   token: string;
@@ -49,9 +52,11 @@ export async function startIpcServer(opts: {
     let called = false;
     const client = ++clients;
     const decoder = new LineDecoder();
+    /** Writes one message to the client, if the socket is still open. */
     const send = (m: IpcServerMsg) => {
       if (!sock.destroyed && sock.writable) sock.write(encodeLine(m));
     };
+    /** Drops a client that did not authenticate in time. */
     const onAuthTimeout = () => sock.destroy();
     sock.setTimeout(AUTH_TIMEOUT_MS, onAuthTimeout);
     sock.on("error", () => {});
@@ -139,6 +144,7 @@ export async function startIpcServer(opts: {
   return server;
 }
 
+/** Promise form of `server.listen` that rejects when the path cannot be bound. */
 function listen(server: net.Server, path: string): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     server.once("error", reject);

@@ -62,8 +62,11 @@ const KEY_CODES: Record<string, number> = {
   End: 35,
 };
 
+/** A successful result holding one text. */
 const text = (t: string): ToolResult => ({ ok: true, content: [{ type: "text", text: t }] });
+/** Turns what a page script returned into a tool result. */
 const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: false, error: r.error });
+/** Waits for the given milliseconds. */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Only web pages: blocks javascript:, data:, file:, chrome: and other privileged schemes. */
@@ -79,6 +82,7 @@ export function webUrl(raw: unknown): string {
   return url;
 }
 
+/** The tab tools act on: the one the model selected, or the active one. */
 export async function targetTab(): Promise<chrome.tabs.Tab> {
   if (targetTabId !== undefined) {
     try {
@@ -94,6 +98,7 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
 
 const PAGE_SCRIPT_TIMEOUT_MS = 15_000;
 
+/** Runs a function inside a tab or one of its frames and returns its result, with a time limit. */
 async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unknown[] = [], frameId = 0): Promise<T> {
   // A page blocked by alert()/confirm() or a busy loop never answers: fail instead of hanging the tool.
   const [res] = await within(
@@ -147,11 +152,13 @@ function topRef(ref: unknown): string {
 /** Resolves when the tab finishes loading. checkNow: also resolve if it is already complete (not for navigations not yet started). */
 function waitForLoad(tabId: number, checkNow: boolean, timeoutMs = 15_000): Promise<void> {
   return new Promise((resolve) => {
+    /** Stops waiting for the page load. */
     const done = () => {
       clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(listener);
       resolve();
     };
+    /** Ends the wait when this tab finishes loading. */
     const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
       if (id === tabId && info.status === "complete") done();
     };
@@ -170,6 +177,7 @@ const MODIFIER_BITS: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shi
 /** Editing shortcuts the browser itself would run: synthetic key events need the command named. */
 const EDIT_COMMANDS: Record<string, string> = { a: "selectAll", c: "copy", x: "cut", z: "undo" };
 
+/** Converts "ctrl+shift" into the DevTools protocol's modifier bits. */
 function parseModifiers(raw: unknown): number {
   const names = String(raw ?? "")
     .split("+")
@@ -182,6 +190,7 @@ function parseModifiers(raw: unknown): number {
   }, 0);
 }
 
+/** Presses one key in the tab through the DevTools protocol, so the page sees a real key press. */
 async function pressKey(tabId: number, key: string, rawModifiers: unknown): Promise<void> {
   const modifiers = parseModifiers(rawModifiers);
   const char = /^[a-zA-Z0-9]$/.test(key) ? key : undefined;
@@ -218,6 +227,7 @@ async function mouseClick(tabId: number, ref: string, button: "double" | "right"
 const FRAME_MS = 16;
 const DRAG_MS = 450;
 
+/** Drags one element onto another with real mouse events. */
 async function drag(tabId: number, from: string, to: string): Promise<ToolResult> {
   const p = await runInTab(tabId, dragPoints, [topRef(from), topRef(to)]);
   if (!p.ok) return { ok: false, error: p.error };
@@ -236,6 +246,7 @@ async function drag(tabId: number, from: string, to: string): Promise<ToolResult
       for (let i = 1; i <= steps; i++) {
         const time = i / steps;
         const eased = time * time * time * (10 - 15 * time + 6 * time * time);
+        /** The point of the drag path between two coordinates at the current step. */
         const at = (a: number, b: number) => Math.round(a + (b - a) * eased);
         // Paced against the clock, so slow commands do not stretch the movement.
         if (watched) await sleep(Math.max(0, start + i * FRAME_MS - Date.now()));
@@ -275,6 +286,7 @@ async function setDialogAnswer(tabId: number, args: Record<string, unknown>): Pr
   return text(`Le prossime finestre di dialogo della pagina saranno ${answer.accept ? "accettate" : "annullate"} fino alla fine della risposta.`);
 }
 
+/** Screenshots a single element. */
 async function captureElement(tabId: number, ref: string): Promise<ToolResult> {
   const r = await runInTab(tabId, refRect, [topRef(ref)]);
   if (!r.ok) return { ok: false, error: r.error };
@@ -318,12 +330,15 @@ async function insertTrusted(tabId: number, ref: string, value: string, animate:
   }
 }
 
+/** Collapses spaces, to compare typed text with what the field holds. */
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** Types a value into a field, falling back to real input events for rich editors, and checks that it was kept. */
 async function typeInto(tabId: number, ref: string, value: string): Promise<ToolResult> {
   const { frameId, local } = parseRef(ref);
   // Someone watching sees it typed; a background tab gets it at once.
   const animate = await runInTab(tabId, canAnimate, [], frameId).catch(() => false);
+  /** Writes the value with the page script, animated when someone is watching. */
   const write = (id: string, frame = 0) =>
     animate
       ? runInTab(tabId, typeRef as (r: string, v: string, a: boolean) => PageResult, [id, value, true], frame)
@@ -332,6 +347,7 @@ async function typeInto(tabId: number, ref: string, value: string): Promise<Tool
   if (frameId) return fromPage(await write(local, frameId));
   const sel = await runInTab(tabId, selectEditable, [ref]);
   if (!sel.ok) return fromPage(await write(ref));
+  /** Whether the editor now contains the typed text. */
   const accepted = async () => {
     await sleep(150);
     const r = await runInTab(tabId, editableText, [ref]);
@@ -363,6 +379,7 @@ async function noteNavigation(tabId: number, before: string | undefined, r: Tool
 /** Tabs opened by `openerId` while an action runs. */
 function watchNewTabs(openerId: number): { ids: number[]; stop: () => void } {
   const ids: number[] = [];
+  /** Notes tabs opened by this one. */
   const listener = (tab: chrome.tabs.Tab) => {
     if (tab.openerTabId === openerId && tab.id !== undefined) ids.push(tab.id);
   };
@@ -401,6 +418,7 @@ async function inFrame(tabId: number, ref: unknown, func: (ref: string) => PageR
   return fromPage(await runInTab(tabId, func, [local], frameId));
 }
 
+/** Moves the mouse over an element. */
 async function hover(tabId: number, ref: string): Promise<ToolResult> {
   const p = await runInTab(tabId, refPoint, [topRef(ref)]);
   if (!p.ok) return { ok: false, error: p.error };
@@ -409,6 +427,7 @@ async function hover(tabId: number, ref: string): Promise<ToolResult> {
   return text(`Mouse su ${ref}.`);
 }
 
+/** Fills several fields in order, stopping at the first that fails. */
 async function fillForm(tabId: number, fields: unknown): Promise<ToolResult> {
   if (!Array.isArray(fields) || fields.length === 0) return { ok: false, error: "Nessun campo da compilare." };
   if (fields.length > MAX_FORM_FIELDS) return { ok: false, error: `Troppi campi (${fields.length}): massimo ${MAX_FORM_FIELDS} per chiamata.` };
@@ -424,6 +443,7 @@ async function fillForm(tabId: number, fields: unknown): Promise<ToolResult> {
   return text(`Compilati ${done.length} campi: ${done.join(", ")}.`);
 }
 
+/** Waits until a text or element appears (or disappears), up to a timeout. */
 async function waitFor(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   const want = args.text ? String(args.text) : null;
   const selector = args.selector ? String(args.selector) : null;
@@ -488,8 +508,10 @@ async function assertPage(tabId: number, args: Record<string, unknown>): Promise
 }
 
 const MAX_BODY = 8000;
+/** Shortens a request body, saying how much was left out. */
 const clipBody = (s: string) => (s.length > MAX_BODY ? `${s.slice(0, MAX_BODY)}\n… (${s.length - MAX_BODY} caratteri omessi)` : s);
 
+/** Headers, bodies and timing of one recorded request, with secrets redacted. */
 async function requestDetail(tabId: number, n: number, excluded: (url?: string) => boolean): Promise<ToolResult> {
   const r = requestOf(tabId, n);
   if (!r) return { ok: false, error: `Richiesta #${n} non trovata: usa browser_network.` };
@@ -512,6 +534,7 @@ async function requestDetail(tabId: number, n: number, excluded: (url?: string) 
   );
 }
 
+/** Adds, replaces or removes the rules that answer or block requests of a tab. */
 async function mock(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   const pattern = args.pattern ? String(args.pattern) : "";
   if (!pattern) {
@@ -531,10 +554,12 @@ async function mock(tabId: number, args: Record<string, unknown>): Promise<ToolR
   return text(`Mock attivo fino alla fine della risposta: ${rule.pattern} → ${rule.block ? "bloccata" : `${rule.status}`}.`);
 }
 
+/** The page's accessibility tree as indented text. */
 async function accessibilityTree(tabId: number): Promise<ToolResult> {
   const { nodes } = await withDebugger(tabId, (send) => send<{ nodes: any[] }>("Accessibility.getFullAXTree"));
   const byId = new Map(nodes.map((n) => [n.nodeId, n]));
   const lines: string[] = [];
+  /** Writes one node and its children, skipping those a screen reader ignores. */
   const walk = (node: any, depth: number) => {
     const role = String(node.role?.value ?? "");
     const name = String(node.name?.value ?? "").trim();
@@ -562,6 +587,7 @@ async function accessibilityTree(tabId: number): Promise<ToolResult> {
   return text(redactText(lines.join("\n")) || "Albero di accessibilità vuoto.");
 }
 
+/** Lists cookies or web storage entries; cookie values and secret entries stay hidden. */
 async function storage(tabId: number, kind: string): Promise<ToolResult> {
   if (kind === "cookies") {
     const tab = await chrome.tabs.get(tabId);
@@ -590,6 +616,7 @@ export interface ToolTarget {
   pageUrl?: string;
 }
 
+/** Which tab and address a call would touch, so that permissions can be decided before running it. */
 export async function resolveTarget(name: string, args: Record<string, unknown>): Promise<ToolTarget> {
   if (name === "browser_tabs_list") return {};
   if (name === "browser_tab_new") return { url: String(args.url) };
@@ -631,6 +658,7 @@ async function captureInBackground(tabId: number, timeoutMs = 4000): Promise<str
   }
 }
 
+/** A screenshot of the visible area of a tab, without bringing it to the front when possible. */
 async function captureTab(tabId: number): Promise<string> {
   const tab = await chrome.tabs.get(tabId);
   // While a viewport is emulated only CDP renders it faithfully.
@@ -663,6 +691,7 @@ const MAX_TEXT = 20_000;
 const SCRIPT_TIMEOUT_MS = 10_000;
 
 const MAX_TREE = 40_000;
+/** Truncates long text, saying so. */
 const clip = (t: string, max = MAX_TEXT) => (t.length > max ? `${t.slice(0, max)}\n… (troncato)` : t);
 
 /** Keeps the newest lines (they are the interesting ones), whole. */
@@ -673,12 +702,14 @@ function tail(lines: string[]): string {
   return (from ? ["… (righe più vecchie omesse)", ...lines.slice(from)] : lines).join("\n");
 }
 
+/** Fails with a message when a promise does not settle in time. */
 function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)));
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** A screenshot of the whole page, beyond the viewport. */
 async function captureFullPage(tabId: number): Promise<ToolResult> {
   const m = await runInTab(tabId, fullPageMetrics);
   const emulated = viewportOf(tabId);
@@ -705,6 +736,7 @@ async function captureFullPage(tabId: number): Promise<ToolResult> {
   });
 }
 
+/** Captures the document up to a maximum height, scaled to keep the image reasonable. */
 async function shootDocument(send: Send, dpr: number, max: number, containerCut: boolean): Promise<ToolResult> {
   const { cssContentSize: size } = await send("Page.getLayoutMetrics");
   const width = Math.ceil(size.width);
@@ -725,6 +757,7 @@ async function shootDocument(send: Send, dpr: number, max: number, containerCut:
 /** Runs in the page: returnByValue would turn DOMRect and other host objects into {}, JSON.stringify honours toJSON. */
 const TO_JSON = "function () { return JSON.stringify(this); }";
 
+/** Runs the model's JavaScript in the page with a time limit and returns the value. */
 async function evaluate(tabId: number, code: string): Promise<ToolResult> {
   return withDebugger(tabId, async (send) => {
     const params = { expression: code, awaitPromise: true, replMode: true, timeout: SCRIPT_TIMEOUT_MS };
@@ -745,6 +778,7 @@ async function evaluate(tabId: number, code: string): Promise<ToolResult> {
   });
 }
 
+/** Emulates a viewport size, or removes the emulation. */
 async function setViewport(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   if (args.width === undefined) {
     if (isHeld(tabId)) await (await hold(tabId))("Emulation.clearDeviceMetricsOverride");
@@ -753,6 +787,7 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
   }
   const width = Math.round(Number(args.width));
   const height = Math.round(Number(args.height ?? 900));
+  /** Whether a size is within the supported range. */
   const valid = (n: number) => n >= 200 && n <= 4000;
   if (!valid(width) || !valid(height)) return { ok: false, error: "Dimensioni non valide: larghezza e altezza tra 200 e 4000 px." };
   const send = await hold(tabId);
@@ -763,12 +798,14 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
   return text(`Viewport impostato a ${width}×${height} (vale fino alla fine della risposta).`);
 }
 
+/** The key under which a visual baseline is stored. */
 const baselineName = async (tabId: number, name: string): Promise<string> => {
   const url = (await chrome.tabs.get(tabId)).url;
   // Per site: a name reused elsewhere must not compare two different sites.
   return `${url ? new URL(url).origin : ""}|${name}`;
 };
 
+/** The image part of a tool result, from a data URL. */
 const imagePart = (dataUrl: string) => ({ type: "image" as const, mimeType: "image/jpeg", data: dataUrl.slice(dataUrl.indexOf(",") + 1) });
 
 /** One screenshot (kept, saved or compared) per width, then back to the viewport there was. */
@@ -788,6 +825,7 @@ async function responsive(tabId: number, args: Record<string, unknown>): Promise
   const send = await hold(tabId);
   const name = args.name ? await baselineName(tabId, String(args.name)) : "";
   const content: Extract<ToolResult, { ok: true }>["content"] = [];
+  /** Adds a line of text to the result. */
   const say = (t: string) => content.push({ type: "text", text: t });
   try {
     for (const width of widths) {
@@ -851,6 +889,7 @@ async function emulate(tabId: number, args: Record<string, unknown>): Promise<To
 /** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
 /** `excluded` tells the sites the user excluded: their titles and URLs are not returned. */
 async function visualDiff(tabId: number, args: Record<string, unknown>, excluded: (url?: string) => boolean): Promise<ToolResult> {
+  /** Takes the screenshot the comparison is about: the page or one element. */
   const take = () => executeTool("browser_screenshot", args.ref === undefined ? {} : { ref: args.ref }, tabId, excluded);
   let shot = await take();
   // Chrome allows only a couple of captures of the visible tab per second.
@@ -879,18 +918,21 @@ async function visualDiff(tabId: number, args: Record<string, unknown>, excluded
   };
 }
 
+/** Runs one already authorized tool on a tab; every failure becomes a tool error. */
 export async function executeTool(
   name: string,
   args: Record<string, unknown>,
   tabId?: number,
   excluded: (url?: string) => boolean = () => false,
 ): Promise<ToolResult> {
+  /** The tab of this call. */
   const tid = async () => tabId ?? (await targetTab()).id!;
   try {
     switch (name) {
       case "browser_tabs_list": {
         const tabs = await chrome.tabs.query({});
         const current = await targetTab().catch(() => undefined);
+        /** One tab as a line of the list, hiding excluded sites. */
         const line = (t: chrome.tabs.Tab) => (excluded(t.url) ? "(sito escluso)" : redactText(`${t.title}\t${t.url}`));
         return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${line(t)}`).join("\n"));
       }

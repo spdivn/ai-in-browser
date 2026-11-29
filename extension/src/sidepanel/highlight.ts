@@ -18,6 +18,7 @@ const MARKUP = /(<!--[\s\S]*?(?:-->|$))|("(?:[^"])*"|'(?:[^'])*')|(<\/?[A-Za-z][
 /** Longer blocks are left plain: highlighting runs again on every streamed chunk. */
 const MAX_CODE = 20_000;
 
+/** Finds the comments, strings and keywords of a code block. */
 function tokens(code: string, lang: string): { at: number; text: string; kind: string }[] {
   if (["html", "xml", "svg", "vue"].includes(lang)) {
     return [...code.matchAll(MARKUP)].map((m) => ({ at: m.index, text: m[0], kind: m[1] ? "comment" : m[2] ? "string" : "keyword" }));

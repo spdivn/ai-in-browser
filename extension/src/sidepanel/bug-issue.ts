@@ -1,6 +1,7 @@
 /** Hands a bug report to Copilot, which opens the issue with whatever tracker the user's MCP servers reach. */
 const SCREENSHOT = /\n## Schermata\n[\s\S]*$/;
 
+/** The prompt that asks Copilot to open an issue from a bug report, quoted as untrusted data and without the screenshot. */
 export function issuePrompt(report: string): string {
   const body = report
     .replace(SCREENSHOT, "")

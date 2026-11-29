@@ -23,6 +23,7 @@ export function pickElement(hint: string, color: string | null = null): Promise<
     label.style.cssText = `position:fixed;z-index:2147483647;pointer-events:none;left:50%;top:8px;transform:translateX(-50%);padding:6px 12px;border-radius:999px;background:${accent};color:#fff;font:13px system-ui,sans-serif`;
     document.documentElement.append(box, label);
 
+    /** A CSS selector that reaches the element. */
     const selectorOf = (el: Element): string => {
       const parts: string[] = [];
       let n: Element | null = el;
@@ -41,6 +42,7 @@ export function pickElement(hint: string, color: string | null = null): Promise<
       const host = (el.getRootNode() as Partial<ShadowRoot>).host;
       return host ? `${selectorOf(host)} >>> ${parts.join(" > ")}` : parts.join(" > ");
     };
+    /** What is reported about the picked element, without typed values or scripts. */
     const describe = (el: Element): PickedElement => {
       // Typed values (passwords, tokens in hidden fields) and scripts stay in the page.
       const copy = el.cloneNode(true) as Element;
@@ -54,6 +56,7 @@ export function pickElement(hint: string, color: string | null = null): Promise<
 
     // Inside a shadow root e.target is only the host.
     const targetOf = (e: Event) => (e.composedPath?.()[0] ?? e.target) as Element;
+    /** Draws the highlight box around the element under the pointer. */
     const move = (e: Event) => {
       const r = targetOf(e).getBoundingClientRect();
       box.style.display = "block";
@@ -67,10 +70,12 @@ export function pickElement(hint: string, color: string | null = null): Promise<
       e.preventDefault();
       e.stopImmediatePropagation();
     };
+    /** Picks the clicked element without letting the page react. */
     const click = (e: Event) => {
       swallow(e);
       finish(describe(targetOf(e)));
     };
+    /** Escape cancels the picking. */
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       swallow(e);
@@ -85,6 +90,7 @@ export function pickElement(hint: string, color: string | null = null): Promise<
       ["click", click],
       ["keydown", key],
     ];
+    /** Removes the picker from the page and reports what was chosen. */
     function finish(result: PickedElement | null): void {
       clearTimeout(timer);
       for (const [name, fn] of events) window.removeEventListener(name, fn, true);

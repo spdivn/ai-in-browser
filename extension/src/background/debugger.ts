@@ -61,11 +61,13 @@ const held = new Map<number, Session>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
 
+/** A function that sends DevTools protocol commands to one tab. */
 const sender =
   (tabId: number): Send =>
   async (method, params) =>
     (await chrome.debugger.sendCommand({ tabId }, method, params)) as any;
 
+/** Attaches the debugger, with a readable error when it cannot. */
 async function attach(tabId: number): Promise<void> {
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
@@ -75,21 +77,26 @@ async function attach(tabId: number): Promise<void> {
   }
 }
 
+/** Detaches the debugger, ignoring a tab that is already gone. */
 const detach = (tabId: number) => chrome.debugger.detach({ tabId }).catch(() => {});
 
+/** Restarts the countdown that releases every tab after a while without use. */
 function armIdle(): void {
   clearTimeout(idleTimer);
   idleTimer = held.size ? setTimeout(() => void releaseAll(), IDLE_MS) : undefined;
 }
 
+/** Appends to a log, dropping the oldest entry when it is full. */
 function push<T>(list: T[], item: T): void {
   list.push(item);
   if (list.length > MAX_ENTRIES) list.shift();
 }
 
+/** The text of one console argument. */
 const argText = (a: any): string =>
   a.value !== undefined ? (typeof a.value === "string" ? a.value : JSON.stringify(a.value)) : String(a.description ?? a.type);
 
+/** The origin of an address, or undefined when it is not one. */
 const originOf = (url: unknown): string | undefined => {
   try {
     return new URL(String(url)).origin;
@@ -107,8 +114,10 @@ const matches = (pattern: string, url: string): boolean =>
       .replace(/\?/g, ".")}$`,
   ).test(url);
 
+/** Encodes text as UTF-8 base64. */
 const base64 = (s: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 
+/** Answers an intercepted request: from the matching mock rule, or from the network. */
 function answerPaused(tabId: number, s: Session, params: any): void {
   const rule = s.mocks.find((m) => matches(m.pattern, String(params.request.url)));
   const send = sender(tabId);
@@ -129,10 +138,13 @@ function answerPaused(tabId: number, s: Session, params: any): void {
   void done.catch(() => {});
 }
 
+/** Records what a held tab reports: console messages, requests, dialogs and navigations. */
 function onEvent(source: chrome.debugger.Debuggee, method: string, params: any): void {
   const s = source.tabId === undefined ? undefined : held.get(source.tabId);
   if (!s) return;
+  /** Adds a line to the tab's console log. */
   const log = (line: string) => push(s.console, line.slice(0, MAX_LINE));
+  /** The latest recorded request with the id of this event. */
   const request = () => [...s.network].reverse().find((r) => r.id === params.requestId);
   switch (method) {
     case "Page.javascriptDialogOpening": {
@@ -221,6 +233,7 @@ function listen(): void {
   chrome.tabs.onRemoved.addListener((tabId) => void held.delete(tabId));
 }
 
+/** Whether the debugger is staying attached to the tab. */
 export const isHeld = (tabId: number): boolean => held.has(tabId);
 
 /** Runs fn with the debugger attached, detaching afterwards unless the tab has a held session. */
@@ -241,6 +254,7 @@ export async function withDebugger<T>(tabId: number, fn: (send: Send) => Promise
 export function watchEvent<T = any>(tabId: number, method: string): { get: (ms: number) => Promise<T | undefined>; stop: () => void } {
   let found: T | undefined;
   let notify: ((v: T) => void) | undefined;
+  /** Keeps the first matching event until someone asks for it. */
   const listener = (source: chrome.debugger.Debuggee, name: string, params: any) => {
     if (source.tabId !== tabId || name !== method) return;
     found = params as T;
@@ -285,6 +299,7 @@ export async function hold(tabId: number): Promise<Send> {
 /** The viewport emulated on a held tab, so that temporary resizes can restore it. */
 export const viewportOf = (tabId: number): Viewport | undefined => held.get(tabId)?.viewport;
 
+/** Stores the viewport now emulated on a held tab. */
 export function rememberViewport(tabId: number, viewport: Viewport | undefined): void {
   const s = held.get(tabId);
   if (s) s.viewport = viewport;
@@ -304,15 +319,19 @@ export async function releaseAll(): Promise<void> {
   await Promise.all(tabs.map(detach));
 }
 
+/** The console messages recorded on a tab. */
 export const consoleLines = (tabId: number): string[] => [...(held.get(tabId)?.console ?? [])];
 
+/** One line per recorded request, optionally only the failed ones. */
 export const networkLines = (tabId: number, failedOnly = false): string[] =>
   (held.get(tabId)?.network ?? [])
     .filter((r) => !failedOnly || !/^(pending|[123]\d\d)$/.test(r.status))
     .map((r) => `#${r.n} ${r.method} ${r.status} ${r.type} ${r.url}`);
 
+/** The recorded requests with all their details. */
 export const networkEntries = (tabId: number): readonly NetworkEntry[] => [...(held.get(tabId)?.network ?? [])];
 
+/** The recorded request with the number shown to the model. */
 export const requestOf = (tabId: number, n: number): Readonly<NetworkEntry> | undefined => held.get(tabId)?.network.find((r) => r.n === n);
 
 /** Replaces the tab's mock rules; none turns interception off. */
@@ -324,4 +343,5 @@ export async function setMocks(tabId: number, rules: MockRule[]): Promise<void> 
   else await send("Fetch.disable");
 }
 
+/** The mock rules active on a tab. */
 export const mocksOf = (tabId: number): MockRule[] => [...(held.get(tabId)?.mocks ?? [])];

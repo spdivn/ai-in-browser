@@ -3,6 +3,7 @@ import { highlight } from "./highlight";
 // Minimal, XSS-safe markdown: builds DOM nodes, untrusted text only ever lands in text nodes.
 const INLINE = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\(([^\s)]+)\)|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|(?<!\w)_([^_\s][^_\n]*?)_(?!\w)/g;
 
+/** Only http and https addresses may become links. */
 function isWebUrl(raw: string): boolean {
   try {
     const { protocol } = new URL(raw);
@@ -12,6 +13,7 @@ function isWebUrl(raw: string): boolean {
   }
 }
 
+/** Appends plain text, turning newlines into line breaks. */
 function appendText(parent: Node, text: string): void {
   text.split("\n").forEach((line, i) => {
     if (i > 0) parent.appendChild(document.createElement("br"));
@@ -19,6 +21,7 @@ function appendText(parent: Node, text: string): void {
   });
 }
 
+/** Appends text with its inline markdown (code, bold, italics, links), building DOM nodes only. */
 function appendInline(parent: Node, text: string): void {
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -57,6 +60,7 @@ const QUOTE = /^>\s?(.*)$/;
 
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+/** The cells of one markdown table row. */
 const cells = (line: string): string[] =>
   line
     .trim()
@@ -64,6 +68,7 @@ const cells = (line: string): string[] =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, "|"));
 
+/** Whether a markdown table begins at this line. */
 const startsTable = (lines: string[], i: number): boolean =>
   lines[i].includes("|") && lines[i + 1] !== undefined && lines[i + 1].includes("|") && TABLE_RULE.test(lines[i + 1]);
 
@@ -72,6 +77,7 @@ function appendTable(parent: Node, lines: string[], i: number): number {
   const head = cells(lines[i]);
   const align = cells(lines[i + 1]).map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "center" : "right") : ""));
   const table = document.createElement("table");
+  /** Appends one row to the table. */
   const row = (section: HTMLElement, tag: "th" | "td", values: string[]) => {
     const tr = section.appendChild(document.createElement("tr"));
     head.forEach((_, c) => {
@@ -90,6 +96,7 @@ function appendTable(parent: Node, lines: string[], i: number): number {
   return i;
 }
 
+/** The kind of list a line belongs to, if any. */
 function listKind(line: string): "ul" | "ol" | null {
   return BULLET.test(line) ? "ul" : NUMBERED.test(line) ? "ol" : null;
 }
@@ -98,6 +105,7 @@ function listKind(line: string): "ul" | "ol" | null {
 function appendBlocks(parent: Node, text: string): void {
   const lines = text.split("\n");
   let plain: string[] = [];
+  /** Writes out the plain lines collected so far. */
   const flush = () => {
     if (plain.length) appendInline(parent, plain.join("\n"));
     plain = [];

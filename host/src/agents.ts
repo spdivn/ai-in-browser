@@ -5,6 +5,7 @@ import path from "node:path";
 /** What --agent accepts. Checked before it reaches a command line (a shell one, on Windows). */
 export const isAgentName = (name: string): boolean => /^[\w.-]+(:[\w.-]+)?$/.test(name);
 
+/** Names of the agent files (`*.md`, `*.agent.md`) in a folder; empty when the folder cannot be read. */
 function markdownNames(dir: string): string[] {
   try {
     return fs
@@ -16,6 +17,7 @@ function markdownNames(dir: string): string[] {
   }
 }
 
+/** Names of the subfolders of a folder; empty when it cannot be read. */
 function folders(dir: string): string[] {
   try {
     return fs

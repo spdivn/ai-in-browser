@@ -13,6 +13,7 @@ import { NativeDecoder } from "./native-codec";
 import { makeNativeSender } from "./native-send";
 import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
 
+/** Appends a timestamped line to the hub log file. */
 function log(...parts: unknown[]): void {
   appendLog(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
 }
@@ -23,6 +24,7 @@ let hub: Hub | undefined;
 let ipc: net.Server | undefined;
 let closing = false;
 
+/** Stops Copilot and the local socket, then exits the process; only the first call does anything. */
 function close(code = 0): void {
   if (closing) return;
   closing = true;
@@ -46,6 +48,7 @@ process.on("uncaughtException", (e) => {
 });
 process.on("unhandledRejection", (e) => log("fatal", e));
 
+/** Entry point of the native host: reads the config, starts the tool socket and relays messages between Chrome and Copilot. */
 async function main(): Promise<void> {
   fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
   let copilotPath = "copilot";

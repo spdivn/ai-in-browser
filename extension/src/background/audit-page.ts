@@ -13,6 +13,7 @@ export function auditPage(): string {
     return out;
   };
   const MAX_EXAMPLES = 10;
+  /** Whether the user cannot see the element, including through a hidden shadow host or our own overlay. */
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
     for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
@@ -22,6 +23,7 @@ export function auditPage(): string {
     for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return true;
     return false;
   };
+  /** The visible elements matching a selector, shadow roots included. */
   const visible = (selector: string) => deepAll(document, selector).filter((el) => !isHidden(el));
   /** A short CSS selector, usable with browser_find. */
   const where = (el: Element): string => {
@@ -37,7 +39,9 @@ export function auditPage(): string {
       .join("");
     return `${tag}${classes}`;
   };
+  /** Collapses spaces; empty for no text. */
   const text = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+  /** The text of the elements listed by id, as `aria-labelledby` does. */
   const byIds = (el: Element, ids: string) =>
     ids
       .split(/\s+/)
@@ -65,6 +69,7 @@ export function auditPage(): string {
 
   const sections: string[] = [];
   let total = 0;
+  /** Adds one section of findings to the report, with a few examples. */
   const report = (title: string, found: string[]) => {
     if (!found.length) return;
     total += found.length;
@@ -125,6 +130,7 @@ export function auditPage(): string {
     const m = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(c);
     return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : undefined;
   };
+  /** Relative luminance of a color, as WCAG defines it for contrast. */
   const luminance = (c: number[]) => {
     const [r, g, b] = c.slice(0, 3).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
@@ -184,14 +190,19 @@ export async function pagePerformance(): Promise<string> {
         resolve([]);
       }
     });
+  /** Formats a duration, or "n/d" when not measured. */
   const ms = (v: number | undefined) => (v === undefined || v <= 0 ? "n/d" : `${Math.round(v)} ms`);
+  /** Formats a size in kilobytes. */
   const kb = (v: number) => `${Math.round(v / 1024)} KB`;
   const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
   const fcp = performance.getEntriesByType("paint").find((e) => e.name === "first-contentful-paint")?.startTime;
   const [lcps, shifts, longTasks] = await Promise.all([buffered("largest-contentful-paint"), buffered("layout-shift"), buffered("longtask")]);
   const resources = performance.getEntriesByType("resource") as PerformanceResourceTiming[];
+  /** The bytes a resource cost. */
   const bytes = (r: PerformanceResourceTiming) => r.transferSize || r.encodedBodySize || 0;
+  /** One report line for a resource. */
   const line = (r: PerformanceResourceTiming) => `- ${Math.round(r.duration)} ms, ${kb(bytes(r))}, ${r.initiatorType}: ${r.name.slice(0, 300)}`;
+  /** The five resources that score highest. */
   const top = (by: (r: PerformanceResourceTiming) => number) =>
     [...resources]
       .sort((a, b) => by(b) - by(a))

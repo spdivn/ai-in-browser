@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** Copies the version of package.json into the extension manifest. */
 export function syncVersion(root) {
   const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Chrome accepts only numeric versions (x.y.z), got "${version}"`);

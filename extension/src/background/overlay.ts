@@ -7,9 +7,11 @@ const IDLE_HIDE_MS = 15_000;
 
 let overlayTabId: number | undefined;
 let last: OverlayView | undefined;
+/** The Stop button's label, or nothing when the overlay must not offer it. */
 const stopLabel = (view: OverlayView) => (view.trusted ? null : t("overlay.stop"));
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** Runs a function in a tab and returns its result. */
 async function run<T>(tabId: number, func: (...a: any[]) => T, args: unknown[]): Promise<Awaited<T> | undefined> {
   const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args } as any);
   return res?.result as Awaited<T> | undefined;
@@ -25,6 +27,7 @@ async function themeAccent(): Promise<[string, string]> {
   return c.fg === "#fff" ? [c.userFrom, c.userTo] : ["#6e40c9", "#8250d8"];
 }
 
+/** The theme's main color. */
 export const accentColor = async (): Promise<string> => (await themeAccent())[0];
 
 /** Relabels a visible overlay while a confirmation or a question is open. Never throws. */

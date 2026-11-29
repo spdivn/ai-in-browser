@@ -22,6 +22,7 @@ const ref: ParamSpec = { type: "string", description: "Element ref like e12 (f3e
 
 /** browser_navigate pseudo-URLs that move in the tab's history instead of loading a URL. */
 export const HISTORY_STEPS = ["back", "forward", "reload"];
+/** Whether a navigation target is "back", "forward" or "reload" instead of an address. */
 export const isHistoryStep = (url: unknown): boolean => HISTORY_STEPS.includes(url as string);
 
 export const CLICK_BUTTONS = ["left", "double", "right"];
@@ -330,6 +331,7 @@ export const TOOLS: ToolSpec[] = [
   { name: "browser_tab_close", kind: "action", description: "Close a tab by id.", params: { tabId: { type: "number", description: "Tab id" } } },
 ];
 
+/** The tool with this name, if there is one. */
 export function toolByName(name: string): ToolSpec | undefined {
   return TOOLS.find((t) => t.name === name);
 }

@@ -8,6 +8,7 @@ export interface Profile {
   allowlist: string[];
 }
 
+/** Adds or replaces a profile by name, keeping the list sorted. */
 export function saveProfile(list: Profile[], profile: Profile): Profile[] {
   return [...list.filter((p) => p.name !== profile.name), profile].sort((a, b) => a.name.localeCompare(b.name));
 }

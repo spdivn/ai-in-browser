@@ -5,6 +5,7 @@ const SECRET_PARAM =
   /^(?:.*[_-])?(?:token|secret|password|passwd|pwd|api[_-]?key|apikey|key|auth|authorization|session|session[_-]?id|sid|sig|signature|credential|jwt|code)$/i;
 const REDACTED = "[redatto]";
 
+/** Decodes a query parameter name, keeping it as it is when malformed. */
 function paramName(raw: string): string {
   try {
     return decodeURIComponent(raw.replace(/\+/g, " "));
@@ -76,8 +77,10 @@ export function redactPersonal(text: string): string {
 }
 
 const SECRET_HEADER = /authorization|cookie|token|secret|api[-_]?key|session|csrf|xsrf|credential|password/i;
+/** Whether a field or key name suggests it holds a secret. */
 export const isSecretName = (name: string): boolean => SECRET_PARAM.test(name) || SECRET_HEADER.test(name);
 
+/** Headers as name and value pairs, with secret ones hidden. */
 export function headerPairs(headers: Record<string, unknown> | undefined): { name: string; value: string }[] {
   return Object.entries(headers ?? {}).map(([name, v]) => {
     // A redirect target may be relative: redactText only sees absolute URLs.
@@ -86,6 +89,7 @@ export function headerPairs(headers: Record<string, unknown> | undefined): { nam
   });
 }
 
+/** Redacted headers as indented lines. */
 export const redactHeaders = (headers: Record<string, unknown> | undefined): string[] => headerPairs(headers).map((h) => `  ${h.name}: ${h.value}`);
 
 /** A multipart field: its headers, then the value up to the next boundary. */

@@ -124,6 +124,7 @@ chrome.storage.onChanged.addListener((changes) => {
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
 
+/** Draws the toolbar icon with the theme's colors. */
 function paintActionIcon(theme: Partial<ThemeSettings> | undefined): void {
   iconPainter.theme(theme);
   applyActionIcon(theme).catch((e) => console.warn("setIcon non riuscito", e));
@@ -139,10 +140,12 @@ void chrome.storage.local
   .then((r) => paintActionIcon(r.theme as Partial<ThemeSettings> | undefined))
   .catch(() => {});
 
+/** Sends a message to every open side panel. */
 function broadcast(m: SwToPanel): void {
   for (const p of panels) p.postMessage(m);
 }
 
+/** Broadcasts a message and keeps it, so that a panel opened later sees it too. */
 function record(m: SwToPanel): void {
   appendHistory(history, m, HISTORY_LIMIT);
   broadcast(m);
@@ -160,11 +163,13 @@ function updateChats(edit: (list: ChatEntry[], id: string) => ChatEntry[]): void
     .catch(() => {});
 }
 
+/** Adds the current chat to the recent chats, titled after its first prompt. */
 function noteChat(prompt: string): void {
   const now = Date.now();
   updateChats((list, id) => recordChat(list, id, prompt, now));
 }
 
+/** Shows on the icon how many requests wait for the user. */
 function updateBadge(): void {
   // The count means "your turn": the same amber as the panel.
   if (pending.size) chrome.action.setBadgeBackgroundColor?.({ color: "#b25c00" })?.catch(() => {});
@@ -172,9 +177,11 @@ function updateBadge(): void {
   showErrors(!pending.size);
 }
 
+/** Shows a card in the panel and resolves with the user's reply, or with `onTimeout`. */
 function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T): Promise<T> {
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** Settles the card once, removing it from the panels. */
     const finish = (v: T) => {
       if (!pending.has(id)) return;
       clearTimeout(timer);
@@ -196,6 +203,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
   });
 }
 
+/** Marks that no answer is running and forgets the permissions granted for it. */
 function endAnswer(): void {
   answering = false;
   turnHosts.clear();
@@ -235,8 +243,10 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** The message of an Error, or the thrown value as a string. */
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** Whether the tab moved to another site since the call was authorized. */
 async function pageChanged(name: string, target: ToolTarget): Promise<boolean> {
   if (NO_PAGE_RECHECK.has(name) || target.tabId === undefined) return false;
   const tab = await chrome.tabs.get(target.tabId).catch(() => undefined);
@@ -281,6 +291,7 @@ function activity(name: string, status: "running" | ActivityEntry["status"], det
     .catch(() => {});
 }
 
+/** The single path of every tool call: validate, check permissions, ask the user if needed, run it and log the outcome. */
 async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
@@ -434,7 +445,9 @@ async function collectBug(withScreenshot: boolean): Promise<string> {
   if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
   if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
   const id = tab.id;
+  /** Whether the user excluded the site of an address. */
   const excluded = (u?: string) => isExcluded(permState, u);
+  /** The lines a console or network tool returns, or none when it has nothing. */
   const lines = async (name: string, empty: RegExp): Promise<string[]> => {
     const r = await executeTool(name, {}, id, excluded);
     const first = r.ok && r.content[0]?.type === "text" ? r.content[0].text : "";
@@ -466,6 +479,7 @@ async function collectHar(): Promise<string> {
   if (!tab?.id) throw new Error("Nessuna tab attiva.");
   if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
   if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
+  /** Whether the user excluded the site of an address. */
   const excluded = (u?: string) => isExcluded(permState, u);
   await hold(tab.id);
   try {
@@ -504,6 +518,7 @@ async function runCaseChecks(): Promise<void> {
   record({ type: "suite.checked", results });
 }
 
+/** Handles one message from the native host: tool calls, Copilot's requests, session state and the end of an answer. */
 async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<void> {
   // A restarted hub numbers its calls and requests from scratch: a late reply would answer the wrong one.
   const reply = (m: object) => {
@@ -616,6 +631,7 @@ function checkHostVersion(): void {
   if (hostMismatch) broadcast(hostMismatch);
 }
 
+/** Opens the connection to the native host, retrying with growing delays when it drops. */
 function connectHub(): void {
   if (hub) return;
   clearTimeout(hubRetryTimer);
@@ -687,6 +703,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((m: PanelToSw) => void onPanelMessage(port, m));
 });
 
+/** Handles one message from a side panel. */
 async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<void> {
   switch (m.type) {
     case "hub":
@@ -833,6 +850,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 const MAX_SELECTION = 10_000;
+/** Packs selected text with the page it comes from, truncated. */
 const selectionOf = (text: string, tab: chrome.tabs.Tab | undefined, url?: string): Selection => ({
   text: text.slice(0, MAX_SELECTION),
   title: tab?.title ?? "",
@@ -850,6 +868,7 @@ function openPanel(tab: chrome.tabs.Tab | undefined): void {
   if (tab?.windowId !== undefined) chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
 }
 
+/** The panel message for an action on selected text; a notice when the site is excluded. */
 function selectionMessage(action: SelectionMessage["action"], selection: Selection): SwToPanel {
   if (isExcluded(permState, selection.url)) return { type: "notice", text: t("menu.excluded") };
   return action === "explain" ? { type: "composer.run", prompt: t("menu.explain.prompt"), selection } : { type: "selection.add", selection };

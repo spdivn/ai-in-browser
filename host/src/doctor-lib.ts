@@ -30,7 +30,9 @@ export interface DoctorEnv {
 
 const REINSTALL = "esegui di nuovo l'installer (npm run setup, oppure node host/install.js della release)";
 
+/** Parses a JSON file; throws when missing or malformed. */
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, "utf8"));
+/** Whether a value is a plain JSON object. */
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The node and script paths a launcher written by `launcherScript` runs. */
@@ -41,6 +43,7 @@ export function parseLauncher(platform: NodeJS.Platform, content: string): { nod
   }
   const q = `'((?:[^']|'\\\\'')*)'`;
   const m = new RegExp(`^exec ${q} ${q} "\\$@"`, "m").exec(content);
+  /** Undoes the shell quoting of a path written in the launcher. */
   const unq = (s: string) => s.replace(/'\\''/g, "'");
   return m ? { node: unq(m[1]!), script: unq(m[2]!) } : undefined;
 }
@@ -62,6 +65,7 @@ function manifestProblems(file: string, launcherPath: string, extensionId: strin
   return problems;
 }
 
+/** Checks that the browsers can find the native host: its manifest files, or registry keys on Windows. */
 async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<Check[]> {
   const checks: Check[] = [];
   let valid = 0;
@@ -87,6 +91,7 @@ async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<C
   return checks;
 }
 
+/** Checks that the launcher script exists and points to a Node and a hub that are still there. */
 function launcherChecks(env: DoctorEnv, launcherPath: string): Check[] {
   if (!fs.existsSync(launcherPath)) return [{ level: "fail", text: `Launcher ${launcherPath} assente: ${REINSTALL}.` }];
   const parsed = parseLauncher(env.platform, fs.readFileSync(launcherPath, "utf8"));
@@ -100,6 +105,7 @@ function launcherChecks(env: DoctorEnv, launcherPath: string): Check[] {
   return checks;
 }
 
+/** Checks that Copilot's MCP configuration contains our server with valid paths. */
 function mcpChecks(env: DoctorEnv): Check[] {
   const file = path.join(env.copilotHome, "mcp-config.json");
   let cfg: unknown;
@@ -123,6 +129,7 @@ export function recentErrors(log: string, count = 3): string[] {
     .slice(-count);
 }
 
+/** Runs every installation check and returns the findings in order. */
 export async function runChecks(env: DoctorEnv): Promise<Check[]> {
   const checks: Check[] = [];
   const major = Number(/^v?(\d+)/.exec(env.nodeVersion)?.[1]);
@@ -202,6 +209,7 @@ export function probeHub(socket: string, token: string, timeoutMs = 3000): Promi
   return new Promise((resolve) => {
     const sock = net.createConnection(socket);
     const decoder = new LineDecoder();
+    /** Ends the probe once: clears the timer, closes the socket and reports the outcome. */
     const done = (r: HubProbe) => {
       clearTimeout(timer);
       sock.destroy();
@@ -226,6 +234,7 @@ export function probeHub(socket: string, token: string, timeoutMs = 3000): Promi
   });
 }
 
+/** One line per finding, with its mark. */
 export function formatChecks(checks: Check[]): string {
   const icon = { ok: "✔", warn: "⚠", fail: "✖" } as const;
   return checks.map((c) => `${icon[c.level]} ${c.text}`).join("\n");

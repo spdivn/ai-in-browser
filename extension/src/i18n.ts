@@ -698,10 +698,12 @@ const DICT: Record<Lang, Record<Key, string>> = { it: IT, en: EN };
 
 let lang: Lang = "it";
 
+/** The interface language in use. */
 export function getLang(): Lang {
   return lang;
 }
 
+/** Switches the interface language used by `t`. */
 export function setLang(l: Lang): void {
   lang = l;
 }
@@ -712,6 +714,7 @@ export function resolveLang(saved: unknown, browser = globalThis.navigator?.lang
   return browser.toLowerCase().startsWith("it") ? "it" : "en";
 }
 
+/** The text for a key in the current language, with `{name}` placeholders filled from `vars`. */
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
   return DICT[lang][key].replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 }

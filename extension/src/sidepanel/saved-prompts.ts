@@ -6,6 +6,7 @@ export interface SavedPrompt {
 export const MAX_SAVED_PROMPTS = 50;
 const NAME = /^[\p{L}\p{N}_-]{1,30}$/u;
 
+/** Whether a saved prompt's name can be used as a slash command. */
 export const isValidName = (name: string) => NAME.test(name);
 
 /** Adds a prompt, replacing one with the same name. */

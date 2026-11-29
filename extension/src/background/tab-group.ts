@@ -5,6 +5,7 @@ const NO_GROUP = -1;
 // Serialized: two tabs joining at once must not create two groups.
 let chain: Promise<unknown> = Promise.resolve();
 
+/** Puts a tab in the "AI Pilot" group of its window, creating the group if needed. */
 async function join(tabId: number): Promise<void> {
   const tab = await chrome.tabs.get(tabId);
   // Grouping a pinned tab would unpin it.

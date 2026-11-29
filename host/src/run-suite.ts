@@ -13,6 +13,7 @@ import { parseArgs, runSuite, selectSuites, type Spawned } from "./run-suite-lib
 const CASE_TIMEOUT_MS = 10 * 60_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 
+/** The Copilot path and PATH that setup saved, with defaults when there is no config. */
 function configured(): { copilotPath: string; path?: string } {
   try {
     const cfg = JSON.parse(fs.readFileSync(configPath(), "utf8"));
@@ -22,6 +23,7 @@ function configured(): { copilotPath: string; path?: string } {
   }
 }
 
+/** Runs the chosen suites, writes one report per suite and returns the exit status. */
 async function main(): Promise<number> {
   const options = parseArgs(process.argv.slice(2));
   // The one argument typed by the user that reaches the command line (a shell one on Windows).
@@ -31,9 +33,11 @@ async function main(): Promise<number> {
   const suites = selectSuites(backup.qaSuites, options.names);
   const cfg = configured();
   process.env.PATH = mergePath(path.delimiter, [process.env.PATH, cfg.path]);
+  /** Runs one `copilot` process with the prompt on its stdin and collects its output. */
   const copilot: Spawned = (args, prompt) =>
     new Promise((resolve) => {
       const limits = { timeout: CASE_TIMEOUT_MS, maxBuffer: MAX_OUTPUT };
+      /** Packs the finished process's output and exit code. */
       const done = (error: Error | null, stdout: string, stderr: string) =>
         resolve({ stdout, stderr: stderr || (error?.message ?? ""), code: error ? ((error as { code?: number }).code ?? null) : 0 });
       // On Windows copilot is a .cmd shim and needs a shell: every argument is fixed or validated.

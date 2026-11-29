@@ -45,6 +45,7 @@ export function paintIcon(g: Ctx, size: number, theme: ThemeSettings, look = 0):
   g.restore();
 }
 
+/** Draws the robot icon in the theme's colors at every toolbar size, with the eyes looking as asked. */
 function iconImages(theme: Partial<ThemeSettings> | undefined, look: number): Record<number, ImageData> {
   const t = { ...DEFAULT_THEME, ...theme };
   const imageData: Record<number, ImageData> = {};
@@ -71,12 +72,15 @@ export class IconAnimator {
   private timer: ReturnType<typeof setInterval> | undefined;
   private frame = 0;
 
+  /** `show` paints one frame, given where the eyes look. */
   constructor(private readonly show: (look: number) => void) {}
 
+  /** Whether the eyes are moving. */
   running(): boolean {
     return this.timer !== undefined;
   }
 
+  /** Starts moving the eyes; does nothing if they already move. */
   start(): void {
     if (this.timer) return;
     this.frame = 0;
@@ -86,6 +90,7 @@ export class IconAnimator {
     }, FRAME_MS);
   }
 
+  /** Stops the animation and puts the eyes back to the centre. */
   stop(): void {
     if (!this.timer) return;
     clearInterval(this.timer);
@@ -99,10 +104,12 @@ export function actionIconPainter(): { theme(theme: Partial<ThemeSettings> | und
   let current: Partial<ThemeSettings> | undefined;
   let cache = new Map<number, Record<number, ImageData>>();
   return {
+    /** Uses new colors from the next frame on. */
     theme(theme) {
       current = theme;
       cache = new Map();
     },
+    /** Sets the toolbar icon to one frame, drawing it only the first time. */
     show(look) {
       try {
         let images = cache.get(look);

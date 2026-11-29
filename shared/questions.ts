@@ -29,6 +29,7 @@ export interface QuestionAnswer {
   content?: Record<string, AnswerValue>;
 }
 
+/** The value if it is a non-empty string. */
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
 /** The choices of a schema: `enum` (with optional `enumNames`) or `oneOf`/`anyOf` of constants. */
@@ -42,6 +43,7 @@ function optionsOf(schema: any): QuestionOption[] | undefined {
   return options.length ? options : undefined;
 }
 
+/** Converts one property of a question's JSON schema into the form field to draw. */
 function fieldOf(name: string, schema: any, required: boolean): QuestionField {
   const multi = schema?.type === "array";
   const options = optionsOf(multi ? schema.items : schema);

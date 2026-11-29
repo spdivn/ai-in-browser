@@ -130,6 +130,7 @@ export function overlayShow(
   const cursor = root.querySelector<HTMLElement>(".cursor")!;
   cursor.hidden = !ref && !point;
 
+  /** Moves the fake cursor to the target point or element. */
   const move = (): Shown => {
     let x = point?.x ?? Math.round(window.innerWidth / 2);
     let y = point?.y ?? Math.round(window.innerHeight * 0.6);
@@ -186,6 +187,7 @@ export function overlayShow(
     const deadline = Date.now() + 1000;
     let last = Number.NaN;
     let still = 0;
+    /** Waits for the page to stop scrolling before moving the cursor. */
     const tick = () => {
       const top = el.getBoundingClientRect().top;
       still = top === last ? still + 1 : 0;
@@ -222,6 +224,7 @@ export function overlayHide(immediate: boolean): Promise<boolean> {
   clearTimeout(Number(host.dataset.hideTimer));
   host.remove();
   return new Promise((resolve) => {
+    /** Resolves the wait once the cursor has arrived. */
     const done = () => resolve(true);
     setTimeout(done, 100);
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(done));

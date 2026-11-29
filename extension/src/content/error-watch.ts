@@ -3,6 +3,7 @@
  * "warn on page errors" on. It says that something failed, never what.
  */
 let telling = false;
+/** Tells the extension's script that something failed. */
 const tell = () => {
   // A page listening to our event and logging an error from there must not loop.
   if (telling) return;

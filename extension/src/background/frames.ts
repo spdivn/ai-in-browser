@@ -1,6 +1,7 @@
 /** Elements inside iframes have refs prefixed with the frame: f3e12. Plain e12 is the top page. */
 const REF = /^(?:f(\d+))?(e\d+)$/;
 
+/** Splits a ref such as "f3e12" into the frame number and the element's ref inside it. */
 export function parseRef(ref: unknown): { frameId: number; local: string } {
   const m = REF.exec(String(ref));
   return m ? { frameId: Number(m[1] ?? 0), local: m[2]! } : { frameId: 0, local: String(ref) };

@@ -10,6 +10,7 @@ const MAX_SIDE = 1568;
 /** Small enough to replay when the chat is resumed (Chrome caps host messages at 1 MB). */
 const SHRINK_ABOVE_BYTES = 450 * 1024;
 
+/** Encodes bytes as base64, in chunks to stay within the call stack. */
 function toBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
   let bin = "";
@@ -17,6 +18,7 @@ function toBase64(buf: ArrayBuffer): string {
   return btoa(bin);
 }
 
+/** Downscales an image that is too large; null when the browser cannot. */
 async function shrink(file: Blob): Promise<ImageData | null> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
   const bmp = await createImageBitmap(file);
@@ -46,4 +48,5 @@ export async function readImage(file: File): Promise<ImageData> {
   return { mimeType: file.type, data: toBase64(await file.arrayBuffer()) };
 }
 
+/** The data URL of an attached image. */
 export const dataUrl = (img: { mimeType: string; data: string }) => `data:${img.mimeType};base64,${img.data}`;

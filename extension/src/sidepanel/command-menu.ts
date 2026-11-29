@@ -25,10 +25,12 @@ export function menuEntries(input: string, saved: readonly SavedPrompt[], comman
   const typed = TYPING.exec(input)?.[1];
   if (typed === undefined) return [];
   const q = typed.toLowerCase();
+  /** How well a name matches what was typed: prefix first, then anywhere, -1 for no match. */
   const rank = (name: string) => {
     const n = name.toLowerCase();
     return n.startsWith(q) ? 0 : n.includes(q) ? 1 : -1;
   };
+  /** The matching items, best matches first. */
   const ordered = <T extends { name: string }>(list: readonly T[]) =>
     list
       .map((item, i) => ({ item, i, r: rank(item.name) }))
@@ -74,6 +76,7 @@ const ALTERNATIVES = /^(\[)?\s*([\w-]+(?:\s*\|\s*[\w-]+)+)\s*\]?$/;
 export function argChoices(name: string, commands: readonly CommandInfo[], models: readonly ModelInfo[]): MenuEntry[] {
   const command = commands.find((c) => c.name === name);
   if (!command) return [];
+  /** A menu entry for one argument of a command. */
   const entry = (arg: string, label: string, detail: string): MenuEntry => ({ kind: "arg", command: name, arg, name: label, detail });
   if (name === "model") return models.map((m) => entry(m.id, m.name, m.description ?? m.id));
   const [, optional, list] = ALTERNATIVES.exec(command.hint ?? "") ?? [];

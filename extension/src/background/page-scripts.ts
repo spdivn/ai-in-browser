@@ -5,6 +5,7 @@ export type PageResult = { ok: true; text: string } | { ok: false; error: string
 
 type RefWindow = { __cibSeq?: number; __cibRefs?: Map<string, Element> };
 
+/** Runs in the page: describes it as headings, text and interactive elements, each of these with a ref the click and type tools can use. */
 export function readPage(): string {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
@@ -29,6 +30,7 @@ export function readPage(): string {
   const INTERACTIVE =
     "a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[contenteditable]:not([contenteditable=false])";
   const BUTTON_INPUTS = ["submit", "button", "reset", "image"];
+  /** Collapses spaces, shortens and quotes a value for one output line. */
   const q = (s: unknown) =>
     JSON.stringify(
       String(s ?? "")
@@ -36,6 +38,7 @@ export function readPage(): string {
         .trim()
         .slice(0, 80),
     );
+  /** Whether the user cannot see the element, including through a hidden shadow host or our own overlay. */
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
     for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
@@ -46,7 +49,9 @@ export function readPage(): string {
     for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return true;
     return false;
   };
+  /** The element's text with spaces collapsed. */
   const textOf = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  /** The accessible name of an element: ARIA label, form label, button value and so on. */
   const labelOf = (el: Element): string => {
     const aria = el.getAttribute("aria-label");
     if (aria?.trim()) return aria;
@@ -60,6 +65,7 @@ export function readPage(): string {
     }
     return textOf(el) || el.getAttribute("title") || "";
   };
+  /** The ARIA role of an element, explicit or implied by its tag. */
   const roleOf = (el: Element): string => {
     const r = el.getAttribute("role");
     if (r) return r;
@@ -135,6 +141,7 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
   };
   // innerText stops at shadow roots: add what each of them shows.
   const deepText = (from: HTMLElement): string => {
+    /** The visible text of an element; nothing for style, script and template tags. */
     const own = (el: Element) => (/^(STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName) ? "" : ((el as HTMLElement).innerText ?? el.textContent ?? ""));
     const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot && h.localName !== "cib-agent-overlay" ? Array.from(h.shadowRoot.children, own) : []));
     return [from.innerText || from.textContent || "", ...shadows].filter((t) => t.trim()).join("\n");
@@ -158,6 +165,7 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
   };
 }
 
+/** Runs in the page: lists its links, optionally only those containing a filter. */
 export function getLinks(filter: string | null): string {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
@@ -189,6 +197,7 @@ export function getLinks(filter: string | null): string {
   return lines.join("\n") || "Nessun link trovato.";
 }
 
+/** Runs in the page: converts its tables into markdown. */
 export function getTables(): string {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
@@ -200,6 +209,7 @@ export function getTables(): string {
     return out;
   };
   const MAX = 20000;
+  /** The text of a table cell, safe to put in a markdown table. */
   const cell = (c: Element) => (c.textContent ?? "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|").slice(0, 200);
   const out: string[] = [];
   const tables = (deepAll(document, "table") as HTMLTableElement[]).filter((t) => !t.closest("[hidden],[aria-hidden=true],cib-agent-overlay,cib-selection"));
@@ -207,6 +217,7 @@ export function getTables(): string {
     const rows = Array.from(table.rows).map((r) => Array.from(r.cells).map(cell));
     const width = Math.max(0, ...rows.map((r) => r.length));
     if (!width) return;
+    /** One markdown row, padded to the table's width. */
     const line = (r: string[]) => `| ${Array.from({ length: width }, (_, c) => r[c] ?? "").join(" | ")} |`;
     const caption = table.caption ? `: ${cell(table.caption)}` : "";
     out.push([`Tabella ${i + 1}${caption}`, line(rows[0]!), line(Array(width).fill("---")), ...rows.slice(1).map(line)].join("\n"));
@@ -233,6 +244,7 @@ export function dragPoints(
   to: string,
 ): { ok: true; from: { x: number; y: number }; to: { x: number; y: number } } | { ok: false; error: string } {
   const refs = (window as unknown as RefWindow).__cibRefs;
+  /** The element a ref points to, only while it is still in the page and still carries that ref. */
   const find = (ref: string) => {
     const el = refs?.get(ref);
     return el && el.isConnected && el.getAttribute("data-cib-ref") === ref ? el : undefined;
@@ -242,17 +254,20 @@ export function dragPoints(
   if (!a || !b) return { ok: false, error: `Ref non valido o scaduto (${a ? to : from}): richiama browser_read_page.` };
   a.scrollIntoView?.({ block: "center" });
   b.scrollIntoView?.({ block: "nearest" });
+  /** The viewport coordinates of the middle of an element. */
   const centre = (el: Element) => {
     const r = el.getBoundingClientRect();
     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
   };
   const points = { from: centre(a), to: centre(b) };
+  /** Whether a point is within the visible viewport. */
   const inside = (p: { x: number; y: number }) => p.x >= 0 && p.y >= 0 && p.x <= window.innerWidth && p.y <= window.innerHeight;
   if (!inside(points.from) || !inside(points.to))
     return { ok: false, error: "I due elementi non stanno insieme nella finestra: scorri o ingrandisci il viewport." };
   return { ok: true, ...points };
 }
 
+/** Runs in the page: finds elements by text, label or CSS selector and gives each a ref. */
 export function findElements(query: string): string {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
@@ -265,6 +280,7 @@ export function findElements(query: string): string {
   };
   const w = window as unknown as RefWindow;
   const refs = (w.__cibRefs ??= new Map());
+  /** Collapses spaces, shortens and quotes a value for one output line. */
   const q = (s: unknown) =>
     JSON.stringify(
       String(s ?? "")
@@ -272,6 +288,7 @@ export function findElements(query: string): string {
         .trim()
         .slice(0, 80),
     );
+  /** Whether the user cannot see the element, including through a hidden shadow host or our own overlay. */
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
     for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
@@ -282,6 +299,7 @@ export function findElements(query: string): string {
     for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return true;
     return false;
   };
+  /** The element's text with spaces collapsed. */
   const textOf = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
   const root = document.body ?? document.documentElement;
   let matches: Element[] = [];
@@ -317,6 +335,7 @@ export function findElements(query: string): string {
     .join("\n");
 }
 
+/** Runs in the page: scrolls to the element with this ref and clicks it. */
 export function clickRef(ref: string): PageResult {
   const refs = (window as unknown as RefWindow).__cibRefs;
   const el = refs?.get(ref);
@@ -343,6 +362,7 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
   const el = refs?.get(ref);
   if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
     return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  /** Collapses spaces, shortens and quotes a value for one output line. */
   const q = (s: unknown) =>
     JSON.stringify(
       String(s ?? "")
@@ -351,6 +371,7 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
         .slice(0, 80),
     );
   const NOT_TEXT = ["checkbox", "radio", "file", "button", "submit", "reset", "image", "range", "color"];
+  /** Tells the page's scripts that a field changed. */
   const fire = (t: Element) => {
     t.dispatchEvent(new Event("input", { bubbles: true }));
     t.dispatchEvent(new Event("change", { bubbles: true }));
@@ -369,6 +390,7 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
     el.focus?.();
     if (el instanceof HTMLSelectElement) {
       const opts = Array.from(el.options);
+      /** Collapses spaces, for comparing option labels. */
       const norm = (s: string) => s.replace(/\s+/g, " ").trim();
       const opt = opts.find((o) => o.value === value) ?? opts.find((o) => norm(o.text) === norm(value));
       if (!opt) {
@@ -380,6 +402,7 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
       fire(el);
       return { ok: true, text: `Opzione ${q(opt.label || opt.text)} selezionata in ${ref}.` };
     }
+    /** Writes the value, notifies the page and reports whether the field kept it. */
     const commit = (): PageResult => {
       setValue(el, value);
       fire(el);
@@ -462,6 +485,7 @@ export function hasFocus(ref: string): boolean {
   return !!el && !!active && (el === active || el.contains(active));
 }
 
+/** Runs in the page: the current text of the element with this ref. */
 export function editableText(ref: string): PageResult {
   const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
   if (!el || !el.isConnected) return { ok: false, error: "ref" };
@@ -471,6 +495,7 @@ export function editableText(ref: string): PageResult {
 /** With `smooth` (and a visible page) the page glides, and the result resolves once it stopped. */
 export function scrollPage(direction: string, ref?: string | null): PageResult;
 export function scrollPage(direction: string, ref: string | null, smooth: boolean): PageResult | Promise<PageResult>;
+/** Runs in the page: scrolls the page or an element in a direction and reports where it ended up. */
 export function scrollPage(direction: string, ref?: string | null, smooth = false): PageResult | Promise<PageResult> {
   const glide = smooth && document.visibilityState !== "hidden" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const behavior: ScrollBehavior = glide ? "smooth" : "auto";
@@ -490,6 +515,7 @@ export function scrollPage(direction: string, ref?: string | null, smooth = fals
   else if (direction === "right") window.scrollBy({ left: side, behavior });
   else window.scrollBy({ top: direction === "up" ? -page : page, behavior });
   const names: Record<string, string> = { up: "su", down: "giù", top: "in cima", bottom: "in fondo", left: "a sinistra", right: "a destra" };
+  /** The result describing the final scroll position. */
   const done = (): PageResult => {
     const where = direction === "left" || direction === "right" ? `x=${Math.round(window.scrollX)}` : `y=${Math.round(window.scrollY)}`;
     return { ok: true, text: `Scroll ${names[direction] ?? "giù"} (${where}).` };
@@ -499,6 +525,7 @@ export function scrollPage(direction: string, ref?: string | null, smooth = fals
     const deadline = Date.now() + 1500;
     let last = "";
     let still = 0;
+    /** Waits until the smooth scroll stops moving, or gives up after a while. */
     const tick = () => {
       const now = `${window.scrollX},${window.scrollY}`;
       still = now === last ? still + 1 : 0;
@@ -559,10 +586,12 @@ export function waitCheck(text: string | null, selector: string | null, state: s
   };
   // innerText stops at shadow roots: add what each of them shows.
   const deepText = (from: HTMLElement): string => {
+    /** The visible text of an element; nothing for style, script and template tags. */
     const own = (el: Element) => (/^(STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName) ? "" : ((el as HTMLElement).innerText ?? el.textContent ?? ""));
     const shadows = deepAll(from, "*").flatMap((h) => (h.shadowRoot ? Array.from(h.shadowRoot.children, own) : []));
     return [from.innerText || from.textContent || "", ...shadows].filter((t) => t.trim()).join("\n");
   };
+  /** Whether the user cannot see the element, including through a hidden shadow host or our own overlay. */
   const isHidden = (el: Element): boolean => {
     // closest() stops at a shadow root: check the hosts too.
     for (let n: Element | undefined = el; n; n = (n.getRootNode() as Partial<ShadowRoot>).host)
@@ -573,6 +602,7 @@ export function waitCheck(text: string | null, selector: string | null, state: s
     for (let n: Element | null = el; n; n = n.parentElement) if (getComputedStyle(n).display === "none") return true;
     return false;
   };
+  /** Normalizes text for case-insensitive matching. */
   const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
   const root = (document.body ?? document.documentElement) as HTMLElement;
   let present = true;

@@ -3,14 +3,18 @@ const CACHE = "cib-baselines";
 /** JPEG noise and font smoothing stay under this per-channel difference. */
 const THRESHOLD = 24;
 
+/** The cache address under which a baseline is stored. */
 const key = (name: string) => `https://baseline.invalid/${encodeURIComponent(name)}`;
 
+/** Decodes a data URL into an image. */
 const bitmap = async (dataUrl: string) => createImageBitmap(await (await fetch(dataUrl)).blob());
 
+/** Saves a screenshot as the reference for later comparisons. */
 export async function saveBaseline(name: string, dataUrl: string): Promise<void> {
   await (await caches.open(CACHE)).put(key(name), new Response(dataUrl));
 }
 
+/** The saved reference screenshot, if any. */
 export const baselineOf = async (name: string): Promise<string | undefined> => (await (await caches.open(CACHE)).match(key(name)))?.text();
 
 /** How many pixels differ, marking them in red over `data` (the newer image). Same size buffers. */
@@ -34,10 +38,12 @@ export interface Difference {
   image: string;
 }
 
+/** Compares two screenshots and returns how many pixels differ, with an image highlighting them. */
 export async function compare(baseline: string, current: string): Promise<Difference> {
   const [a, b] = await Promise.all([bitmap(baseline), bitmap(current)]);
   const width = Math.min(a.width, b.width);
   const height = Math.min(a.height, b.height);
+  /** The pixels of an image over the compared area. */
   const pixels = (image: ImageBitmap) => {
     const context = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
     context.drawImage(image, 0, 0);

@@ -8,6 +8,7 @@ const SCRIPTS: chrome.scripting.RegisteredContentScript[] = [
 ];
 const counts = new Map<number, number>();
 
+/** Registers or removes the error watching scripts, following the user's setting. */
 export async function syncErrorWatch(on: boolean): Promise<void> {
   const ids = SCRIPTS.map((s) => s.id);
   const registered = await chrome.scripting.getRegisteredContentScripts({ ids });
@@ -18,8 +19,10 @@ export async function syncErrorWatch(on: boolean): Promise<void> {
   }
 }
 
+/** Runs a toolbar call whose failure does not matter (the tab may be gone). */
 const quietly = (p: Promise<unknown> | undefined) => void p?.catch(() => {});
 
+/** Shows a tab's error count on the toolbar icon. */
 function paint(tabId: number): void {
   quietly(chrome.action.setBadgeBackgroundColor({ tabId, color: "#c42b1c" }));
   quietly(chrome.action.setBadgeText({ tabId, text: String(counts.get(tabId)) }));
@@ -35,10 +38,12 @@ export function pageError(tabId: number, busy: boolean): void {
   if (!busy) paint(tabId);
 }
 
+/** Shows or hides all error counts, to make room for other uses of the badge. */
 export function showErrors(show: boolean): void {
   for (const tabId of counts.keys()) (show ? paint : unpaint)(tabId);
 }
 
+/** Forgets a tab's errors and removes its badge. */
 export function clearErrors(tabId: number): void {
   if (!counts.delete(tabId)) return;
   unpaint(tabId);

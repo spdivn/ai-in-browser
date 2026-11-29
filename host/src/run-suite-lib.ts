@@ -13,6 +13,7 @@ export interface RunOptions {
   model?: string;
 }
 
+/** Reads the command line of the suite runner; throws the usage text when it makes no sense. */
 export function parseArgs(argv: string[]): RunOptions {
   const rest = [...argv];
   const positional: string[] = [];
@@ -30,6 +31,7 @@ export function parseArgs(argv: string[]): RunOptions {
   return { file, names, out, ...(model ? { model } : {}) };
 }
 
+/** The suites to run: those named, or all of them; throws when a name is unknown. */
 export function selectSuites(all: QaSuite[], names: string[]): QaSuite[] {
   if (!all.length) throw new Error("Nessuna suite nel file: creale nelle impostazioni ed esportale.");
   const missing = names.filter((n) => !all.some((s) => s.name === n));

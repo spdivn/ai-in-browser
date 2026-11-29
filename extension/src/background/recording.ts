@@ -19,6 +19,7 @@ const REPEATABLE = new Set([
   "browser_set_viewport",
 ]);
 
+/** Whether a Playwright test can repeat what this tool does. */
 export const isRepeatable = (name: string): boolean => REPEATABLE.has(name);
 
 /** Never throws: an element that cannot be described becomes a comment in the test. */
@@ -40,11 +41,14 @@ export async function locate(tabId: number | undefined, args: Record<string, unk
   return found;
 }
 
+/** Quotes a value for the generated test code. */
 const q = (v: unknown) => JSON.stringify(String(v));
 
 /** The Playwright lines of one successful call. */
 export function testLines(name: string, args: Record<string, unknown>, found: Located): string[] {
+  /** A TODO line for an element that could not be described. */
   const missing = (ref: unknown) => [`// TODO: ${name} sull'elemento ${String(ref)} (da completare a mano)`];
+  /** Builds the line for an element, or the TODO when it is unknown. */
   const on = (ref: unknown, then: (l: { locator: string; secret: boolean; select: boolean }) => string) => {
     const target = found.get(String(ref));
     return target ? [`await ${then(target)};`] : missing(ref);

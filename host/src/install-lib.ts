@@ -15,6 +15,7 @@ export function userPath(envPath: string | undefined, delimiter: string): string
   );
 }
 
+/** The Native Messaging manifest that lets only our extension start the host. */
 export function nativeManifest(launcherPath: string, extensionId: string) {
   return {
     name: HOST_NAME,
@@ -48,7 +49,9 @@ export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\
   (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
 );
 
+/** Quotes a string for a POSIX shell script. */
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** Escapes percent signs for a Windows batch file. */
 const batEscape = (s: string) => s.replace(/%/g, "%%");
 
 /** Launcher pins the absolute node path and prepends its dir to PATH (Chrome's PATH may lack nvm's node, needed by `#!/usr/bin/env node`). */
@@ -67,8 +70,10 @@ export function launcherScript(platform: NodeJS.Platform, nodePath: string, scri
   };
 }
 
+/** Whether a value is a plain JSON object. */
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Adds our server to Copilot's MCP configuration, keeping the others; refuses a file that is not valid JSON. */
 export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }, fileName = "mcp-config.json"): string {
   const text = existing?.trim();
   let cfg: unknown = {};
@@ -109,6 +114,7 @@ export function pickWindowsExecutable(whereOutput: string): string | undefined {
   return lines.find((l) => /\.exe$/i.test(l)) ?? lines.find((l) => /\.(cmd|bat)$/i.test(l));
 }
 
+/** Whether a string has the shape of a Chrome extension ID. */
 export function isValidExtensionId(id: string | undefined): id is string {
   return !!id && /^[a-p]{32}$/.test(id);
 }

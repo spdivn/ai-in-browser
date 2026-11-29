@@ -5,6 +5,7 @@ import { PRESETS } from "./theme";
 export function renderSwatches(themesEl: HTMLElement): void {
   // The settings page has room to show each theme's name and how a message looks in it.
   const detailed = themesEl.classList.contains("detailed");
+  /** One selectable color theme swatch. */
   const swatch = (value: string, name: string, background: string) => {
     const label = document.createElement("label");
     label.title = name;
