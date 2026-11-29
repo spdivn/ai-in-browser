@@ -2033,8 +2033,9 @@ body[data-bot="sad"] .bot-eye {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 0;
-  padding: 0;
+  /* Above the message box, lined up with its rounded edge. */
+  margin: 0 12px 6px;
+  padding: 0 6px;
   list-style: none;
 }
 .mentions[hidden] {

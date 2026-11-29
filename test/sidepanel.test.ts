@@ -443,6 +443,11 @@ describe("side panel connection", () => {
     expect(chips()).toHaveLength(0);
   });
 
+  it("shows the attachments above the message box, not inside it", () => {
+    expect(el("composer").contains(el("mentions"))).toBe(false);
+    expect(el("mentions").nextElementSibling).toBe(el("composer"));
+  });
+
   it("attaches a picked element as a chip naming it, and sends its selector and HTML hidden", async () => {
     const element = { selector: "div > h1", text: "Titolo della  scheda", html: '<h1 class="x">Titolo della scheda </h1>' };
     el<HTMLTextAreaElement>("input").value = "";
