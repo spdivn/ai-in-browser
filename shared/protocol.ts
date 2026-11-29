@@ -38,8 +38,47 @@ export interface ModelsState {
   available: ModelInfo[];
 }
 
+/** How hard the model reasons; `available` is empty when the current model does not offer a choice. */
+export interface EffortState {
+  current: string;
+  available: string[];
+}
+
+/** Copilot's context window size; absent: whatever Copilot has saved. */
+export type ContextTier = "default" | "long_context";
+
+/** Copilot's way of working in the panel. Autopilot is deliberately not offered: it implies allow-all. */
+export type AgentMode = "agent" | "plan";
+
+export interface AgentModeState {
+  current: AgentMode;
+  available: AgentMode[];
+}
+
+/** A Copilot session saved on this machine, from the panel or from a terminal. */
+export interface CopilotSession {
+  id: string;
+  title: string;
+  updatedAt: number;
+  cwd: string;
+}
+
 export type ExtToHub =
-  | { type: "session.start"; cwd?: string; model?: string; resumeId?: string }
+  /** `browserOnly`: the model sees only this extension's tools (no MCP server of the user's, no web, no files). */
+  | {
+      type: "session.start";
+      cwd?: string;
+      model?: string;
+      effort?: string;
+      resumeId?: string;
+      browserOnly?: boolean;
+      contextTier?: ContextTier;
+      agent?: string;
+    }
+  | { type: "agents.list"; cwd?: string }
+  | { type: "mode.set"; value: AgentMode }
+  | { type: "sessions.list" }
+  | { type: "effort.set"; value: string }
   | { type: "model.set"; modelId: string }
   | { type: "prompt"; blocks: PromptBlock[] }
   | { type: "cancel" }
@@ -51,6 +90,14 @@ export type HubToExt =
   | { type: "host.info"; version: string }
   | { type: "status"; copilot: CopilotState; message?: string }
   | ({ type: "models" } & ModelsState)
+  | ({ type: "effort" } & EffortState)
+  | ({ type: "agentMode" } & AgentModeState)
+  | { type: "sessions"; list: CopilotSession[] }
+  | { type: "agents"; list: string[] }
+  /** Tokens in the model's context, and how many fit. */
+  | { type: "usage"; used: number; size: number }
+  /** Tokens spent by the session's prompts so far. */
+  | { type: "tokens"; input: number; output: number }
   | { type: "session.info"; sessionId: string }
   | { type: "session.update"; update: SessionUpdate }
   | { type: "commands"; commands: CommandInfo[] }

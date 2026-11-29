@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { AcpSession, EXCLUDED_TOOLS } from "../host/src/acp-session";
+import { AcpSession, BROWSER_ONLY_TOOLS, EXCLUDED_TOOLS, parseAgentMode, parseSessions } from "../host/src/acp-session";
 import { LineDecoder } from "../host/src/ndjson";
 
 function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean } = {}) {
@@ -97,7 +97,12 @@ describe("AcpSession", () => {
       ["--acp", "--allow-tool", "copilot-in-browser", "--excluded-tools", ...EXCLUDED_TOOLS],
       expect.objectContaining({ cwd: "/tmp" }),
     );
-    expect(EXCLUDED_TOOLS).toEqual(expect.arrayContaining(["bash", "view", "edit", "create"]));
+    // Every local tool of the CLI reference, Windows shells and the patch tool of some models included.
+    const local = ["apply_patch", "create", "edit", "view", "glob", "grep", "rg", "lsp", "task", "skill"];
+    for (const shell of ["bash", "powershell"]) local.push(shell, `read_${shell}`, `stop_${shell}`, `list_${shell}`, `write_${shell}`);
+    expect(EXCLUDED_TOOLS).toEqual(expect.arrayContaining(local));
+    // Without a clientInfo Copilot treats the session as automation, not as a person's.
+    expect(received.find((m) => m.method === "initialize").params.clientInfo).toMatchObject({ name: "copilot-in-browser" });
     expect(s.models()).toEqual({
       current: "m1",
       available: [
@@ -274,5 +279,84 @@ describe("AcpSession", () => {
   it("rejects prompt without a session", async () => {
     const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} });
     await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
+  });
+
+  it("reads the reasoning effort and sets it, selecting the model first when a fresh session refuses", async () => {
+    const options = [{ id: "reasoning_effort", currentValue: "medium", options: [{ value: "medium" }, { value: "high" }] }];
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const proc = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), kill: vi.fn() });
+    const methods: string[] = [];
+    const dec = new LineDecoder();
+    let modelSet = false;
+    stdin.on("data", (c) => {
+      for (const line of dec.push(c)) {
+        const msg = JSON.parse(line);
+        methods.push(msg.method);
+        if (msg.method === "session/set_model") modelSet = true;
+        const result =
+          msg.method === "session/new"
+            ? { sessionId: "s1", configOptions: options, models: { currentModelId: "m1", availableModels: [{ modelId: "m1" }] } }
+            : {};
+        const refused = msg.method === "session/set_config_option" && !modelSet;
+        stdout.write(
+          JSON.stringify({ jsonrpc: "2.0", id: msg.id, ...(refused ? { error: { code: -32603, message: "does not support" } } : { result }) }) + "\n",
+        );
+      }
+    });
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} }, (() => proc) as any);
+    await s.start("/tmp");
+    expect(s.effort()).toEqual({ current: "medium", available: ["medium", "high"] });
+    await s.setEffort("max");
+    expect(methods).not.toContain("session/set_config_option");
+    await s.setEffort("high");
+    expect(methods.slice(2)).toEqual(["session/set_config_option", "session/set_model", "session/set_config_option"]);
+    expect(s.effort()?.current).toBe("high");
+  });
+});
+
+describe("config options and saved sessions", () => {
+  const mode = (value: string) => `https://agentclientprotocol.com/protocol/session-modes#${value}`;
+
+  it("offers agent and plan, never autopilot", () => {
+    const options = [{ id: "mode", currentValue: mode("plan"), options: ["agent", "plan", "autopilot"].map((m) => ({ value: mode(m) })) }];
+    expect(parseAgentMode(options)).toEqual({ current: "plan", available: ["agent", "plan"] });
+  });
+
+  it("lists sessions newest first, without the panel's hidden notes", () => {
+    const list = parseSessions({
+      sessions: [
+        { sessionId: "a", title: "vecchia", updatedAt: "2026-01-01T00:00:00Z", cwd: "/x" },
+        { sessionId: "b", title: "nuova\n[Nota dell'interfaccia]", updatedAt: "2026-02-01T00:00:00Z" },
+      ],
+    });
+    expect(list.map((s) => [s.id, s.title])).toEqual([
+      ["b", "nuova"],
+      ["a", "vecchia"],
+    ]);
+  });
+
+  it("allows only this extension's tools in a browser-only session", () => {
+    expect(BROWSER_ONLY_TOOLS).toContain("copilot-in-browser-browser_click");
+    expect(BROWSER_ONLY_TOOLS.filter((n) => !n.startsWith("copilot-in-browser-"))).toEqual(["ask_user"]);
+  });
+});
+
+describe("start options", () => {
+  it("passes only known context tiers and agent names to the command line", async () => {
+    const spawnFn = vi.fn(() => {
+      throw new Error("stop here");
+    });
+    const s = new AcpSession(
+      "/bin/copilot",
+      { onUpdate: vi.fn(), onPermission: vi.fn(), onQuestion: vi.fn(), onExit: vi.fn() } as any,
+      spawnFn as any,
+      "linux",
+    );
+    await s.start("/tmp", undefined, undefined, { contextTier: "default", agent: "qa:review" }).catch(() => {});
+    await s.start("/tmp", undefined, undefined, { contextTier: "x" as any, agent: "x; rm -rf /" }).catch(() => {});
+    const args = (spawnFn.mock.calls as unknown as [string, string[]][]).map((c) => c[1]);
+    expect(args[0]!.slice(0, 7)).toEqual(["--acp", "--allow-tool", "copilot-in-browser", "--context", "default", "--agent", "qa:review"]);
+    expect(args[1]![3]).toBe("--excluded-tools");
   });
 });

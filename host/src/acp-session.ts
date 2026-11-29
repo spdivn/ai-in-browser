@@ -1,7 +1,20 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { MCP_SERVER_NAME } from "../../shared/constants";
-import type { ModelsState, PermissionOption, PromptBlock, SessionUpdate } from "../../shared/protocol";
+import { TOOLS } from "../../shared/tools";
+import { isAgentName } from "./agents";
+import { APP_VERSION } from "../../shared/version";
+import type {
+  AgentMode,
+  AgentModeState,
+  ContextTier,
+  CopilotSession,
+  EffortState,
+  ModelsState,
+  PermissionOption,
+  PromptBlock,
+  SessionUpdate,
+} from "../../shared/protocol";
 import { parseQuestion, type Question, type QuestionAnswer } from "../../shared/questions";
 import { JsonRpcPeer, RpcError } from "./jsonrpc";
 
@@ -30,13 +43,14 @@ const HANDSHAKE_TIMEOUT_MS = 30_000;
 
 /** Copilot built-ins that touch the local machine (shell, files, agents): a browser assistant must not use them. */
 export const EXCLUDED_TOOLS = [
-  "bash",
-  "read_bash",
-  "stop_bash",
-  "list_bash",
+  // Shell tools: bash on Linux and macOS, powershell on Windows.
+  ...["bash", "powershell"].flatMap((shell) => [shell, `read_${shell}`, `stop_${shell}`, `list_${shell}`, `write_${shell}`]),
   "view",
   "create",
   "edit",
+  // What some models use instead of create/edit and grep.
+  "apply_patch",
+  "rg",
   "grep",
   "glob",
   "sql",
@@ -49,8 +63,23 @@ export const EXCLUDED_TOOLS = [
   "run_dynamic_workflow",
   "dynamic_workflows_manage",
   "semantic_code_search",
+  "lexical_code_search",
+  "lsp",
+  // Loading extensions runs code on the machine.
+  "extensions_manage",
+  "extensions_reload",
   "skill",
 ];
+
+/** How a session is started, beyond folder, model and chat to resume. */
+export interface StartOptions {
+  browserOnly?: boolean;
+  contextTier?: ContextTier;
+  agent?: string;
+}
+
+/** The only tools of a "browser only" session: an allowlist also hides MCP servers nobody can name in advance. */
+export const BROWSER_ONLY_TOOLS = [...TOOLS.map((t) => `${MCP_SERVER_NAME}-${t.name}`), "ask_user"];
 
 /** Copilot reports --excluded-tools as an "Info:" chat message: not for the user. */
 const isToolInfo = (u: SessionUpdate) =>
@@ -70,6 +99,47 @@ function parseModels(raw: any): ModelsState | undefined {
   return { current: String(raw.currentModelId ?? available[0]?.id ?? ""), available };
 }
 const STDERR_TAIL_BYTES = 4096;
+const EFFORT_ID = "reasoning_effort";
+
+const MODE_PREFIX = "https://agentclientprotocol.com/protocol/session-modes#";
+const AGENT_MODES: AgentMode[] = ["agent", "plan"];
+
+/** The modes the panel may offer among a session's config options. */
+export function parseAgentMode(raw: unknown): AgentModeState {
+  const option = Array.isArray(raw) ? raw.find((o: any) => o?.id === "mode") : undefined;
+  const values: string[] = Array.isArray(option?.options) ? option.options.map((o: any) => String(o?.value ?? "")) : [];
+  const available = AGENT_MODES.filter((m) => values.includes(MODE_PREFIX + m));
+  const current = AGENT_MODES.find((m) => option?.currentValue === MODE_PREFIX + m) ?? "agent";
+  return { current, available };
+}
+
+const MAX_SESSIONS = 30;
+
+/** Sessions of `session/list`, newest first, without the panel's hidden notes in their titles. */
+export function parseSessions(raw: unknown): CopilotSession[] {
+  const list = (raw as { sessions?: unknown } | undefined)?.sessions;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((s: any) => ({
+      id: String(s?.sessionId ?? ""),
+      title: String(s?.title ?? "")
+        .split(/\n\[|<title>/)[0]!
+        .trim()
+        .slice(0, 80),
+      updatedAt: Date.parse(s?.updatedAt) || 0,
+      cwd: String(s?.cwd ?? "").slice(0, 200),
+    }))
+    .filter((s) => s.id && s.title)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_SESSIONS);
+}
+
+/** The reasoning effort among a session's config options. */
+export function parseEffort(raw: unknown): EffortState {
+  const option = Array.isArray(raw) ? raw.find((o: any) => o?.id === EFFORT_ID) : undefined;
+  const available = Array.isArray(option?.options) ? option.options.map((o: any) => String(o?.value ?? "")).filter(Boolean) : [];
+  return { current: available.length ? String(option.currentValue ?? "") : "", available };
+}
 
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -85,6 +155,9 @@ export class AcpSession {
   private sessionId?: string;
   private permAborts = new Set<AbortController>();
   private modelState?: ModelsState;
+  private effortState?: EffortState;
+  private modeState?: AgentModeState;
+  private spent = { input: 0, output: 0 };
 
   constructor(
     private copilotPath: string,
@@ -94,10 +167,14 @@ export class AcpSession {
   ) {}
 
   /** Starts a new session, or resumes `resumeId` (Copilot replays its history as session/update). */
-  async start(cwd: string, model?: string, resumeId?: string): Promise<void> {
+  async start(cwd: string, model?: string, resumeId?: string, options: StartOptions = {}): Promise<void> {
     this.stop();
-    // --excluded-tools is variadic: keep it last.
-    const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, "--excluded-tools", ...EXCLUDED_TOOLS];
+    // The tool lists are variadic: keep them last.
+    const tools = options.browserOnly ? ["--disable-builtin-mcps", "--available-tools", ...BROWSER_ONLY_TOOLS] : ["--excluded-tools", ...EXCLUDED_TOOLS];
+    // Both values reach a command line (a shell one on Windows): only known shapes.
+    const tier = options.contextTier === "default" || options.contextTier === "long_context" ? ["--context", options.contextTier] : [];
+    const agent = options.agent && isAgentName(options.agent) ? ["--agent", options.agent] : [];
+    const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, ...tier, ...agent, ...tools];
     const isWin = this.platform === "win32";
     // Our browser tools enforce their own permissions, so Copilot must not ask again for them.
     // On Windows a .cmd shim needs a shell; pass one command string to avoid DEP0190.
@@ -120,8 +197,13 @@ export class AcpSession {
     let early: { sessionId?: string; update: SessionUpdate } | undefined;
     peer.onNotification = (method, params: any) => {
       if (method !== "session/update" || !params?.update || isToolInfo(params.update)) return;
-      if (params?.sessionId === this.sessionId) this.events.onUpdate(params.update);
-      else if (this.sessionId === undefined && params?.update?.sessionUpdate === "available_commands_update") early = params;
+      if (params?.sessionId === this.sessionId) {
+        if (params.update.sessionUpdate === "config_option_update") {
+          this.effortState = parseEffort(params.update.configOptions);
+          this.modeState = parseAgentMode(params.update.configOptions);
+        }
+        this.events.onUpdate(params.update);
+      } else if (this.sessionId === undefined && params?.update?.sessionUpdate === "available_commands_update") early = params;
     };
     peer.onRequest = async (method, params: any) => {
       if (method === "session/request_permission") {
@@ -178,24 +260,26 @@ export class AcpSession {
       await withTimeout(
         peer.request("initialize", {
           protocolVersion: 1,
+          // A client that does not name itself is treated by Copilot as automation, not as a person.
+          clientInfo: { name: MCP_SERVER_NAME, version: APP_VERSION },
           // Declaring forms is what makes Copilot ask structured questions instead of guessing.
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
         }),
         HANDSHAKE_TIMEOUT_MS,
         "initialize",
       );
-      let res: { sessionId?: string; models?: unknown };
+      let res: { sessionId?: string; models?: unknown; configOptions?: unknown };
       if (resumeId) {
         // The replay arrives before the response: accept updates for this id already.
         this.sessionId = resumeId;
         res = await withTimeout(
-          peer.request<{ models?: unknown }>("session/load", { sessionId: resumeId, cwd, mcpServers: [] }),
+          peer.request<{ models?: unknown; configOptions?: unknown }>("session/load", { sessionId: resumeId, cwd, mcpServers: [] }),
           HANDSHAKE_TIMEOUT_MS,
           "session/load",
         );
       } else {
         res = await withTimeout(
-          peer.request<{ sessionId: string; models?: unknown }>("session/new", { cwd, mcpServers: [] }),
+          peer.request<{ sessionId: string; models?: unknown; configOptions?: unknown }>("session/new", { cwd, mcpServers: [] }),
           HANDSHAKE_TIMEOUT_MS,
           "session/new",
         );
@@ -205,6 +289,10 @@ export class AcpSession {
       if (early && early.sessionId === this.sessionId) this.events.onUpdate(early.update);
       early = undefined;
       this.modelState = parseModels(res.models);
+      if (res.configOptions) {
+        this.effortState = parseEffort(res.configOptions);
+        this.modeState = parseAgentMode(res.configOptions);
+      }
       if (model && this.modelState && model !== this.modelState.current && this.modelState.available.some((m) => m.id === model)) {
         await withTimeout(this.setModel(model), HANDSHAKE_TIMEOUT_MS, "session/set_model");
       }
@@ -217,7 +305,15 @@ export class AcpSession {
 
   async prompt(blocks: PromptBlock[]): Promise<string> {
     if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
-    const res = await this.peer.request<{ stopReason: string }>("session/prompt", { sessionId: this.sessionId, prompt: blocks });
+    const res = await this.peer.request<{ stopReason: string; usage?: { inputTokens?: number; outputTokens?: number } }>("session/prompt", {
+      sessionId: this.sessionId,
+      prompt: blocks,
+    });
+    if (res.usage) {
+      this.spent.input += Number(res.usage.inputTokens) || 0;
+      this.spent.output += Number(res.usage.outputTokens) || 0;
+      this.events.onUpdate({ sessionUpdate: "token_totals", ...this.spent });
+    }
     return res.stopReason;
   }
 
@@ -235,6 +331,47 @@ export class AcpSession {
     if (this.modelState) this.modelState = { ...this.modelState, current: modelId };
   }
 
+  effort(): EffortState | undefined {
+    return this.effortState;
+  }
+
+  /** Ignored when the current model does not offer `value`. */
+  async setEffort(value: string): Promise<void> {
+    if (!this.effortState?.available.includes(value)) return;
+    const set = () => {
+      if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+      const params = { sessionId: this.sessionId, configId: EFFORT_ID, value };
+      return withTimeout(this.peer.request("session/set_config_option", params), HANDSHAKE_TIMEOUT_MS, "session/set_config_option");
+    };
+    try {
+      await set();
+    } catch (e) {
+      // Copilot 1.0.117 refuses on a fresh session until its model has been set explicitly.
+      if (!this.modelState) throw e;
+      await this.setModel(this.modelState.current);
+      await set();
+    }
+    this.effortState = { ...this.effortState, current: value };
+  }
+
+  agentMode(): AgentModeState | undefined {
+    return this.modeState;
+  }
+
+  async setAgentMode(mode: AgentMode): Promise<void> {
+    if (!this.modeState?.available.includes(mode)) return;
+    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    const params = { sessionId: this.sessionId, configId: "mode", value: MODE_PREFIX + mode };
+    await withTimeout(this.peer.request("session/set_config_option", params), HANDSHAKE_TIMEOUT_MS, "session/set_config_option");
+    this.modeState = { ...this.modeState, current: mode };
+  }
+
+  /** The sessions Copilot has saved; empty before a session is running. */
+  async listSessions(): Promise<CopilotSession[]> {
+    if (!this.peer) return [];
+    return parseSessions(await withTimeout(this.peer.request("session/list", {}), HANDSHAKE_TIMEOUT_MS, "session/list"));
+  }
+
   cancel(): void {
     abortAll(this.permAborts);
     if (this.peer && this.sessionId) this.peer.notify("session/cancel", { sessionId: this.sessionId });
@@ -247,6 +384,9 @@ export class AcpSession {
     this.peer = undefined;
     this.sessionId = undefined;
     this.modelState = undefined;
+    this.effortState = undefined;
+    this.modeState = undefined;
+    this.spent = { input: 0, output: 0 };
     abortAll(this.permAborts);
     peer?.close(new Error("copilot arrestato"));
     if (p) this.kill(p);

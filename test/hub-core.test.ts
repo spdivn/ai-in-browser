@@ -14,6 +14,8 @@ function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => b
     models: vi.fn(() => undefined),
     id: vi.fn(() => undefined),
     setModel: vi.fn(async () => {}),
+    effort: vi.fn(() => undefined),
+    setEffort: vi.fn(async () => {}),
     ...overrides,
   };
   const hub = new Hub(
@@ -48,6 +50,30 @@ describe("Hub", () => {
     expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Comando non disponibile nel pannello: /allow-all" });
     await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "/usage" }] });
     expect(session.prompt).toHaveBeenCalled();
+  });
+
+  it("reports the reasoning effort, applies the preferred one and follows the model's changes", async () => {
+    const effort = { current: "high", available: ["low", "high"] };
+    const { hub, sent, session, events } = setup({ effort: vi.fn(() => effort) });
+    await hub.handle({ type: "session.start", effort: "high" });
+    expect(session.setEffort).toHaveBeenCalledWith("high");
+    expect(sent).toContainEqual({ type: "effort", ...effort });
+    await hub.handle({ type: "effort.set", value: "low" });
+    expect(session.setEffort).toHaveBeenLastCalledWith("low");
+    // A model without it announces options with no reasoning_effort: the selector goes away.
+    events().onUpdate({ sessionUpdate: "config_option_update", configOptions: [{ id: "model", currentValue: "m", options: [] }] });
+    expect(sent.at(-1)).toEqual({ type: "effort", current: "", available: [] });
+  });
+
+  it("says nothing about a prompt that a new session replaced", async () => {
+    let fail!: (e: Error) => void;
+    const { hub, sent } = setup({ prompt: vi.fn(() => new Promise<string>((_, reject) => (fail = reject))) });
+    const prompted = hub.handle({ type: "prompt", blocks: [{ type: "text", text: "hi" }] });
+    const restarted = hub.handle({ type: "session.start" });
+    // Stopping the old process rejects its prompt: the new chat must not show that as its own error.
+    fail(new Error("copilot arrestato"));
+    await Promise.all([prompted, restarted]);
+    expect(sent.some((m) => m.type === "prompt.error")).toBe(false);
   });
 
   it("starts a session in the default cwd and reports status", async () => {
@@ -246,5 +272,16 @@ describe("Hub.hello", () => {
       { type: "host.info", version: "1.2.3" },
       { type: "status", copilot: "idle" },
     ]);
+  });
+});
+
+describe("context usage and start options", () => {
+  it("forwards Copilot's usage figures and passes only the options asked for", async () => {
+    const { hub, sent, session, events } = setup();
+    events().onUpdate({ sessionUpdate: "usage_update", used: 10, size: 100 });
+    events().onUpdate({ sessionUpdate: "usage_update", used: 1, size: 0 });
+    expect(sent).toEqual([{ type: "usage", used: 10, size: 100 }]);
+    await hub.handle({ type: "session.start", contextTier: "long_context", agent: "qa" });
+    expect(session.start).toHaveBeenLastCalledWith("/home/u", undefined, undefined, { contextTier: "long_context", agent: "qa" });
   });
 });

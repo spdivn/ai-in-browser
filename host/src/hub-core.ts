@@ -1,13 +1,30 @@
 import { blockedCommand, parseCommands } from "../../shared/commands";
-import type { ExtToHub, HubToExt, ModelsState, PromptBlock, SessionUpdate, ToolResult } from "../../shared/protocol";
+import type {
+  AgentMode,
+  AgentModeState,
+  CopilotSession,
+  EffortState,
+  ExtToHub,
+  HubToExt,
+  ModelsState,
+  PromptBlock,
+  SessionUpdate,
+  ToolResult,
+} from "../../shared/protocol";
 import type { QuestionAnswer } from "../../shared/questions";
-import type { AcpEvents } from "./acp-session";
+import { parseAgentMode, parseEffort, type AcpEvents, type StartOptions } from "./acp-session";
+import { listAgents } from "./agents";
 
 export interface SessionLike {
-  start(cwd: string, model?: string, resumeId?: string): Promise<void>;
+  start(cwd: string, model?: string, resumeId?: string, options?: StartOptions): Promise<void>;
+  agentMode?(): AgentModeState | undefined;
+  setAgentMode?(mode: AgentMode): Promise<void>;
+  listSessions?(): Promise<CopilotSession[]>;
   id(): string | undefined;
   models(): ModelsState | undefined;
   setModel(modelId: string): Promise<void>;
+  effort(): EffortState | undefined;
+  setEffort(value: string): Promise<void>;
   prompt(blocks: PromptBlock[]): Promise<string>;
   cancel(): void;
   stop(): void;
@@ -40,10 +57,19 @@ export class Hub {
     private defaultCwd: string,
   ) {
     this.session = makeSession({
-      onUpdate: (update) =>
-        update.sessionUpdate === "available_commands_update"
-          ? this.send({ type: "commands", commands: parseCommands(update.availableCommands) })
-          : this.send({ type: "session.update", update: shrinkReplayedImage(update) }),
+      onUpdate: (update) => {
+        if (update.sessionUpdate === "token_totals") this.send({ type: "tokens", input: Number(update.input), output: Number(update.output) });
+        else if (update.sessionUpdate === "usage_update") {
+          const used = Number(update.used);
+          const size = Number(update.size);
+          if (used >= 0 && size > 0) this.send({ type: "usage", used, size });
+        } else if (update.sessionUpdate === "available_commands_update") this.send({ type: "commands", commands: parseCommands(update.availableCommands) });
+        else if (update.sessionUpdate === "config_option_update") {
+          this.send({ type: "effort", ...parseEffort(update.configOptions) });
+          const mode = parseAgentMode(update.configOptions);
+          if (mode.available.length) this.send({ type: "agentMode", ...mode });
+        } else this.send({ type: "session.update", update: shrinkReplayedImage(update) });
+      },
       onPermission: ({ title, options }, signal) =>
         new Promise((resolve) => {
           const requestId = ++this.seq;
@@ -96,12 +122,24 @@ export class Hub {
         const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
-          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model, msg.resumeId);
+          const options: StartOptions = {
+            ...(msg.browserOnly ? { browserOnly: true } : {}),
+            ...(msg.contextTier ? { contextTier: msg.contextTier } : {}),
+            ...(msg.agent ? { agent: msg.agent } : {}),
+          };
+          const extra: [StartOptions?] = Object.keys(options).length ? [options] : [];
+          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model, msg.resumeId, ...extra);
+          // A preference the model refuses must not cost the session.
+          if (msg.effort && gen === this.startGen) await this.session.setEffort(msg.effort).catch(() => {});
           if (gen === this.startGen) {
             const sessionId = this.session.id();
             if (sessionId) this.send({ type: "session.info", sessionId });
             const models = this.session.models();
             if (models) this.send({ type: "models", ...models });
+            const effort = this.session.effort();
+            if (effort) this.send({ type: "effort", ...effort });
+            const mode = this.session.agentMode?.();
+            if (mode) this.send({ type: "agentMode", ...mode });
             this.send({ type: "status", copilot: "ready" });
           }
         } catch (e) {
@@ -116,10 +154,13 @@ export class Hub {
           this.send({ type: "prompt.error", message: `Comando non disponibile nel pannello: /${blocked}` });
           break;
         }
+        // A session.start while this prompt runs ends it: the new chat must hear nothing of it.
+        const gen = this.startGen;
         try {
-          this.send({ type: "prompt.done", stopReason: await this.session.prompt(msg.blocks) });
+          const stopReason = await this.session.prompt(msg.blocks);
+          if (gen === this.startGen) this.send({ type: "prompt.done", stopReason });
         } catch (e) {
-          this.send({ type: "prompt.error", message: errMsg(e) });
+          if (gen === this.startGen) this.send({ type: "prompt.error", message: errMsg(e) });
         }
         break;
       }
@@ -131,6 +172,30 @@ export class Hub {
         } catch (e) {
           this.send({ type: "prompt.error", message: `Cambio modello non riuscito: ${errMsg(e)}` });
         }
+        break;
+      case "effort.set":
+        try {
+          await this.session.setEffort(msg.value);
+          const effort = this.session.effort();
+          if (effort) this.send({ type: "effort", ...effort });
+        } catch (e) {
+          this.send({ type: "prompt.error", message: `Cambio del ragionamento non riuscito: ${errMsg(e)}` });
+        }
+        break;
+      case "mode.set":
+        try {
+          await this.session.setAgentMode?.(msg.value);
+          const mode = this.session.agentMode?.();
+          if (mode) this.send({ type: "agentMode", ...mode });
+        } catch (e) {
+          this.send({ type: "prompt.error", message: `Cambio di modalità non riuscito: ${errMsg(e)}` });
+        }
+        break;
+      case "agents.list":
+        this.send({ type: "agents", list: listAgents(msg.cwd?.trim() || this.defaultCwd) });
+        break;
+      case "sessions.list":
+        this.send({ type: "sessions", list: (await this.session.listSessions?.().catch(() => [])) ?? [] });
         break;
       case "cancel":
         this.session.cancel();
