@@ -1017,6 +1017,30 @@ describe("side panel connection", () => {
     expect(detail.tabIndex).toBe(0);
   });
 
+  it("waits for the starting page, and pictures the cases that fail", async () => {
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
+    listener({ qaSuites: { newValue: [{ name: "s", url: "https://a.it/", cases: [{ action: "a", expected: "b" }] }] } });
+    const prompts = () => sentOfType("prompt").length;
+    const before = prompts();
+    const start = () => el("suite-list").querySelector("button")!.click();
+    start();
+    expect(last().sent).toContainEqual({ type: "suite.start", url: "https://a.it/" });
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    expect(prompts()).toBe(before);
+    last().emit({ type: "suite.started", error: "Negato" });
+    expect(el("messages").textContent).toContain("Negato");
+    start();
+    last().emit({ type: "suite.started" });
+    expect(prompts()).toBe(before + 1);
+    expect(last().sent).toContainEqual({ type: "suite.checks", checks: [], screenshot: true });
+    last().emit({ type: "user.prompt", text: "caso" });
+    last().emit({ type: "suite.checked", results: [], screenshot: "data:image/jpeg;base64,X" });
+    last().emit(agentChunk("ESITO: FAIL - rotto"));
+    last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    expect([...el("messages").querySelectorAll(".msg.notice")].at(-1)!.textContent).toContain("0 superati su 1");
+  });
+
   it("asks for the bug report with or without the screenshot", () => {
     el("bug-report").click();
     el<HTMLInputElement>("bug-shot").click();

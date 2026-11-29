@@ -19,7 +19,7 @@ import { RecoveryBudget } from "./recovery";
 import { fieldError, undoToast } from "./feedback";
 import { icon, toolIcon } from "./icons";
 import { issuePrompt } from "./bug-issue";
-import { casePrompt, caseResult, suiteReport, type QaResult, type QaSuite } from "./qa-suite";
+import { casePrompt, caseResult, suiteReport, type CheckResult, type QaResult, type QaSuite } from "./qa-suite";
 import { profileValues, type Profile } from "./profiles";
 import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
@@ -1144,7 +1144,8 @@ function offerIssue(report: string): void {
 }
 
 let suites: QaSuite[] = [];
-let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[]; checks: { check: string; ok: boolean }[] } | undefined;
+/** `opening`: the starting page is not there yet, so no case has been sent. */
+let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[]; checks: CheckResult[]; screenshot?: string; opening: boolean } | undefined;
 
 /** Sends the next case of the running suite. */
 function runCase(): void {
@@ -1153,16 +1154,19 @@ function runCase(): void {
   const next = suite.cases[results.length]!;
   running.asserts = [];
   running.checks = [];
-  if (next.checks?.length) post({ type: "suite.checks", checks: next.checks });
+  running.screenshot = undefined;
+  post({ type: "suite.checks", checks: next.checks ?? [], screenshot: $<HTMLInputElement>("bug-shot").checked });
   post({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: casePrompt(next, results.length + 1, suite.cases.length) }] } });
 }
 
 /** One case ended: with its answer, or undefined when it was stopped or failed. */
 function suiteStep(answer: string | undefined): void {
-  if (!running) return;
+  // An answer that ends while the starting page opens belongs to no case.
+  if (!running || (running.opening && answer !== undefined)) return;
   const { suite, results } = running;
   if (answer !== undefined) {
-    results.push(caseResult(suite.cases[results.length]!, answer, running.asserts, running.checks));
+    const result = caseResult(suite.cases[results.length]!, answer, running.asserts, running.checks);
+    results.push(result.passed || !running.screenshot ? result : { ...result, screenshot: running.screenshot });
     if (results.length < suite.cases.length) return runCase();
   }
   running = undefined;
@@ -1176,9 +1180,10 @@ function suiteStep(answer: string | undefined): void {
 function runSuite(suite: QaSuite): void {
   if (!ready || busy || running || suite.cases.length === 0) return;
   (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
-  running = { suite, results: [], asserts: [], checks: [] };
+  running = { suite, results: [], asserts: [], checks: [], opening: !!suite.url };
   add("msg notice", t("suite.start", { name: suite.name, total: suite.cases.length }));
-  runCase();
+  if (suite.url) post({ type: "suite.start", url: suite.url });
+  else runCase();
 }
 
 /** Draws the buttons that start each suite. */
@@ -1711,7 +1716,15 @@ function onMessage(m: SwToPanel): void {
       else add("msg notice error", t("error", { message: m.error ?? "" }));
       break;
     case "suite.checked":
-      if (running) running.checks = m.results;
+      if (running) [running.checks, running.screenshot] = [m.results, m.screenshot];
+      break;
+    case "suite.started":
+      if (!running?.opening) break;
+      running.opening = false;
+      if (m.error) {
+        running = undefined;
+        add("msg notice error", t("error", { message: m.error }));
+      } else runCase();
       break;
     case "pick.result":
       pickEl.setAttribute("aria-pressed", "false");

@@ -2,15 +2,17 @@
 import { MCP_SERVER_NAME } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
 import type { ToolResult } from "../../shared/protocol";
-import { casePrompt, caseResult, checkArgs, needsRecording, type CheckResult, type QaResult, type QaSuite } from "../../extension/src/sidepanel/qa-suite";
+import { casePrompt, caseResult, needsRecording, runChecks, screenshotOf, type QaResult, type QaSuite } from "../../extension/src/sidepanel/qa-suite";
 
-export const USAGE = "Uso: run-suite <file esportato.json> [nome suite…] [--out cartella] [--model nome]";
+export const USAGE = "Uso: run-suite <file esportato.json> [nome suite…] [--out cartella] [--model nome] [--no-screenshot]";
 
 export interface RunOptions {
   file: string;
   names: string[];
   out: string;
   model?: string;
+  /** Only when false: pictures of failed cases are left out of the report. */
+  screenshot?: false;
 }
 
 /** Reads the command line of the suite runner; throws the usage text when it makes no sense. */
@@ -19,16 +21,18 @@ export function parseArgs(argv: string[]): RunOptions {
   const positional: string[] = [];
   let out = ".";
   let model: string | undefined;
+  let screenshot = true;
   while (rest.length) {
     const arg = rest.shift()!;
     if (arg === "--out" && rest.length) out = rest.shift()!;
     else if (arg === "--model" && rest.length) model = rest.shift();
+    else if (arg === "--no-screenshot") screenshot = false;
     else if (arg.startsWith("--")) throw new Error(USAGE);
     else positional.push(arg);
   }
   const [file, ...names] = positional;
   if (!file) throw new Error(USAGE);
-  return { file, names, out, ...(model ? { model } : {}) };
+  return { file, names, out, ...(model ? { model } : {}), ...(screenshot ? {} : { screenshot: false as const }) };
 }
 
 /** The suites to run: those named, or all of them; throws when a name is unknown. */
@@ -71,8 +75,17 @@ const TOOL_NAMES = TOOLS.map((t) => `${MCP_SERVER_NAME}-${t.name}`);
 export type Verify = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 
 /** Runs the cases in order, then each case's own checks directly through the extension. */
-export async function runSuite(suite: QaSuite, copilot: Spawned, options: { session: string; model?: string; verify?: Verify }): Promise<QaResult[]> {
+export async function runSuite(
+  suite: QaSuite,
+  copilot: Spawned,
+  options: { session: string; model?: string; verify?: Verify; screenshot?: boolean },
+): Promise<QaResult[]> {
   const results: QaResult[] = [];
+  if (suite.url) {
+    const opened = await options.verify?.("browser_navigate", { url: suite.url });
+    // Running the cases somewhere else would only produce failures that mean nothing.
+    if (!opened?.ok) throw new Error(`Pagina di partenza non raggiunta: ${opened ? opened.error : "browser non collegato"}`);
+  }
   for (const [i, c] of suite.cases.entries()) {
     // Starts the recording, so that what the case does is seen by its checks.
     if (needsRecording(c)) await options.verify?.("browser_console", {});
@@ -93,13 +106,10 @@ export async function runSuite(suite: QaSuite, copilot: Spawned, options: { sess
     const run = parseOutput(stdout);
     // A run that never ended says nothing about the page.
     if (code !== 0 || !run.finished) throw new Error(`Copilot si è fermato (codice ${code}): ${stderr.trim().slice(-500) || "nessun messaggio"}`);
-    const checks: CheckResult[] = [];
-    for (const check of c.checks ?? []) {
-      const wanted = checkArgs(check);
-      const result = wanted ? await options.verify?.("browser_assert", wanted) : undefined;
-      checks.push({ check, ok: result?.ok === true });
-    }
-    results.push(caseResult(c, run.answer, run.asserts, checks));
+    const call = options.verify ?? (async () => ({ ok: false as const, error: "browser non collegato" }));
+    const result = caseResult(c, run.answer, run.asserts, await runChecks(c.checks ?? [], call));
+    const picture = result.passed || options.screenshot === false ? undefined : screenshotOf(await options.verify?.("browser_screenshot", {}));
+    results.push(picture ? { ...result, screenshot: picture } : result);
   }
   return results;
 }

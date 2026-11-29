@@ -182,6 +182,17 @@ describe("settings page", () => {
     el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
     expect(chrome.storage.local.set).toHaveBeenLastCalledWith({ qaSuites: [{ name: "carrello", cases: [{ action: "apri", expected: "si apre" }] }] });
 
+    el<HTMLInputElement>("suite-name").value = "url";
+    el<HTMLTextAreaElement>("suite-cases").value = "apri => si apre";
+    el<HTMLInputElement>("suite-url").value = "shop.it";
+    el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(el("suite-url-error").textContent).toContain("http");
+    el<HTMLInputElement>("suite-url").value = "https://shop.it/";
+    el("suite-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    const saved = vi.mocked(chrome.storage.local.set).mock.calls.at(-1)![0] as { qaSuites: { name: string; url?: string }[] };
+    expect(saved.qaSuites.at(-1)).toMatchObject({ name: "url", url: "https://shop.it/" });
+    expect(el<HTMLInputElement>("suite-url").value).toBe("");
+
     el<HTMLInputElement>("profile-name").value = "shop";
     el("profile-form").dispatchEvent(new Event("submit", { cancelable: true }));
     await vi.waitFor(() =>

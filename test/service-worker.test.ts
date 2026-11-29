@@ -259,6 +259,7 @@ describe("the checks of a QA case", () => {
       { check: "noConsoleErrors", ok: true },
       { check: "boh", ok: false },
     ]);
+    expect(panel.posted[types.indexOf("suite.checked")]).not.toHaveProperty("screenshot");
     expect(types.indexOf("suite.checked")).toBeLessThan(panel.posted.map((m) => m.msg?.type).lastIndexOf("prompt.done"));
     await done();
     expect(ran()).toHaveLength(3);
@@ -347,5 +348,36 @@ describe("a permission request of Copilot", () => {
     hub().onMessage.emit({ type: "permission.request", requestId: 1, title: "create_issue", detail: '{"a":1}', options: [] });
     await flush();
     expect(panel.posted.find((m) => m.type === "permission")).toMatchObject({ title: "create_issue", detail: '{"a":1}' });
+  });
+});
+
+describe("running a suite", () => {
+  const ran = () => executeTool.mock.calls.map((c) => c[0]);
+
+  it("pictures the page after each case, when asked", async () => {
+    await boot();
+    executeTool.mockImplementation(async () => ({ ok: true, content: [{ type: "image", mimeType: "image/jpeg", data: "X" }] }));
+    await fromPanel({ type: "suite.checks", checks: [], screenshot: true });
+    await prompt();
+    hub().onMessage.emit({ type: "prompt.done", stopReason: "end_turn" });
+    await flush();
+    expect(ran()).toEqual(["browser_screenshot"]);
+    expect(panel.posted.find((m) => m.type === "suite.checked")).toEqual({ type: "suite.checked", results: [], screenshot: "data:image/jpeg;base64,X" });
+  });
+
+  it("opens the starting page first, under the usual permissions, and keeps it among the steps", async () => {
+    await boot({ mode: "all", allowlist: [] });
+    await fromPanel({ type: "suite.start", url: "https://a.it/inizio" });
+    expect(ran()).toEqual(["browser_navigate"]);
+    expect(panel.posted.find((m) => m.type === "suite.started")).toEqual({ type: "suite.started" });
+    await fromPanel({ type: "recording.export" });
+    expect(panel.posted.at(-1).code).toContain("https://a.it/inizio");
+  });
+
+  it("says why when the starting page cannot be opened", async () => {
+    await boot({ mode: "readonly", allowlist: [] });
+    await fromPanel({ type: "suite.start", url: "https://a.it/inizio" });
+    expect(ran()).toEqual([]);
+    expect(panel.posted.find((m) => m.type === "suite.started").error).toBeTruthy();
   });
 });

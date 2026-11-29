@@ -55,7 +55,7 @@ describe("checks written in a QA case", () => {
       };
     };
     const [result] = await runSuite({ name: "s", cases: [c!] }, copilot, { session: "ID", verify });
-    expect(order).toEqual(["browser_console", "copilot", "browser_assert text", "browser_assert url", "browser_assert noConsoleErrors"]);
+    expect(order).toEqual(["browser_console", "copilot", "browser_assert text", "browser_assert url", "browser_assert noConsoleErrors", "browser_screenshot"]);
     expect(result).toMatchObject({ passed: false, reason: "Controllo fallito: url=/grazie" });
   });
 });

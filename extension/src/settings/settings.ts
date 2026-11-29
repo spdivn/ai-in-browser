@@ -3,7 +3,7 @@ import type { ActivityEntry } from "../background/activity-log";
 import { getLang, localize, resolveLang, setLang, t, type Lang } from "../i18n";
 import { download } from "../sidepanel/download";
 import { fieldError, undoToast } from "../sidepanel/feedback";
-import { casesText, checkArgs, parseCases, type QaSuite } from "../sidepanel/qa-suite";
+import { casesText, checkArgs, parseCases, startUrl, type QaSuite } from "../sidepanel/qa-suite";
 import { saveProfile, type Profile } from "../sidepanel/profiles";
 import { NO_INSTRUCTIONS, saveSiteInstruction, type Instructions } from "../sidepanel/instructions";
 import { isValidName, savePrompt, type SavedPrompt } from "../sidepanel/saved-prompts";
@@ -227,6 +227,7 @@ $<HTMLFormElement>("site-form").addEventListener("submit", (e) => {
 let suites: QaSuite[] = [];
 const suiteNameEl = $<HTMLInputElement>("suite-name");
 const suiteCasesEl = $<HTMLTextAreaElement>("suite-cases");
+const suiteUrlEl = $<HTMLInputElement>("suite-url");
 
 /** Saves and redraws the QA suites. */
 function storeSuites(list: QaSuite[]): void {
@@ -239,7 +240,7 @@ function storeSuites(list: QaSuite[]): void {
 function renderSuites(): void {
   $("suite-list").replaceChildren(
     ...suites.map((suite) => {
-      const li = entry(suite.name, casesText(suite.cases), () =>
+      const li = entry(suite.name, [suite.url, casesText(suite.cases)].filter(Boolean).join("\n"), () =>
         removeWithUndo(
           suite.name,
           () => storeSuites(suites.filter((s) => s.name !== suite.name)),
@@ -249,6 +250,7 @@ function renderSuites(): void {
       // Clicking the name brings the suite back into the form, to change it.
       li.querySelector("strong")!.onclick = () => {
         suiteNameEl.value = suite.name;
+        suiteUrlEl.value = suite.url ?? "";
         suiteCasesEl.value = casesText(suite.cases);
       };
       return li;
@@ -266,8 +268,13 @@ $<HTMLFormElement>("suite-form").addEventListener("submit", (e) => {
   const unknown = cases.flatMap((c) => c.checks ?? []).find((check) => !checkArgs(check));
   fieldError(suiteCasesEl, unknown ? t("suites.badCheck", { check: unknown }) : "");
   if (unknown) return;
-  storeSuites([...suites.filter((s) => s.name !== name), { name, cases }]);
+  const url = startUrl(suiteUrlEl.value);
+  const wrong = !!suiteUrlEl.value.trim() && !url;
+  fieldError(suiteUrlEl, wrong ? t("suites.badUrl") : "");
+  if (wrong) return;
+  storeSuites([...suites.filter((s) => s.name !== name), { name, ...(url ? { url } : {}), cases }]);
   suiteNameEl.value = "";
+  suiteUrlEl.value = "";
   suiteCasesEl.value = "";
 });
 
@@ -348,7 +355,9 @@ async function importSettings(file: File): Promise<void> {
     excluded: pendingImport.blocklist.join(", ") || "—",
     global: pendingImport.instructions.global || "—",
     // Suite cases become prompts and profiles allow sites: all of it is shown.
-    suites: lines(pendingImport.qaSuites.map((s) => `${s.name}: ${s.cases.map((c) => `${c.action} => ${c.expected}`).join("; ")}`)),
+    suites: lines(
+      pendingImport.qaSuites.map((s) => `${s.name}${s.url ? ` (${s.url})` : ""}: ${s.cases.map((c) => `${c.action} => ${c.expected}`).join("; ")}`),
+    ),
     profiles: lines(
       pendingImport.profiles.map(
         (p) =>

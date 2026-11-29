@@ -1,7 +1,7 @@
 import { addToAllowlist, addToBlocklist, type PermissionState } from "../background/permissions";
 import type { Lang } from "../i18n";
 import { saveProfile, type Profile } from "./profiles";
-import { MAX_CASES, type QaSuite } from "./qa-suite";
+import { MAX_CASES, type QaSuite, startUrl } from "./qa-suite";
 import { MAX_INSTRUCTION_CHARS, saveSiteInstruction, type Instructions } from "./instructions";
 import { isValidName, savePrompt, type SavedPrompt } from "./saved-prompts";
 import { PRESETS, type ThemeSettings } from "./theme";
@@ -64,7 +64,8 @@ const suitesOf = (v: unknown): QaSuite[] =>
         return action && expected ? [{ action, expected, ...(checks.length ? { checks } : {}) }] : [];
       })
       .slice(0, MAX_CASES);
-    return name && cases.length ? [{ name, cases }] : [];
+    const url = startUrl(line(s.url, 2000));
+    return name && cases.length ? [{ name, ...(url ? { url } : {}), cases }] : [];
   });
 
 /** The same shape the host accepts for --agent. */

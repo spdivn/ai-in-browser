@@ -50,12 +50,17 @@ async function main(): Promise<number> {
   let failed = 0;
   for (const suite of suites) {
     console.log(`Suite «${suite.name}»: ${suite.cases.length} casi…`);
-    const results = await runSuite(suite, copilot, { session: crypto.randomUUID(), model: options.model, verify: (n, a) => hub.call(n, a) });
+    const results = await runSuite(suite, copilot, {
+      session: crypto.randomUUID(),
+      model: options.model,
+      verify: (n, a) => hub.call(n, a),
+      screenshot: options.screenshot,
+    });
     for (const r of results) console.log(`  ${r.passed ? "PASS" : "FAIL"} [${r.by}] ${r.action}`);
     failed += results.filter((r) => !r.passed).length;
-    const file = path.join(options.out, `${suite.name.replace(/[^\p{L}\p{N}_-]+/gu, "-")}.md`);
-    fs.writeFileSync(file, suiteReport(suite, results, new Date()));
-    console.log(`  report: ${file}`);
+    const base = path.join(options.out, suite.name.replace(/[^\p{L}\p{N}_-]+/gu, "-"));
+    fs.writeFileSync(`${base}.md`, suiteReport(suite, results, new Date()));
+    console.log(`  report: ${base}.md`);
   }
   hub.close();
   return failed ? 1 : 0;

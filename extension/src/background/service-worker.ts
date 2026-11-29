@@ -23,7 +23,7 @@ import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { hold, networkEntries, releaseAll, withDebugger } from "./debugger";
 import { textBodies, toHar } from "./har";
-import { checkArgs, needsRecording } from "../sidepanel/qa-suite";
+import { needsRecording, runChecks, screenshotOf, startUrl } from "../sidepanel/qa-suite";
 import { clearErrors, pageError, showErrors, syncErrorWatch } from "./error-badge";
 import { isRepeatable, locate, testFile, testLines } from "./recording";
 import { highlight, hintsOf, previewOf } from "./page-extras";
@@ -503,20 +503,17 @@ const clients = new Set<number>();
 /** Where the user's own actions must not be recorded. */
 const unrecordable = (url?: string) => isExcluded(permState, url) || isBlockedUrl(url);
 
-/** Checks of the QA case being answered. */
-let caseChecks: string[] = [];
+/** What to look at when the QA case being answered ends; undefined when no case is. */
+let caseEnd: { checks: string[]; screenshot: boolean } | undefined;
 
-/** Runs the case's written checks through the same path, and permissions, as any tool call. */
-async function runCaseChecks(): Promise<void> {
-  const checks = caseChecks;
-  caseChecks = [];
-  if (!checks.length) return;
-  const results: { check: string; ok: boolean }[] = [];
-  for (const check of checks) {
-    const args = checkArgs(check);
-    results.push({ check, ok: !!args && (await handleToolCall("browser_assert", args)).ok });
-  }
-  record({ type: "suite.checked", results });
+/** Runs the case's written checks and pictures the page, through the same path and permissions as any tool call. */
+async function endCase(): Promise<void> {
+  const wanted = caseEnd;
+  caseEnd = undefined;
+  if (!wanted) return;
+  const results = await runChecks(wanted.checks, handleToolCall);
+  const screenshot = wanted.screenshot ? screenshotOf(await handleToolCall("browser_screenshot", {})) : undefined;
+  broadcast({ type: "suite.checked", results, ...(screenshot ? { screenshot } : {}) });
 }
 
 /** Handles one message from the native host: tool calls, Copilot's requests, session state and the end of an answer. */
@@ -606,8 +603,8 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
     case "prompt.done":
     case "prompt.error":
       // Before the debugger is released and before the panel decides the case.
-      if (msg.type === "prompt.done" && msg.stopReason === "end_turn") await runCaseChecks();
-      caseChecks = [];
+      if (msg.type === "prompt.done" && msg.stopReason === "end_turn") await endCase();
+      caseEnd = undefined;
       endAnswer();
       notifyAnswer(msg.type === "prompt.done");
       iconAnimator.stop();
@@ -652,7 +649,7 @@ function connectHub(): void {
     // Queued calls belong to an answer that is gone.
     dropWaiting(CANCELLED);
     clients.clear();
-    caseChecks = [];
+    caseEnd = undefined;
     endAnswer();
     iconAnimator.stop();
     lastStatus = undefined;
@@ -722,7 +719,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
         history = [];
         recorded = [];
-        caseChecks = [];
+        caseEnd = undefined;
         lastUsage = undefined;
         lastTokens = undefined;
         markDownloadsStart();
@@ -798,10 +795,15 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
       }
       break;
     case "suite.checks":
-      caseChecks = m.checks;
+      caseEnd = { checks: m.checks, screenshot: m.screenshot === true };
       // Recording must start before the case acts.
       if (needsRecording({ action: "", expected: "", checks: m.checks })) await handleToolCall("browser_console", {});
       break;
+    case "suite.start": {
+      const opened = await handleToolCall("browser_navigate", { url: startUrl(m.url) ?? "" }, true);
+      port.postMessage({ type: "suite.started", ...(opened.ok ? {} : { error: opened.error }) } satisfies SwToPanel);
+      break;
+    }
     case "har.export":
       try {
         await permReady;

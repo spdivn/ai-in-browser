@@ -1,4 +1,7 @@
 /** A QA suite: cases run one after the other in the chat, judged by Copilot and by its assertions. */
+import type { ToolResult } from "../../../shared/protocol";
+import { redactPersonal } from "../background/redact";
+
 export interface QaCase {
   action: string;
   expected: string;
@@ -8,6 +11,8 @@ export interface QaCase {
 
 export interface QaSuite {
   name: string;
+  /** Opened before the first case, so that a run does not depend on what the tab happens to show. */
+  url?: string;
   cases: QaCase[];
 }
 
@@ -16,9 +21,19 @@ export interface QaResult extends QaCase {
   reason: string;
   /** What the outcome rests on: the user's checks, the model's assertions, or its judgment alone. */
   by: "controlli" | "verifica" | "giudizio";
+  /** The failed checks and what they found. */
+  detail?: string[];
+  /** Data URL of the page when a case failed. */
+  screenshot?: string;
 }
 
 export const MAX_CASES = 30;
+
+/** The starting page of a suite, or undefined when the value is not a web address. */
+export function startUrl(value: string): string | undefined {
+  const url = value.trim();
+  return /^https?:\/\/[^\s]+$/i.test(url) ? url : undefined;
+}
 
 /** Reads one case per line, "what to do => what must happen ?? check ?? check"; lines without "=>" are ignored. */
 export function parseCases(text: string): QaCase[] {
@@ -54,6 +69,51 @@ export const needsRecording = (c: QaCase): boolean => !!c.checks?.some((x) => x 
 export interface CheckResult {
   check: string;
   ok: boolean;
+  /** The console errors or failed requests behind a failure. */
+  detail?: string[];
+}
+
+/** Runs one browser tool, through whatever path the caller has. */
+export type ToolCall = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+
+const MAX_DETAIL_LINES = 10;
+const MAX_DETAIL_LINE = 300;
+
+/** Where to look for the reason of a failed check, and which lines of the answer say it. */
+const EVIDENCE: Record<string, { tool: string; args: Record<string, string>; line: RegExp }> = {
+  noConsoleErrors: { tool: "browser_console", args: {}, line: /^\[(error|exception)\](?!.*\/favicon\.ico\)$)/ },
+  noFailedRequests: { tool: "browser_network", args: { failed: "true" }, line: /^#\d+ / },
+};
+
+/** The lines that explain a failed check. They go in the report file, so personal data is removed. */
+async function evidence(check: string, call: ToolCall): Promise<string[]> {
+  const where = EVIDENCE[check];
+  if (!where) return [];
+  const result = await call(where.tool, where.args);
+  if (!result.ok) return [];
+  return result.content
+    .flatMap((c) => (c.type === "text" ? c.text.split("\n") : []))
+    .filter((l) => where.line.test(l))
+    .slice(-MAX_DETAIL_LINES)
+    .map((l) => redactPersonal(l).slice(0, MAX_DETAIL_LINE));
+}
+
+/** Runs the written checks of a case and, for those that fail, collects why. */
+export async function runChecks(checks: string[], call: ToolCall): Promise<CheckResult[]> {
+  const results: CheckResult[] = [];
+  for (const check of checks) {
+    const args = checkArgs(check);
+    const ok = !!args && (await call("browser_assert", args)).ok;
+    const detail = ok ? [] : await evidence(check, call);
+    results.push({ check, ok, ...(detail.length ? { detail } : {}) });
+  }
+  return results;
+}
+
+/** The data URL of a screenshot result, if it holds a picture. */
+export function screenshotOf(result: ToolResult | undefined): string | undefined {
+  const image = result?.ok ? result.content.find((c) => c.type === "image") : undefined;
+  return image?.type === "image" ? `data:${image.mimeType};base64,${image.data}` : undefined;
 }
 
 /** The prompt that asks Copilot to perform and judge one test case. */
@@ -79,6 +139,13 @@ export function verdictOf(answer: string): { passed: boolean; reason: string } {
  * that did not all run fail it too.
  */
 export function caseResult(c: QaCase, answer: string, asserts: boolean[], checks: CheckResult[] = []): QaResult {
+  const detail = checks.flatMap((r) => (r.ok ? [] : [r.check, ...(r.detail ?? [])]));
+  const result = verdict(c, answer, asserts, checks);
+  return detail.length ? { ...result, detail } : result;
+}
+
+/** The outcome of a case, without the evidence. */
+function verdict(c: QaCase, answer: string, asserts: boolean[], checks: CheckResult[]): QaResult {
   if (c.checks?.length) {
     // One that ran and failed explains more than one that never ran.
     const failed = checks.find((r) => !r.ok)?.check ?? c.checks.find((check) => !checks.some((r) => r.check === check));
@@ -91,6 +158,18 @@ export function caseResult(c: QaCase, answer: string, asserts: boolean[], checks
 /** Makes a value safe inside a markdown table cell. */
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
+/** What is known about one failed case: its failed checks and the page's picture. */
+function failure(r: QaResult, n: number): string[] {
+  if (r.passed || (!r.detail && !r.screenshot)) return [];
+  return [
+    `## Caso ${n}: ${r.action.replace(/\s+/g, " ")}`,
+    "",
+    // Page text: it must not be able to close the block.
+    ...(r.detail ? ["```", ...r.detail.map((l) => l.replace(/```/g, "ˋˋˋ")), "```", ""] : []),
+    ...(r.screenshot ? [`![caso ${n}](${r.screenshot})`, ""] : []),
+  ];
+}
+
 /** The markdown report of a suite run. */
 export function suiteReport(suite: QaSuite, results: QaResult[], at: Date): string {
   const passed = results.filter((r) => r.passed).length;
@@ -99,11 +178,13 @@ export function suiteReport(suite: QaSuite, results: QaResult[], at: Date): stri
     "",
     `${at.toISOString()} · ${passed} superati su ${suite.cases.length}${results.length < suite.cases.length ? ` (interrotta dopo ${results.length})` : ""}`,
     "",
+    ...(suite.url ? [`Pagina di partenza: ${redactPersonal(suite.url)}`, ""] : []),
     "«controlli»: i controlli scritti nel caso, eseguiti dal sistema. «verifica»: controllato sulla pagina con browser_assert. «giudizio»: è la valutazione di Copilot, controllala prima di fidarti.",
     "",
     "| # | Azione | Atteso | Esito | Come | Motivo |",
     "|---|---|---|---|---|---|",
     ...results.map((r, i) => `| ${i + 1} | ${cell(r.action)} | ${cell(r.expected)} | ${r.passed ? "PASS" : "FAIL"} | ${r.by} | ${cell(r.reason)} |`),
     "",
+    ...results.flatMap((r, i) => failure(r, i + 1)),
   ].join("\n");
 }
