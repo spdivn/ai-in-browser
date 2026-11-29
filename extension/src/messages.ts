@@ -55,6 +55,10 @@ export interface RecordedMessage {
   type: "recorded";
   line: string;
 }
+/** An iframe of a recorded tab loaded. */
+export interface FrameLoadedMessage {
+  type: "frame.loaded";
+}
 
 export type SwToPanel =
   | { type: "hub"; msg: HubToExt }

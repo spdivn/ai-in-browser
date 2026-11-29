@@ -1,7 +1,7 @@
 // Serialized by chrome.scripting.executeScript({ func }): no imports or module-scope references.
 
 /** Reports the user's own clicks, field changes and key presses as Playwright lines, until told to stop. */
-export function recordUser(on: boolean): void {
+export function recordUser(on: boolean, root: string): void {
   type RecordWindow = { __cibStopRecording?: () => void };
   const w = window as unknown as RecordWindow;
   w.__cibStopRecording?.();
@@ -23,16 +23,16 @@ export function recordUser(on: boolean): void {
   };
   const locator = (el: Element): string => {
     const testId = el.getAttribute("data-testid");
-    if (testId) return `page.getByTestId(${q(testId)})`;
+    if (testId) return `${root}.getByTestId(${q(testId)})`;
     const tag = el.tagName.toLowerCase();
     const name = clean(el.getAttribute("aria-label")) || (tag === "button" || tag === "a" ? clean(el.textContent) : "");
     const role = el.getAttribute("role") ?? (tag === "button" ? "button" : tag === "a" ? "link" : "");
-    if (role && name && name.length <= 60) return `page.getByRole(${q(role)}, { name: ${q(name)} })`;
+    if (role && name && name.length <= 60) return `${root}.getByRole(${q(role)}, { name: ${q(name)} })`;
     const label = clean((el as HTMLInputElement).labels?.[0]?.textContent);
-    if (label && label.length <= 60 && tag !== "select") return `page.getByLabel(${q(label)})`;
+    if (label && label.length <= 60 && tag !== "select") return `${root}.getByLabel(${q(label)})`;
     const placeholder = el.getAttribute("placeholder");
-    if (placeholder) return `page.getByPlaceholder(${q(placeholder)})`;
-    return `page.locator(${q(css(el))})`;
+    if (placeholder) return `${root}.getByPlaceholder(${q(placeholder)})`;
+    return `${root}.locator(${q(css(el))})`;
   };
   const send = (line: string) => void chrome.runtime.sendMessage({ type: "recorded", line: `await ${line};` }).catch(() => {});
   const isField = (el: Element) =>
@@ -67,10 +67,16 @@ export function recordUser(on: boolean): void {
   document.addEventListener("click", click, true);
   document.addEventListener("change", change, true);
   document.addEventListener("keydown", key, true);
+  // An iframe that (re)loads has none of these listeners yet.
+  const loaded = (e: Event) => {
+    if (e.target instanceof HTMLIFrameElement) void chrome.runtime.sendMessage({ type: "frame.loaded" }).catch(() => {});
+  };
+  document.addEventListener("load", loaded, true);
   w.__cibStopRecording = () => {
     document.removeEventListener("click", click, true);
     document.removeEventListener("change", change, true);
     document.removeEventListener("keydown", key, true);
+    document.removeEventListener("load", loaded, true);
     delete w.__cibStopRecording;
   };
 }

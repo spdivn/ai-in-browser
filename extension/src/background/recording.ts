@@ -1,6 +1,6 @@
 import { isHistoryStep } from "../../../shared/tools";
 import { parseRef, refsOf } from "./frames";
-import { locatorOf } from "./qa-page";
+import { framePath, locatorOf } from "./qa-page";
 
 /** What each ref of a call points at, read before acting (a click may remove the element). */
 export type Located = Map<string, { locator: string; secret: boolean; select: boolean }>;
@@ -27,11 +27,12 @@ export async function locate(tabId: number | undefined, args: Record<string, unk
   if (tabId === undefined) return found;
   for (const ref of refsOf(args)) {
     const { frameId, local } = parseRef(ref);
-    // A frame locator would need the iframe's own selector: left to the person.
-    if (frameId) continue;
+    const target = frameId ? { tabId, frameIds: [frameId] } : { tabId };
     try {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: locatorOf, args: [local] });
-      if (res?.result) found.set(String(ref), res.result);
+      const [res] = await chrome.scripting.executeScript({ target, func: locatorOf, args: [local] });
+      if (!res?.result) continue;
+      const root = frameId ? (await chrome.scripting.executeScript({ target, func: framePath }))[0]?.result : "page";
+      if (root) found.set(String(ref), { ...res.result, locator: res.result.locator.replace(/^page\./, () => `${root}.`) });
     } catch {
       /* the page cannot be scripted */
     }

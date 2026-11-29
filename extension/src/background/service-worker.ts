@@ -8,6 +8,7 @@ import type {
   PanelToSw,
   PickedFile,
   RecordedMessage,
+  FrameLoadedMessage,
   Selection,
   SelectionMessage,
   StepTarget,
@@ -481,6 +482,9 @@ async function collectHar(): Promise<string> {
   }
 }
 
+/** Where the user's own actions must not be recorded. */
+const unrecordable = (url?: string) => isExcluded(permState, url) || isBlockedUrl(url);
+
 /** Checks of the QA case being answered. */
 let caseChecks: string[] = [];
 
@@ -745,7 +749,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         if (m.on) {
           const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
           if (!tab?.id || isExcluded(permState, tab.url) || isBlockedUrl(tab.url)) throw new Error(EXCLUDED_REASON);
-          await startRecording(tab.id, tab.url);
+          await startRecording(tab.id, tab.url, unrecordable);
         } else port.postMessage({ type: "recording", code: await stopRecording() } satisfies SwToPanel);
       } catch (e) {
         port.postMessage({ type: "notice", text: errorText(e) } satisfies SwToPanel);
@@ -871,14 +875,22 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // The button next to selected text. Only our content script can send this (web pages cannot).
 // Also the overlay's Stop button.
-chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage | RecordedMessage | PageErrorMessage, sender) => {
+chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage | RecordedMessage | FrameLoadedMessage | PageErrorMessage, sender) => {
   if (sender.id !== chrome.runtime.id || !sender.tab) return;
   if (m?.type === "stop") return void stopAll();
   if (m?.type === "page.error") {
     const { id, url } = sender.tab;
     return void permReady.then(() => id !== undefined && !isExcluded(permState, url) && pageError(id, pending.size > 0));
   }
-  if (m?.type === "recorded") return addLine(sender.tab.id, String(m.line));
+  // sender.origin is the inherited one for about: frames, which have no address of their own.
+  if (m?.type === "recorded") {
+    if (isExcluded(permState, sender.url) || (sender.origin !== "null" && isExcluded(permState, sender.origin))) return;
+    return addLine(sender.tab.id, String(m.line));
+  }
+  if (m?.type === "frame.loaded") {
+    const { id, url } = sender.tab;
+    return void (id !== undefined && pageLoaded(id, url, unrecordable));
+  }
   if (m?.type !== "selection" || !m.text) return;
   openPanel(sender.tab);
   void permReady.then(() => toPanel(selectionMessage(m.action, selectionOf(String(m.text), sender.tab, sender.url))));
@@ -892,7 +904,7 @@ chrome.tabs?.onUpdated?.addListener((tabId, change) => {
 
 // The recording script does not survive a page load: put it back.
 chrome.tabs?.onUpdated?.addListener((tabId, change, tab) => {
-  if (change.status === "complete" && tabId === recordingTab()) void pageLoaded(tabId, tab.url, (url) => isExcluded(permState, url) || isBlockedUrl(url));
+  if (change.status === "complete" && tabId === recordingTab()) void pageLoaded(tabId, tab.url, unrecordable);
 });
 // Alt+Shift+S: the same, from the keyboard.
 chrome.commands?.onCommand.addListener((command, tab) => {

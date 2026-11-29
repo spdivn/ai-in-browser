@@ -1,4 +1,6 @@
 /** Records what the user does in one tab, across its page loads. */
+import { frameUrl } from "./frames";
+import { framePath } from "./qa-page";
 import { recordUser } from "./record-page";
 import { testFile } from "./recording";
 
@@ -10,19 +12,40 @@ let lines: string[] = [];
 
 export const recordingTab = (): number | undefined => tabId;
 
-const inject = (tab: number, on: boolean) => chrome.scripting.executeScript({ target: { tabId: tab }, func: recordUser, args: [on] });
+type Excluded = (url?: string) => boolean;
 
-export async function startRecording(tab: number, url: string | undefined): Promise<void> {
-  await inject(tab, true);
-  tabId = tab;
-  startUrl = url;
-  lines = [];
+/** Listens in the top frame and in every iframe of a site that may be touched. */
+async function listen(tab: number, excluded: Excluded): Promise<void> {
+  const frames = await chrome.scripting.executeScript({ target: { tabId: tab, allFrames: true }, func: frameUrl });
+  for (const { frameId, result } of frames) {
+    // The caller checked the page itself; about: frames belong to the document that made them.
+    if (frameId && !(result && (result.startsWith("about:") || !excluded(result)))) continue;
+    const target = { tabId: tab, frameIds: [frameId] };
+    try {
+      const [path] = await chrome.scripting.executeScript({ target, func: framePath });
+      await chrome.scripting.executeScript({ target, func: recordUser, args: [true, path?.result ?? "page"] });
+    } catch (e) {
+      // A frame may vanish while we get to it; the page itself must work.
+      if (!frameId) throw e;
+    }
+  }
 }
 
-/** The page changed: listen again, unless it went somewhere that must be left alone. */
-export async function pageLoaded(tab: number, url: string | undefined, excluded: (url?: string) => boolean): Promise<void> {
+export async function startRecording(tab: number, url: string | undefined, excluded: Excluded): Promise<void> {
+  // Set first: a frame that loads meanwhile must find the recording running.
+  [tabId, startUrl, lines] = [tab, url, []];
+  try {
+    await listen(tab, excluded);
+  } catch (e) {
+    tabId = undefined;
+    throw e;
+  }
+}
+
+/** A page or one of its frames loaded: listen again, unless it went somewhere that must be left alone. */
+export async function pageLoaded(tab: number, url: string | undefined, excluded: Excluded): Promise<void> {
   if (tab !== tabId || excluded(url)) return;
-  await inject(tab, true).catch(() => {});
+  await listen(tab, excluded).catch(() => {});
 }
 
 export function addLine(tab: number | undefined, line: string): void {
@@ -34,6 +57,7 @@ export function addLine(tab: number | undefined, line: string): void {
 export async function stopRecording(): Promise<string> {
   const tab = tabId;
   tabId = undefined;
-  if (tab !== undefined) await inject(tab, false).catch(() => {});
+  if (tab !== undefined)
+    await chrome.scripting.executeScript({ target: { tabId: tab, allFrames: true }, func: recordUser, args: [false, "page"] }).catch(() => {});
   return lines.length ? testFile(lines, startUrl) : "";
 }

@@ -64,3 +64,52 @@ test("Iframes: their elements are listed and used, under the frame's own site pe
   const last = await panel.run([{ tool: "browser_read_page" }]);
   expect(last[0]!.text).not.toContain("localhost");
 });
+
+test("Recording my actions follows into iframes, except those of excluded sites", async ({ panel, ext, openSite }) => {
+  const { page } = await openSite("frames.html");
+  const cross = page.frameLocator("#cross");
+  await expect(cross.locator("input").first()).toBeVisible();
+  const record = async () => {
+    await page.bringToFront();
+    await panel.page.evaluate(() => document.getElementById("record-user")!.click());
+  };
+  const stop = async () => {
+    const download = panel.page.waitForEvent("download");
+    await panel.page.evaluate(() => document.getElementById("record-user")!.click());
+    return (await import("node:fs/promises")).readFile(await (await download).path(), "utf8");
+  };
+
+  await record();
+  await expect(panel.page.locator("#record-banner")).toBeVisible();
+  await page.frameLocator("#same").getByRole("button").click();
+  await cross.locator("input").first().click();
+  await page.keyboard.type("uno");
+  await page.keyboard.press("Tab");
+  // A frame that loads later is listened to as well.
+  await page.evaluate(() => {
+    const late = document.body.appendChild(document.createElement("iframe"));
+    late.id = "late";
+    late.srcdoc = "<button>Arrivato dopo</button>";
+  });
+  const late = page.frameLocator("#late").getByRole("button");
+  await expect(late).toBeVisible();
+  await page.waitForTimeout(500);
+  await late.click();
+  const code = await stop();
+  expect(code).toContain('page.frameLocator("#same").getByRole("button", { name: "Bottone interno" }).click()');
+  expect(code).toContain(`page.frames().find((f) => f.url().startsWith("${ext.baseUrl.replace("127.0.0.1", "localhost")}/form.html"))!`);
+  expect(code).toContain('.fill("uno")');
+  expect(code).toContain('page.frameLocator("#late").getByRole("button", { name: "Arrivato dopo" })');
+
+  await ext.sw.evaluate(() => chrome.storage.local.set({ perm: { mode: "ask", allowlist: [], blocklist: ["localhost"] } }));
+  await record();
+  await expect(panel.page.locator("#record-banner")).toBeVisible();
+  await cross.locator("input").first().click();
+  await page.keyboard.type("segreto");
+  await page.keyboard.press("Tab");
+  await page.frameLocator("#same").getByRole("button").click();
+  const filtered = await stop();
+  expect(filtered).toContain("Bottone interno");
+  expect(filtered).not.toContain("segreto");
+  expect(filtered).not.toContain("localhost");
+});

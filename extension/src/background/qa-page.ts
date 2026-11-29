@@ -137,3 +137,30 @@ export function uploadBytes(ref: string, name: string, mimeType: string, data: s
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return { ok: true, text: `File scelto dall'utente assegnato a ${ref} (${bytes.length} byte).` };
 }
+
+/** The Playwright expression that reaches this frame: its iframe elements, from the page or from a frame found by address. */
+export function framePath(): string {
+  const css = (node: Element): string => {
+    const parts: string[] = [];
+    for (let n: Element | null = node; n && n !== n.ownerDocument.documentElement; n = n.parentElement) {
+      if (n.id) {
+        parts.unshift(`#${CSS.escape(n.id)}`);
+        break;
+      }
+      const tag = n.tagName.toLowerCase();
+      const same = Array.from(n.parentElement?.children ?? []).filter((c) => c.tagName === n!.tagName);
+      parts.unshift(same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(n) + 1})` : tag);
+    }
+    return parts.join(" > ");
+  };
+  let w: Window = window;
+  const chain: string[] = [];
+  // frameElement is only visible while the parent is of the same origin.
+  while (w !== w.top && w.frameElement) {
+    chain.unshift(`.frameLocator(${JSON.stringify(css(w.frameElement))})`);
+    w = w.parent;
+  }
+  // The query is left out: it often carries tokens.
+  const root = w === w.top ? "page" : `page.frames().find((f) => f.url().startsWith(${JSON.stringify(w.location.href.split(/[?#]/)[0])}))!`;
+  return root + chain.join("");
+}
