@@ -1,5 +1,14 @@
 import type { ToolResult } from "../../../shared/protocol";
-import { KEYS, MAX_CPU_THROTTLE, MAX_FORM_FIELDS, MAX_WAIT_SECONDS, MODIFIERS, isHistoryStep } from "../../../shared/tools";
+import {
+  KEYS,
+  MAX_CPU_THROTTLE,
+  MAX_FORM_FIELDS,
+  MAX_RESPONSIVE_WIDTHS,
+  MAX_WAIT_SECONDS,
+  MODIFIERS,
+  RESPONSIVE_WIDTHS,
+  isHistoryStep,
+} from "../../../shared/tools";
 import { auditPage, pagePerformance, runAxe } from "./audit-page";
 import { readStorage, stylesOf, uploadBytes, uploadFile } from "./qa-page";
 import { downloadsOf } from "./downloads";
@@ -753,6 +762,64 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
   return text(`Viewport impostato a ${width}×${height} (vale fino alla fine della risposta).`);
 }
 
+const baselineName = async (tabId: number, name: string): Promise<string> => {
+  const url = (await chrome.tabs.get(tabId)).url;
+  // Per site: a name reused elsewhere must not compare two different sites.
+  return `${url ? new URL(url).origin : ""}|${name}`;
+};
+
+const imagePart = (dataUrl: string) => ({ type: "image" as const, mimeType: "image/jpeg", data: dataUrl.slice(dataUrl.indexOf(",") + 1) });
+
+/** One screenshot (kept, saved or compared) per width, then back to the viewport there was. */
+async function responsive(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const action = String(args.action);
+  if (!["capture", "save", "compare"].includes(action)) return { ok: false, error: `Azione non supportata: ${action}.` };
+  if (action !== "capture" && !args.name) return { ok: false, error: "Indica name per salvare o confrontare." };
+  const widths = args.widths
+    ? String(args.widths)
+        .split(",")
+        .map((w) => Number(w.trim()))
+    : RESPONSIVE_WIDTHS;
+  if (widths.length > MAX_RESPONSIVE_WIDTHS || !widths.every((w) => Number.isInteger(w) && w >= 200 && w <= 4000))
+    return { ok: false, error: `widths non valido: al massimo ${MAX_RESPONSIVE_WIDTHS} larghezze tra 200 e 4000 px.` };
+  await hideOverlay(true, tabId);
+  const before = viewportOf(tabId);
+  const send = await hold(tabId);
+  const name = args.name ? await baselineName(tabId, String(args.name)) : "";
+  const content: Extract<ToolResult, { ok: true }>["content"] = [];
+  const say = (t: string) => content.push({ type: "text", text: t });
+  try {
+    for (const width of widths) {
+      const viewport = { width, height: 900, mobile: width < 768 };
+      await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
+      rememberViewport(tabId, viewport);
+      await sleep(300); // let the page react to the resize
+      const shot = await captureTab(tabId);
+      if (action === "capture") {
+        say(`${width} px`);
+        content.push(imagePart(shot));
+      } else if (action === "save") {
+        await saveBaseline(`${name}@${width}`, shot);
+        say(`${width} px: riferimento salvato.`);
+      } else {
+        const baseline = await baselineOf(`${name}@${width}`);
+        if (!baseline) {
+          say(`${width} px: nessun riferimento salvato.`);
+          continue;
+        }
+        const d = await compare(baseline, shot);
+        say(`${width} px: ${d.percent}% di pixel diversi (${d.sizes}).`);
+        if (d.percent > 0) content.push(imagePart(d.image));
+      }
+    }
+  } finally {
+    if (before) await send("Emulation.setDeviceMetricsOverride", { ...before, deviceScaleFactor: 1 });
+    else await send("Emulation.clearDeviceMetricsOverride");
+    rememberViewport(tabId, before);
+  }
+  return { ok: true, content };
+}
+
 /** CDP figures of the DevTools network presets (ms and bytes per second). */
 const NETWORKS: Record<string, { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number }> = {
   offline: { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 },
@@ -794,9 +861,7 @@ async function visualDiff(tabId: number, args: Record<string, unknown>, excluded
   const image = shot.content.find((c) => c.type === "image");
   if (image?.type !== "image") return { ok: false, error: "Screenshot non riuscito." };
   const current = `data:${image.mimeType};base64,${image.data}`;
-  // Per site: a name reused elsewhere must not compare two different sites.
-  const url = (await chrome.tabs.get(tabId)).url;
-  const name = `${url ? new URL(url).origin : ""}|${String(args.name)}`;
+  const name = await baselineName(tabId, String(args.name));
   if (args.action === "save") {
     await saveBaseline(name, current);
     return text(`Riferimento «${String(args.name)}» salvato.`);
@@ -897,6 +962,8 @@ export async function executeTool(
         return text(await downloadsOf(await tid(), Math.min(Math.max(Number(args.wait ?? 0) || 0, 0), MAX_WAIT_SECONDS), excluded));
       case "browser_visual_diff":
         return visualDiff(await tid(), args, excluded);
+      case "browser_responsive":
+        return await responsive(await tid(), args);
       case "browser_audit": {
         const id = await tid();
         if (args.full !== "true") return text(clip(redactText(await runInTab(id, auditPage))));

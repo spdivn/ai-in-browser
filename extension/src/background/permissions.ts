@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { isHistoryStep, type ToolKind } from "../../../shared/tools";
+import { RESPONSIVE_WIDTHS, isHistoryStep, type ToolKind } from "../../../shared/tools";
 
 /** "all": every action runs without confirmation, on any site (the user accepted a warning). */
 export type Mode = "readonly" | "ask" | "auto" | "all";
@@ -118,6 +118,8 @@ export function describeAction(name: string, args: Record<string, unknown>, url:
       return t("action.evaluate", { code: String(args.code), host });
     case "browser_set_viewport":
       return args.width === undefined ? t("action.viewportReset", { host }) : t("action.viewport", { size: `${args.width}×${args.height ?? 900}`, host });
+    case "browser_responsive":
+      return t("action.responsive", { widths: args.widths ? shown(args.widths) : RESPONSIVE_WIDTHS.join(", "), host });
     case "browser_emulate": {
       const list = Object.entries(args)
         .map(([k, v]) => `${k}=${shown(v)}`)

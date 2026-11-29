@@ -36,6 +36,10 @@ export const MEDIA_TYPES = ["screen", "print"];
 export const NETWORK_PROFILES = ["offline", "slow-3g", "fast-3g"];
 export const MAX_CPU_THROTTLE = 20;
 
+/** The widths browser_responsive tries when none are given: phone, tablet, desktop. */
+export const RESPONSIVE_WIDTHS = [375, 768, 1440];
+export const MAX_RESPONSIVE_WIDTHS = 5;
+
 export const MAX_FORM_FIELDS = 20;
 export const MAX_WAIT_SECONDS = 30;
 
@@ -197,6 +201,16 @@ export const TOOLS: ToolSpec[] = [
     params: {
       width: { type: "number", description: "Viewport width", optional: true },
       height: { type: "number", description: "Viewport height (default 900)", optional: true },
+    },
+  },
+  {
+    name: "browser_responsive",
+    kind: "action",
+    description: `Try the target tab at several viewport widths in one call (default ${RESPONSIVE_WIDTHS.join(", ")}): action 'capture' returns a screenshot of each, 'save' stores them as visual baselines under a name, 'compare' reports the changed pixels per width with the differences in red. The previous viewport is restored.`,
+    params: {
+      action: { type: "string", description: "capture, save or compare", enum: ["capture", "save", "compare"] },
+      name: { type: "string", description: "Baseline name, required by save and compare", optional: true },
+      widths: { type: "string", description: `Comma separated CSS px, at most ${MAX_RESPONSIVE_WIDTHS}, e.g. 360,1024`, optional: true },
     },
   },
   {

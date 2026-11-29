@@ -161,6 +161,7 @@ Every tab Copilot opens or works on (tools from the panel or the terminal, attac
 | `browser_visual_diff` | read | saves a baseline screenshot per site and compares against it, with the changed pixels in red |
 | `browser_audit` | read | common accessibility and markup defects (missing alt, labels, accessible names, broken images, duplicate ids, heading order, missing lang/title/viewport), each with a CSS selector; contrast over solid backgrounds; `full: "true"` runs [axe-core](https://github.com/dequelabs/axe-core) instead (WCAG rules with impact and help link); top page only, no keyboard checks |
 | `browser_performance` | read | current page load: TTFB, DOMContentLoaded, load, FCP, LCP, CLS, long tasks, DOM size, bytes, slowest and heaviest resources |
+| `browser_responsive` | action | screenshots, saves or compares the tab at several widths (default 375, 768, 1440, at most 5), then restores the viewport |
 | `browser_emulate` | action | emulates color scheme, reduced motion, print media, `offline` / `slow-3g` / `fast-3g` network and a slower CPU until the answer ends; each call replaces the previous emulation, none resets it |
 | `browser_evaluate` | action | runs JavaScript in the page and returns the result (max 10 s, 20,000 characters) |
 | `browser_set_viewport` | action | emulates a viewport size (e.g. 1440 or 402; mobile below 768) until the answer ends; no width resets it |

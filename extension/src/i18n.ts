@@ -186,6 +186,7 @@ const IT = {
   "action.evaluate": "Eseguire JavaScript su {host}:\n{code}",
   "action.viewport": "Impostare il viewport a {size} su {host}",
   "action.viewportReset": "Ripristinare il viewport su {host}",
+  "action.responsive": "Provare la pagina alle larghezze {widths} su {host}",
   "action.emulate": "Emulare {list} su {host}",
   "action.emulateReset": "Ripristinare le condizioni normali (emulazione) su {host}",
   notification: "Copilot chiede una conferma: apri il side panel.",
@@ -330,6 +331,7 @@ const IT = {
   profiles: "Profili di progetto: cartella, agente, finestra di contesto, strumenti e siti consentiti",
   "profiles.save": "Salva le impostazioni attuali",
   "step.browser_visual_diff": "Confronto visivo",
+  "step.browser_responsive": "Giro responsive",
 };
 
 export type Key = keyof typeof IT;
@@ -520,6 +522,7 @@ const EN: Record<Key, string> = {
   "action.evaluate": "Run JavaScript on {host}:\n{code}",
   "action.viewport": "Set the viewport to {size} on {host}",
   "action.viewportReset": "Reset the viewport on {host}",
+  "action.responsive": "Try the page at widths {widths} on {host}",
   "action.emulate": "Emulate {list} on {host}",
   "action.emulateReset": "Restore normal conditions (emulation) on {host}",
   notification: "Copilot needs a confirmation: open the side panel.",
@@ -664,6 +667,7 @@ const EN: Record<Key, string> = {
   profiles: "Project profiles: folder, agent, context window, tools and allowed sites",
   "profiles.save": "Save the current settings",
   "step.browser_visual_diff": "Visual comparison",
+  "step.browser_responsive": "Responsive pass",
 };
 
 const DICT: Record<Lang, Record<Key, string>> = { it: IT, en: EN };

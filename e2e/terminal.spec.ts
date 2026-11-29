@@ -15,7 +15,7 @@ test("a terminal call through browser-mcp shows its card in the panel", async ({
     }),
   );
   try {
-    expect((await client.listTools()).tools).toHaveLength(37);
+    expect((await client.listTools()).tools).toHaveLength(38);
     await client.callTool({ name: "browser_tab_select", arguments: { tabId } });
     const found = await client.callTool({ name: "browser_find", arguments: { query: "Invia" } });
     const ref = /\[(e\d+)\]/.exec((found.content as { text: string }[])[0].text)![1];
