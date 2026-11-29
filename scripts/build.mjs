@@ -47,4 +47,7 @@ await build({
 });
 
 await cp("extension/static", "dist/extension", { recursive: true });
+// Injected on demand by browser_audit with full 'true'; its license travels with it.
+await cp("node_modules/axe-core/axe.min.js", "dist/extension/axe.min.js");
+await cp("node_modules/axe-core/LICENSE", "dist/extension/axe.LICENSE.txt");
 console.log("Build completata: dist/host, dist/extension");
