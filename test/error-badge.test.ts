@@ -47,13 +47,24 @@ describe("page error badge", () => {
     expect(action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 7, text: "2" });
   });
 
-  it("forwards an uncaught error from the page to the extension, without its text", async () => {
+  it("forwards errors, failed resources and console.error to the extension, without their text", async () => {
+    const original = vi.fn();
+    console.error = original;
     const sendMessage = vi.fn(async () => {});
     vi.stubGlobal("chrome", { runtime: { sendMessage } });
     await import("../extension/src/content/error-relay");
     await import("../extension/src/content/error-watch");
     window.dispatchEvent(new ErrorEvent("error", { message: "segreto" }));
     window.dispatchEvent(new Event("unhandledrejection"));
-    expect(sendMessage.mock.calls).toEqual([[{ type: "page.error" }], [{ type: "page.error" }]]);
+    const image = document.body.appendChild(document.createElement("img"));
+    image.dispatchEvent(new Event("error"));
+    console.error("segreto", 2);
+    expect(original).toHaveBeenCalledWith("segreto", 2);
+    expect(sendMessage.mock.calls).toEqual(Array(4).fill([{ type: "page.error" }]));
+    // A page that logs from its own listener of our event must not loop.
+    document.addEventListener("cib-page-error", () => console.error("ancora"), { once: true });
+    console.error("uno");
+    expect(sendMessage).toHaveBeenCalledTimes(5);
+    expect(original).toHaveBeenCalledTimes(3);
   });
 });

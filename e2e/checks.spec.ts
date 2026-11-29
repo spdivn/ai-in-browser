@@ -35,10 +35,14 @@ test("page errors are counted on the toolbar icon only when asked", async ({ ext
         throw new Error("rotto");
       });
       void Promise.reject(new Error("anche"));
+      console.error("e questo");
+      document.body.appendChild(new Image()).src = "/manca.png";
     });
-    await expect.poll(() => badge(tabId)).toBe("2");
+    // The fixture's own broken image is the fifth.
+    await expect.poll(() => badge(tabId)).toBe("5");
     await page.reload();
-    await expect.poll(() => badge(tabId)).toBe("");
+    // A reload starts again: only the fixture's broken image.
+    await expect.poll(() => badge(tabId)).toBe("1");
   } finally {
     await ext.sw.evaluate(() => chrome.storage.local.set({ errorBadge: false }));
   }
