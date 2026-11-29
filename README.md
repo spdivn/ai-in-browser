@@ -145,6 +145,7 @@ Every tab Copilot opens or works on (tools from the panel or the terminal, attac
 | `browser_get_tables` | read | the page's tables as markdown |
 | `browser_read_page` | read | simplified accessibility tree with `[e12]` refs for interactive elements (passwords masked) |
 | `browser_find` | read | finds elements by visible text or CSS selector, returns their refs |
+| `browser_assert` | read | checks text/selector (or `state: gone`), URL, console errors and failed requests, and reports pass or fail; a failed assertion fails the QA suite case |
 | `browser_wait_for` | read | waits (polling every 250 ms, default 10 s, max 30 s) until a text and/or a visible CSS selector appears, or with `state: gone` disappears |
 | `browser_screenshot` | read | JPEG of the visible area, or of the whole page (`area: full`, height capped at 8000 image px; if only an inner container scrolls, the viewport is temporarily grown around the largest one), without overlay; `ref` captures one element |
 | `browser_console` | read | console messages, uncaught exceptions, browser log entries and dialogs (`filter`) |

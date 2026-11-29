@@ -18,7 +18,7 @@ import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
 import { fieldError, undoToast } from "./feedback";
 import { icon, toolIcon } from "./icons";
-import { casePrompt, suiteReport, verdictOf, type QaResult, type QaSuite } from "./qa-suite";
+import { casePrompt, caseResult, suiteReport, type QaResult, type QaSuite } from "./qa-suite";
 import { profileValues, type Profile } from "./profiles";
 import { botState, setBot } from "./robot";
 import { getLang, localize, resolveLang, setLang, t, type Key, type Lang } from "../i18n";
@@ -1092,12 +1092,13 @@ function renderAttached(): void {
 }
 
 let suites: QaSuite[] = [];
-let running: { suite: QaSuite; results: QaResult[] } | undefined;
+let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[] } | undefined;
 
 function runCase(): void {
   if (!running) return;
   const { suite, results } = running;
   const next = suite.cases[results.length]!;
+  running.asserts = [];
   post({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: casePrompt(next, results.length + 1, suite.cases.length) }] } });
 }
 
@@ -1106,7 +1107,7 @@ function suiteStep(answer: string | undefined): void {
   if (!running) return;
   const { suite, results } = running;
   if (answer !== undefined) {
-    results.push({ ...suite.cases[results.length]!, ...verdictOf(answer) });
+    results.push(caseResult(suite.cases[results.length]!, answer, running.asserts));
     if (results.length < suite.cases.length) return runCase();
   }
   running = undefined;
@@ -1119,7 +1120,7 @@ function suiteStep(answer: string | undefined): void {
 function runSuite(suite: QaSuite): void {
   if (!ready || busy || running || suite.cases.length === 0) return;
   (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
-  running = { suite, results: [] };
+  running = { suite, results: [], asserts: [] };
   add("msg notice", t("suite.start", { name: suite.name, total: suite.cases.length }));
   runCase();
 }
@@ -1581,6 +1582,7 @@ function onMessage(m: SwToPanel): void {
       break;
     case "tool.activity": {
       endAgent();
+      if (m.name === "browser_assert" && (m.status === "done" || m.status === "error")) running?.asserts.push(m.status === "done");
       const doing = overlayView(m.name, {})?.label;
       if (m.status === "running") addStep(m.name, m.status, `${doing ?? t("activity.page")}…`, undefined);
       else if (m.step) addStep(m.name, m.status, m.step, m.detail, m.target);

@@ -990,6 +990,16 @@ describe("side panel connection", () => {
     }
     expect(sentOfType("prompt")).toHaveLength(2);
     expect(el("messages").textContent).toContain("1 superati su 2");
+
+    // A failed assertion overrules a PASS in the answer.
+    el("suite-list").querySelector("button")!.click();
+    for (const status of ["error", "done"] as const) {
+      last().emit({ type: "user.prompt", text: "caso" });
+      last().emit({ type: "tool.activity", name: "browser_assert", status, step: "Verifica" });
+      last().emit(agentChunk("ESITO: PASS"));
+      last().emit({ type: "hub", msg: { type: "prompt.done", stopReason: "end_turn" } });
+    }
+    expect([...el("messages").querySelectorAll(".msg.notice")].at(-1)!.textContent).toContain("1 superati su 2");
   });
 
   it("restarts Copilot when the tool set is changed from the settings page", async () => {

@@ -33,6 +33,8 @@ function labelled(name: string, args: Record<string, unknown>): OverlayView | nu
       const [first] = Array.isArray(args.fields) ? (args.fields as Record<string, unknown>[]) : [];
       return { label: t("overlay.fill"), ref: first ? refOf(first) : null, click: true };
     }
+    case "browser_assert":
+      return { label: t("overlay.assert"), ref: null, click: false };
     case "browser_wait_for":
       return { label: t("overlay.wait"), ref: null, click: false };
     case "browser_scroll": {

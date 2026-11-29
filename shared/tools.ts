@@ -231,6 +231,21 @@ export const TOOLS: ToolSpec[] = [
     },
   },
   {
+    name: "browser_assert",
+    kind: "read",
+    description:
+      "Verify the target tab and report PASS or FAIL: a text and/or CSS selector visible (or gone), the URL, no console errors, no failed requests. Every condition given must hold; it retries until timeout. Use it to check expected results in tests instead of judging by eye: in a QA suite a failed assertion fails the case.",
+    params: {
+      text: { type: "string", description: "Visible text (case-insensitive)", optional: true },
+      selector: { type: "string", description: "CSS selector of an element", optional: true },
+      state: { type: "string", description: "For text/selector: visible (default) or gone", enum: ["visible", "gone"], optional: true },
+      url: { type: "string", description: "Text the tab's URL must contain", optional: true },
+      noConsoleErrors: { type: "string", description: "'true': no error or uncaught exception in the console", enum: ["true", "false"], optional: true },
+      noFailedRequests: { type: "string", description: "'true': no failed request since recording started", enum: ["true", "false"], optional: true },
+      timeout: { type: "number", description: `Seconds, default 5, max ${MAX_WAIT_SECONDS}`, optional: true },
+    },
+  },
+  {
     name: "browser_click",
     kind: "action",
     description: "Click an element by ref; button 'double' double-clicks and 'right' opens the page's context menu (trusted input).",

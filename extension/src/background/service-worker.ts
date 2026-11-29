@@ -401,7 +401,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     }
     const ref = typeof args.ref === "string" ? args.ref : undefined;
     const shown = ref && target.tabId !== undefined ? { tabId: target.tabId, ref } : undefined;
-    activity(name, result.ok ? "done" : "error", result.ok ? undefined : result.error, url, stepText(name, args, element, url), shown);
+    // An assertion report quotes the arguments: they stay out of the activity log.
+    const detail = result.ok ? undefined : name === "browser_assert" ? "Verifica fallita" : result.error;
+    activity(name, result.ok ? "done" : "error", detail, url, stepText(name, args, element, url), shown);
     return result;
   });
 }

@@ -433,6 +433,50 @@ async function waitFor(tabId: number, args: Record<string, unknown>): Promise<To
   }
 }
 
+/**
+ * Checks what a test expects. The report quotes only what was asked, never the page, so a failure
+ * can travel as an error: a QA suite then fails the case whatever the model concludes.
+ */
+async function assertPage(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
+  const want = args.text ? String(args.text) : null;
+  const selector = args.selector ? String(args.selector) : null;
+  const url = args.url ? String(args.url) : null;
+  const gone = args.state === "gone";
+  const noErrors = args.noConsoleErrors === "true";
+  const noFailures = args.noFailedRequests === "true";
+  if (!want && !selector && !url && !noErrors && !noFailures) return { ok: false, error: "Indica almeno una condizione da verificare." };
+  const recording = isHeld(tabId);
+  if (noErrors || noFailures) await hold(tabId);
+  const seconds = Math.min(Math.max(Number(args.timeout ?? 5) || 0, 0), MAX_WAIT_SECONDS);
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const checks: [boolean, string][] = [];
+    if (want || selector) {
+      const what = [want && `testo "${want}"`, selector && `selettore ${selector}`].filter(Boolean).join(" e ");
+      const r = await runInTab(tabId, waitCheck, [want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
+      if (r.error) return { ok: false, error: r.error };
+      checks.push([r.met, `${what} ${gone ? "assente" : "presente"}`]);
+    }
+    if (url) checks.push([!!(await chrome.tabs.get(tabId)).url?.includes(url), `l'URL contiene "${url}"`]);
+    if (noErrors) {
+      const errors = consoleLines(tabId).filter((l) => /^\[(error|exception)\]/.test(l)).length;
+      checks.push([!errors, `nessun errore in console${errors ? ` (${errors}: leggili con browser_console)` : ""}`]);
+    }
+    if (noFailures) {
+      const failed = networkLines(tabId, true).length;
+      // Requests made before the recording are unknown: that is not a pass.
+      const note = !recording ? " (la registrazione parte ora: ricarica la pagina e ripeti)" : failed ? ` (${failed}: vedi browser_network)` : "";
+      checks.push([recording && !failed, `nessuna richiesta fallita${note}`]);
+    }
+    const passed = checks.every(([ok]) => ok);
+    if (passed || Date.now() >= deadline || (noFailures && !recording)) {
+      const report = [`VERIFICA ${passed ? "SUPERATA" : "FALLITA"}`, ...checks.map(([ok, label]) => `${ok ? "✔" : "✖"} ${label}`)].join("\n");
+      return passed ? text(report) : { ok: false, error: report };
+    }
+    await sleep(250);
+  }
+}
+
 const MAX_BODY = 8000;
 const clipBody = (s: string) => (s.length > MAX_BODY ? `${s.slice(0, MAX_BODY)}\n… (${s.length - MAX_BODY} caratteri omessi)` : s);
 
@@ -910,6 +954,8 @@ export async function executeTool(
         return await fillForm(await tid(), args.fields);
       case "browser_wait_for":
         return await waitFor(await tid(), args);
+      case "browser_assert":
+        return await assertPage(await tid(), args);
       case "browser_press_key": {
         const id = await tid();
         return await followAction(id, excluded, 300, async () => {
