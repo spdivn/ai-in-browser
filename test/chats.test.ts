@@ -70,3 +70,9 @@ describe("pinned chats", () => {
     expect(searchChats([chat("a"), chat("b")], "CHAT B").map((c) => c.id)).toEqual(["b"]);
   });
 });
+
+describe("fallback chat titles", () => {
+  it("drop markdown marks", () => {
+    expect(recordChat([], "a", "## **Titolo** `x`", 0)[0]!.title).toBe("Titolo x");
+  });
+});

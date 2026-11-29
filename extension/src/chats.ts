@@ -13,7 +13,13 @@ export const MAX_CHATS = 50;
 const TITLE_MAX = 80;
 
 function titleOf(prompt: string): string {
-  const line = prompt.trim().split("\n")[0]!.trim() || "Chat";
+  const line =
+    prompt
+      .trim()
+      .split("\n")[0]!
+      .replace(/^(#{1,6}|>|[-*+])\s+/, "")
+      .replace(/(\*\*|__|`)(.+?)\1/g, "$2")
+      .trim() || "Chat";
   return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line;
 }
 
