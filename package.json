@@ -9,6 +9,7 @@
     "install-host": "node scripts/build.mjs && node dist/host/install.js",
     "uninstall-host": "node scripts/build.mjs && node dist/host/uninstall.js",
     "doctor": "node scripts/build.mjs && node dist/host/doctor.js",
+    "suite": "node scripts/build.mjs && node dist/host/run-suite.js",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
