@@ -28,3 +28,19 @@ test("Selected page text: the button next to it attaches it to the prompt", asyn
   await expect(host).toHaveCount(0);
   await ext.sw.evaluate(() => chrome.storage.local.set({ selectionButton: true }));
 });
+
+test("Text selected inside a field, as in an inline title editor, gets the button too; passwords never", async ({ panel, openSite }) => {
+  const { page } = await openSite("form.html");
+  await page.bringToFront();
+  const host = page.locator("cib-selection");
+  const area = page.locator('textarea[name="msg"]');
+  await area.fill("verifica");
+  await area.dblclick({ position: { x: 15, y: 8 } });
+  await expect(host).toHaveCount(1);
+  const box = (await host.boundingBox())!;
+  await page.mouse.click(box.x + 20, box.y + box.height / 2);
+  await expect(panel.page.locator("#mentions .snippet")).toContainText("verifica");
+  await page.locator('input[type="password"]').dblclick();
+  await page.waitForTimeout(300);
+  await expect(host).toHaveCount(0);
+});

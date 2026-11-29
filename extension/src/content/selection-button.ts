@@ -34,7 +34,7 @@ function button(label: string, action: SelectionMessage["action"], text: string)
 }
 
 /** Draws the actions next to the selected text. */
-function show(text: string, rect: DOMRect): void {
+function show(text: string, rect: { bottom: number; right: number }): void {
   hide();
   // One left by a copy of this script from before the extension was updated.
   document.querySelectorAll(HOST_TAG).forEach((el) => el.remove());
@@ -56,31 +56,52 @@ function show(text: string, rect: DOMRect): void {
   document.documentElement.append(host);
 }
 
-/** Shows or hides the button according to the current selection. */
-function check(): void {
+/** Inputs whose selected text may be offered; passwords and the like never. */
+const TEXT_INPUTS = ["text", "search", "url", "tel"];
+
+/** The form field being edited, also inside open shadow roots. */
+function editedField(): HTMLInputElement | HTMLTextAreaElement | undefined {
+  let el = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el : undefined;
+}
+
+/** The text selected inside a field, which the page's own selection does not report. */
+function fieldText(field: HTMLInputElement | HTMLTextAreaElement): string {
+  const plain = field instanceof HTMLTextAreaElement || TEXT_INPUTS.includes(field.type);
+  // A password shown in clear, a card number or a one-time code is still a secret.
+  if (!plain || /password|cc-|one-time-code/.test(field.getAttribute("autocomplete") ?? "")) return "";
+  return field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0).trim();
+}
+
+/** The selected text and where it is: in the field being edited (placed at the pointer), else in the page. */
+function selected(at?: { x: number; y: number }): { text: string; rect: { bottom: number; right: number } } | undefined {
+  const field = editedField();
+  if (field) {
+    const box = field.getBoundingClientRect();
+    // A field has no rectangle for its selection; and what sits under it (save, cancel) should stay free.
+    return { text: fieldText(field), rect: at ? { bottom: at.y + 10, right: at.x + 40 } : box };
+  }
   const selection = window.getSelection();
-  const text = String(selection ?? "").trim();
+  if (!selection || selection.isCollapsed) return undefined;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width || rect.height ? { text: String(selection).trim(), rect } : undefined;
+}
+
+/** Shows or hides the button according to the current selection. */
+function check(at?: { x: number; y: number }): void {
   // While Copilot works on the page, selections are its own. Without a runtime id this copy is disconnected
   // (the extension was reloaded) and its button could do nothing.
-  if (
-    !chrome.runtime?.id ||
-    !enabled ||
-    !selection ||
-    selection.isCollapsed ||
-    text.length < 2 ||
-    document.getElementById("cib-agent-overlay") ||
-    document.getElementById("cib-picker")
-  )
-    return hide();
-  const rect = selection.getRangeAt(0).getBoundingClientRect();
-  if (!rect.width && !rect.height) return hide();
-  show(text.slice(0, MAX_TEXT), rect);
+  if (!chrome.runtime?.id || !enabled || document.getElementById("cib-agent-overlay") || document.getElementById("cib-picker")) return hide();
+  const found = selected(at);
+  if (!found || found.text.length < 2) return hide();
+  show(found.text.slice(0, MAX_TEXT), found.rect);
 }
 
 /** Whether an event happened on our own button. */
 const inside = (e: Event) => !!host && e.composedPath().includes(host);
 // The selection is final only after the event has been handled.
-document.addEventListener("mouseup", (e) => void (e.isTrusted && !inside(e) && setTimeout(check, 0)), true);
+document.addEventListener("mouseup", (e) => void (e.isTrusted && !inside(e) && setTimeout(check, 0, { x: e.clientX, y: e.clientY })), true);
 document.addEventListener("keyup", (e) => {
   if (e.key === "Escape") hide();
   else if (e.isTrusted && (e.shiftKey || e.key === "a")) setTimeout(check, 0);
