@@ -50,7 +50,7 @@ Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger 
 - `describeAction` in `permissions.ts` if it is an action (the user approves what that text shows);
 - `overlayView` in `overlay-labels.ts`;
 - strings in both the Italian and English dictionaries of `extension/src/i18n.ts`;
-- the tool count in `scripts/smoke.mjs` and the table in `README.md`.
+- the tool count in `scripts/smoke.mjs` and `e2e/terminal.spec.ts`, and the table in `README.md`.
 
 If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` (wraps it in `<page_content>`) and pass logs/URLs through `redactText` (`redact.ts`). Permission decisions also honour the user's excluded sites (`perm.blocklist`, `isExcluded`), which deny reads too.
 
@@ -65,7 +65,7 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - Copilot asks structured questions (`ask_user`) only because `acp-session.ts` declares `elicitation.form`; `elicitation/create` is parsed by `shared/questions.ts` and drawn by `sidepanel/question-card.ts`. Keep the two in step when adding field types.
 - Refs `f<frameId>e<n>` point inside iframes (`frames.ts`). A tool that takes a ref must route it with `parseRef` (or refuse it with `topRef`); `resolveTarget` makes the frame's URL govern the permission.
 - `tab-group.ts` gathers every tab a tool, attachment or the picker uses in the "AI Pilot" group: call `joinGroup` wherever a new path touches a tab.
-- Functions in `picker-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).
+- Functions in `picker-page.ts`, `audit-page.ts`, `qa-page.ts` and `record-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).
 - `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
 - Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).
 - User-facing text is Italian by default with English translations; tool errors returned to the model are hardcoded in Italian.
