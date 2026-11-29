@@ -10,7 +10,7 @@ import { answerText, questionCard } from "./question-card";
 import { argChoices, argEntries, isCopilotCommand, menuEntries, missingArgument, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import { overlayView } from "../background/overlay-labels";
-import { describeUpdate, instructionsBlock, pageMarker, selectionBlock, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
+import { describeUpdate, elementBlock, instructionsBlock, pageMarker, selectionBlock, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
 import { renameChat, searchChats, togglePin, type ChatEntry } from "../chats";
 import { download, fileName } from "./download";
 import { transcript } from "./transcript";
@@ -63,7 +63,9 @@ let instructions: Instructions = NO_INSTRUCTIONS;
 let sentInstructions = new Set<string>();
 const MAX_SNIPPETS = 5;
 /** Page selections that go with the next prompt. */
-let snippets: Selection[] = [];
+/** Page text attached to the next prompt, or an element picked on the page (`text` is then its visible text). */
+type Snippet = Selection & { element?: { selector: string; html: string; label: string } };
+let snippets: Snippet[] = [];
 /** A context menu action waiting for Copilot to be ready. */
 let pendingRun: Extract<SwToPanel, { type: "composer.run" }> | undefined;
 const mentionsEl = $("mentions");
@@ -771,10 +773,10 @@ function renderMentions(): void {
   const chips = snippets.map((s) => {
     const li = document.createElement("li");
     li.className = "snippet";
-    li.title = `${s.title}\n${s.text.slice(0, 600)}`;
+    li.title = s.element ? s.element.label : `${s.title}\n${s.text.slice(0, 600)}`;
     const text = document.createElement("span");
-    text.textContent = `❝ ${s.text.replace(/\s+/g, " ").slice(0, 80)}`;
-    const rm = chatButton("mention-del", "✕", t("selection.remove"), () => {
+    text.textContent = s.element ? `⌖ ${s.element.label}` : `❝ ${s.text.replace(/\s+/g, " ").slice(0, 80)}`;
+    const rm = chatButton("mention-del", "✕", t(s.element ? "pick.remove" : "selection.remove"), () => {
       snippets = snippets.filter((x) => x !== s);
       renderMentions();
       inputEl.focus();
@@ -810,9 +812,12 @@ function addMention(id: number, title: string): void {
   renderMentions();
 }
 
-/** Attaches selected page text to the next prompt. */
-function addSnippet(selection: Selection): void {
-  if (snippets.some((s) => s.text === selection.text && s.url === selection.url)) return;
+/** Attaches selected page text, or a picked element, to the next prompt. */
+function addSnippet(selection: Snippet): void {
+  /** Whether an attachment is already this one: elements by selector, text by content and page. */
+  const same = (s: Snippet) =>
+    selection.element ? s.element?.selector === selection.element.selector : !s.element && s.text === selection.text && s.url === selection.url;
+  if (snippets.some(same)) return;
   if (snippets.length >= MAX_SNIPPETS) {
     add("msg notice error", t("selection.max", { n: MAX_SNIPPETS }));
     return;
@@ -1828,7 +1833,8 @@ async function submit(): Promise<void> {
     const text = expanded === typed ? typed : await withVariables(expanded);
     if (text === undefined) return;
     // The user's words (if any) come first: the service worker shows the first block as the prompt.
-    const first = text || (images.length ? "" : t(selections.length ? "selection.prompt" : "mention.prompt"));
+    const about = selections.every((s) => s.element) ? "pick.prompt" : "selection.prompt";
+    const first = text || (images.length ? "" : t(selections.length ? about : "mention.prompt"));
     const blocks: PromptBlock[] = first ? [{ type: "text", text: first }] : [];
     for (const img of images) blocks.push({ type: "image", ...img });
     if (attachEl.checked && !command) {
@@ -1836,7 +1842,10 @@ async function submit(): Promise<void> {
       if (r.context) blocks.push(pageBlock(r.context));
       else add("msg notice error", t("page.attachFailed", { error: String(r.error) }));
     }
-    for (const s of selections) blocks.push({ type: "text", text: selectionBlock(s.url, quote(s.text)) });
+    for (const s of selections) {
+      const picked = s.element && [`${t("pick.selector")}: ${s.element.selector}`, `${t("pick.text")}: ${s.text}`, `HTML: ${s.element.html}`].join("\n");
+      blocks.push({ type: "text", text: picked ? elementBlock(quote(picked)) : selectionBlock(s.url, quote(s.text)) });
+    }
     for (const tab of tabs) {
       const r = await requestPageContext(tab.id);
       if (r.context) blocks.push(pageBlock(r.context));
@@ -1886,9 +1895,32 @@ function runFromMenu(m: Extract<SwToPanel, { type: "composer.run" }>): void {
   if (!draftInProgress && !busy) composerEl.requestSubmit();
 }
 
-/** Puts the element picked on the page into the composer. */
+/** What an element is, in the user's words, from its tag. */
+const ELEMENT_KINDS: [RegExp, "kind.heading" | "kind.link" | "kind.button" | "kind.field" | "kind.image" | "kind.table"][] = [
+  [/^h[1-6]$/, "kind.heading"],
+  [/^a$/, "kind.link"],
+  [/^button$/, "kind.button"],
+  [/^(input|textarea|select)$/, "kind.field"],
+  [/^(img|svg|picture)$/, "kind.image"],
+  [/^table$/, "kind.table"],
+];
+
+/** A short name of a picked element for its chip: its kind and what it says, never its HTML or selector. */
+function elementLabel(text: string, html: string): string {
+  const tag = /^<([\w-]+)/.exec(html)?.[1]?.toLowerCase() ?? "?";
+  const key = ELEMENT_KINDS.find(([pattern]) => pattern.test(tag))?.[1];
+  const kind = key ? t(key) : t("kind.other", { tag });
+  // Without visible text, the attribute that names it (of the element itself, not of its children).
+  const named = /\s(?:aria-label|alt|placeholder|title)="([^"]*)"/.exec(html.slice(0, html.indexOf(">") + 1))?.[1];
+  const name = (text || named || "").replace(/\s+/g, " ").trim();
+  return name ? `${kind} «${name.length > 60 ? `${name.slice(0, 60)}…` : name}»` : kind;
+}
+
+/** Attaches the element picked on the page to the next prompt, as a chip above the composer. */
 function onPicked(element: { selector: string; text: string; html: string }): void {
-  insertQuote([t("pick.quote"), `${t("pick.selector")}: ${element.selector}`, `${t("pick.text")}: ${element.text}`, `HTML: ${element.html}`].join("\n"));
+  const { selector, text, html } = element;
+  addSnippet({ text, title: "", url: "", element: { selector, html, label: elementLabel(text, html) } });
+  inputEl.focus();
 }
 
 inputEl.addEventListener("input", () => {

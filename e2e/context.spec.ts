@@ -27,12 +27,13 @@ test("Context: an @ tab and the instructions travel with the prompt, variables a
   await expect(panel.page.locator(".msg.agent").last()).toContainText(`ECHO Sei su ${ext.baseUrl}/form.html`);
 });
 
-test("Context: the element picker puts the clicked element in the composer", async ({ panel, openSite }) => {
+test("Context: the element picker attaches the clicked element as a chip", async ({ panel, openSite }) => {
   const { page } = await openSite("power.html");
   await page.bringToFront();
   await panel.page.locator("#pick").dispatchEvent("click");
   await expect(page.getByText("Clicca un elemento per Copilot")).toBeVisible();
   await page.locator("#dbl").click();
-  await expect(panel.page.locator("#input")).toHaveValue(/> Selettore: #dbl/);
+  await expect(panel.page.locator("#mentions .snippet")).toContainText("⌖ ");
+  await expect(panel.page.locator("#input")).toHaveValue("");
   await expect(page.locator("#log")).toHaveText("");
 });
