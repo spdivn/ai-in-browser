@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseBackup } from "../../extension/src/sidepanel/settings-io";
-import { suiteReport } from "../../extension/src/sidepanel/qa-suite";
+import { junitReport, suiteReport } from "../../extension/src/sidepanel/qa-suite";
 import { mergePath } from "./install-lib";
 import { HubClient } from "./ipc-client";
 import { configPath, socketPath, tokenPath } from "./paths";
@@ -60,7 +60,8 @@ async function main(): Promise<number> {
     failed += results.filter((r) => !r.passed).length;
     const base = path.join(options.out, suite.name.replace(/[^\p{L}\p{N}_-]+/gu, "-"));
     fs.writeFileSync(`${base}.md`, suiteReport(suite, results, new Date()));
-    console.log(`  report: ${base}.md`);
+    fs.writeFileSync(`${base}.xml`, junitReport(suite, results));
+    console.log(`  report: ${base}.md, ${base}.xml`);
   }
   hub.close();
   return failed ? 1 : 0;

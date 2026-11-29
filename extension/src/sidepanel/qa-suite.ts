@@ -188,3 +188,32 @@ export function suiteReport(suite: QaSuite, results: QaResult[], at: Date): stri
     ...results.flatMap((r, i) => failure(r, i + 1)),
   ].join("\n");
 }
+
+/** Escapes text for XML, dropping the characters XML cannot hold at all. */
+const xml = (s: string) =>
+  s
+    .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+/** The same run as a JUnit file, which CI servers know how to show. Cases that never ran are skipped ones. */
+export function junitReport(suite: QaSuite, results: QaResult[]): string {
+  const name = xml(suite.name);
+  const failures = results.filter((r) => !r.passed).length;
+  const cases = suite.cases.map((c, i) => {
+    const r = results[i];
+    const open = `  <testcase classname="${name}" name="${i + 1}. ${xml(c.action)}"`;
+    if (!r) return `${open}><skipped/></testcase>`;
+    if (r.passed) return `${open}/>`;
+    return `${open}><failure message="${xml(r.reason)}">${xml((r.detail ?? []).join("\n"))}</failure></testcase>`;
+  });
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<testsuite name="${name}" tests="${suite.cases.length}" failures="${failures}" skipped="${suite.cases.length - results.length}">`,
+    ...cases,
+    "</testsuite>",
+    "",
+  ].join("\n");
+}

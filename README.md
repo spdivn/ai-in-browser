@@ -213,7 +213,7 @@ Export the settings, then:
 npm run suite -- copilot-settings.json [suite name…] [--out reports] [--model name] [--no-screenshot]
 ```
 
-Each case is one `copilot -p` call (all in one session) that can use only this extension's tools; a markdown report per suite is written, and the exit code is 0 when everything passed, 1 when a case failed, 2 when it could not run. It drives your open browser, so permissions apply: use **Auto** with the site allowed, or approve the cards. Every case spends premium requests.
+Each case is one `copilot -p` call (all in one session) that can use only this extension's tools; a markdown report and a JUnit `.xml` file per suite are written, and the exit code is 0 when everything passed, 1 when a case failed, 2 when it could not run. It drives your open browser, so permissions apply: use **Auto** with the site allowed, or approve the cards. Every case spends premium requests.
 
 ## Development
 

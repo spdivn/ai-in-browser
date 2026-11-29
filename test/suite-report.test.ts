@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { markUntrusted } from "../extension/src/background/untrusted";
-import { caseResult, runChecks, screenshotOf, startUrl, suiteReport } from "../extension/src/sidepanel/qa-suite";
+import { caseResult, junitReport, runChecks, screenshotOf, startUrl, suiteReport } from "../extension/src/sidepanel/qa-suite";
 import { exportBackup, parseBackup } from "../extension/src/sidepanel/settings-io";
 import { NO_INSTRUCTIONS } from "../extension/src/sidepanel/instructions";
 import { parseArgs, runSuite } from "../host/src/run-suite-lib";
@@ -53,6 +53,27 @@ describe("what a failed check found", () => {
   it("reads a screenshot out of the tool result", () => {
     expect(screenshotOf({ ok: true, content: [{ type: "image", mimeType: "image/png", data: "X" }] })).toBe("data:image/png;base64,X");
     expect(screenshotOf({ ok: false, error: "no" })).toBeUndefined();
+  });
+});
+
+describe("JUnit report", () => {
+  it("lists every case, the failed and the never run ones, as valid XML", () => {
+    const suite = {
+      name: 'carrello <"1">',
+      cases: [
+        { action: "a & b", expected: "x" },
+        { action: "c", expected: "y" },
+        { action: "d", expected: "z" },
+      ],
+    };
+    const xml = junitReport(suite, [
+      { ...suite.cases[0]!, passed: true, reason: "", by: "giudizio" },
+      { ...suite.cases[1]!, passed: false, reason: "rotto <\u0007>", by: "controlli", detail: ["noConsoleErrors", "[error] &"] },
+    ]);
+    expect(xml).toContain('<testsuite name="carrello &lt;&quot;1&quot;&gt;" tests="3" failures="1" skipped="1">');
+    expect(xml).toContain('<testcase classname="carrello &lt;&quot;1&quot;&gt;" name="1. a &amp; b"/>');
+    expect(xml).toContain('<failure message="rotto &lt;&gt;">noConsoleErrors\n[error] &amp;</failure>');
+    expect(xml).toContain('name="3. d"><skipped/>');
   });
 });
 
