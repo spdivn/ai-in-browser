@@ -1,4 +1,4 @@
-import type { CopilotState, HubToExt, ImageData, PromptBlock } from "../../../shared/protocol";
+import type { CopilotState, HubToExt, ImageData, ModelInfo, PromptBlock } from "../../../shared/protocol";
 import { DEFAULT_PERMISSIONS, hostOf, isExcluded, type Mode, type PermissionState } from "../background/permissions";
 import type { ConfirmChoice, PageContext, PanelToSw, Selection, SwToPanel } from "../messages";
 import { renderMarkdown } from "./markdown";
@@ -6,7 +6,7 @@ import { mentionAt, pushHistory, quote } from "./composer";
 import { NO_INSTRUCTIONS, dueInstructions, type Instructions } from "./instructions";
 import { renderSwatches } from "./swatches";
 import { expandSlash, fillVariables, isValidName, needsPage, savePrompt, type SavedPrompt } from "./saved-prompts";
-import { isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
+import { argChoices, argEntries, isCopilotCommand, menuEntries, tabEntries, type MenuEntry } from "./command-menu";
 import type { CommandInfo } from "../../../shared/commands";
 import { overlayView } from "../background/overlay-labels";
 import { describeUpdate, instructionsBlock, pageMarker, selectionBlock, titleRequest, splitTitle, stripPage, type UpdateView } from "./updates";
@@ -133,6 +133,7 @@ let savedPrompts: SavedPrompt[] = [];
 /** Copilot's slash commands for this session, already filtered by the hub. */
 let copilotCommands: CommandInfo[] = [];
 let menu: MenuEntry[] = [];
+let models: ModelInfo[] = [];
 let menuIndex = 0;
 /** Esc closes the menu until the input changes. */
 let menuDismissed = false;
@@ -598,8 +599,13 @@ const slashListEl = $("slash-list");
 /** The command menu: saved prompts and Copilot commands matching a lone `/name` being typed. */
 function renderSlash(reset = true): void {
   if (reset) {
-    menu = menuDismissed ? [] : menuEntries(inputEl.value, savedPrompts, copilotCommands);
-    menuIndex = 0;
+    const value = inputEl.value;
+    menu = menuDismissed ? [] : menuEntries(value, savedPrompts, copilotCommands);
+    if (!menuDismissed && menu.length === 0) menu = argEntries(value, savedPrompts, copilotCommands, models);
+    menuIndex = Math.max(
+      0,
+      menu.findIndex((e) => e.command === "model" && e.arg === modelEl.value),
+    );
   }
   const open = menu.length > 0;
   slashListEl.hidden = !open;
@@ -615,7 +621,7 @@ function renderSlash(reset = true): void {
       li.dataset.kind = entry.kind;
       const name = document.createElement("span");
       name.className = "cmd-name";
-      name.textContent = `${entry.kind === "tab" ? "@" : "/"}${entry.name}`;
+      name.textContent = entry.kind === "arg" ? entry.name : `${entry.kind === "tab" ? "@" : "/"}${entry.name}`;
       li.append(name);
       if (entry.hint) {
         const hint = document.createElement("span");
@@ -627,6 +633,12 @@ function renderSlash(reset = true): void {
         const badge = document.createElement("span");
         badge.className = "cmd-badge";
         badge.textContent = t("menu.saved");
+        li.append(" ", badge);
+      }
+      if (entry.command === "model" && entry.arg === modelEl.value) {
+        const badge = document.createElement("span");
+        badge.className = "cmd-badge";
+        badge.textContent = t("menu.current");
         li.append(" ", badge);
       }
       const detail = document.createElement("span");
@@ -725,10 +737,54 @@ function completeSlash(entry: MenuEntry): void {
     renderSlash(false);
     return;
   }
+  if (entry.kind === "arg") {
+    runChoice(entry);
+    return;
+  }
   inputEl.value = `/${entry.name} `;
   inputEl.focus();
   inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
   renderSlash();
+}
+
+/** Runs a command with the picked argument. The model is switched here: Copilot only offers that in its terminal. */
+function runChoice(entry: MenuEntry): void {
+  if (entry.command !== "model") {
+    inputEl.value = `/${entry.command} ${entry.arg}`.trim();
+    menuDismissed = true;
+    renderSlash();
+    composerEl.requestSubmit();
+    return;
+  }
+  modelEl.value = entry.arg!;
+  switchModel();
+  add("msg notice", t("model.switched", { name: entry.name }));
+  inputEl.value = "";
+  renderSlash();
+  refreshComposer();
+  inputEl.focus();
+}
+
+function switchModel(): void {
+  post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
+  void chrome.storage.local.set({ model: modelEl.value });
+}
+
+/** `/model`, alone or with an unknown name, opens the list of models; a known one switches to it. */
+function modelCommand(typed: string): boolean {
+  const match = /^\/model(?:\s+(.*))?$/.exec(typed);
+  const choices = match ? argChoices("model", copilotCommands, models) : [];
+  if (choices.length === 0 || savedPrompts.some((p) => p.name === "model")) return false;
+  const wanted = match![1]?.toLowerCase();
+  const exact = choices.find((c) => c.arg!.toLowerCase() === wanted || c.name.toLowerCase() === wanted);
+  if (exact) runChoice(exact);
+  else {
+    inputEl.value = "/model ";
+    menuDismissed = false;
+    renderSlash();
+    inputEl.focus();
+  }
+  return true;
 }
 
 /** Arrow keys, Enter, Tab and Esc while the command menu is open. */
@@ -747,7 +803,8 @@ function menuKey(e: KeyboardEvent): boolean {
   if ((e.key === "Tab" || e.key === "Enter") && !e.shiftKey) {
     const entry = menu[menuIndex]!;
     // A complete name sends on Enter; otherwise Enter and Tab complete it.
-    if (e.key === "Enter" && entry.kind !== "tab" && inputEl.value === `/${entry.name}`) return false;
+    const complete = (entry.kind === "saved" || entry.kind === "command") && inputEl.value === `/${entry.name}`;
+    if (e.key === "Enter" && complete && argChoices(entry.name, copilotCommands, models).length === 0) return false;
     completeSlash(entry);
     return true;
   }
@@ -906,6 +963,7 @@ function onHub(msg: HubToExt): void {
       renderChats();
       break;
     case "models":
+      models = msg.available;
       modelEl.replaceChildren(
         ...msg.available.map((m) => {
           const o = document.createElement("option");
@@ -1153,6 +1211,7 @@ async function instructionsToSend(): Promise<{ text: string; keys: string[] } | 
 
 async function submit(): Promise<void> {
   const typed = inputEl.value.trim();
+  if (ready && modelCommand(typed)) return;
   const command = isCopilotCommand(typed, savedPrompts, copilotCommands);
   const expanded = command ? typed : expandSlash(typed, savedPrompts);
   // A Copilot command goes alone: no images, page or title request, which would turn it into a normal prompt.
@@ -1345,10 +1404,7 @@ $("all-confirm").onclick = () => {
 };
 $("all-cancel").onclick = () => allDialogEl.close();
 $("all-off").onclick = () => void savePermMode("ask");
-modelEl.onchange = () => {
-  post({ type: "hub", msg: { type: "model.set", modelId: modelEl.value } });
-  void chrome.storage.local.set({ model: modelEl.value });
-};
+modelEl.onchange = switchModel;
 renderSwatches(themesEl);
 setTheme(theme);
 schemeEl.onchange = () => saveTheme({ ...theme, scheme: schemeEl.value as Scheme });
@@ -1356,7 +1412,10 @@ themesEl.onchange = (e) => saveTheme({ ...theme, preset: (e.target as HTMLInputE
 debugEl.onchange = () => chrome.storage.local.set({ debug: debugEl.checked });
 selectionEl.checked = true;
 selectionEl.onchange = () => chrome.storage.local.set({ selectionButton: selectionEl.checked });
-$("open-settings").onclick = () => void chrome.runtime.openOptionsPage();
+$("open-settings").onclick = () => {
+  ($("settings") as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+  void chrome.runtime.openOptionsPage();
+};
 
 connect();
 

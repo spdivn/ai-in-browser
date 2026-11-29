@@ -1,58 +1,130 @@
-/* The full settings page: same tokens and controls as the panel, in a centred column. */
+/* The full settings page: the panel's top bar, segmented control and cards, in a centred column. */
 body.settings-page {
   display: block;
   height: auto;
   min-height: 100%;
-  padding: 24px 16px 48px;
+  padding: 0 0 48px;
   overflow: auto;
 }
 #settings-root {
-  max-width: 640px;
+  max-width: 672px;
   margin: 0 auto;
+  padding: 0 16px;
+}
+.settings-page header {
+  gap: 12px;
+  padding: 20px 0 8px;
+}
+.settings-page header .logo {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.settings-page header .bot {
+  width: 28px;
+  height: 28px;
 }
 .settings-page h1 {
-  margin: 0 0 16px;
-  font-size: 22px;
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.01em;
 }
-.settings-page nav {
+.settings-page .subtitle {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.settings-page .tabs {
   position: sticky;
   top: 0;
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 8px 0;
-  background: var(--bg);
+  gap: 2px;
+  margin-top: 8px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
 }
-.settings-page nav button {
-  padding: 7px 14px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+.settings-page .tabs button {
+  flex: 1;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
   background: transparent;
   color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
 }
-.settings-page nav button[aria-selected="true"] {
-  border-color: var(--border);
+.settings-page .tabs button:hover {
+  color: var(--fg);
+}
+.settings-page .tabs button[aria-selected="true"] {
   background: var(--surface);
   color: var(--fg);
-  box-shadow: var(--shadow);
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 1px color-mix(in srgb, var(--brand-3) 35%, transparent);
 }
+
 .settings-card {
   margin-top: 12px;
-  padding: 18px 20px 20px;
+  padding: 16px 18px 18px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
 .settings-card[hidden] {
   display: none;
 }
 .settings-card h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 14px;
 }
-.settings-card .field {
-  margin-top: 16px;
+.settings-card > .field {
+  margin-top: 0;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+}
+.settings-card > h2 + .field {
+  margin-top: 12px;
+}
+.settings-card > .field:last-child {
+  padding-bottom: 0;
+}
+/* A heading followed by its form and list belongs with them, not with a divider above each */
+.settings-card > .field:has(+ form) {
+  padding-bottom: 0;
+  color: var(--fg);
+  font-weight: 600;
+}
+.settings-card > :is(.allow-form, .allowlist) {
+  margin-bottom: 12px;
+}
+
+.settings-page :is(button[type="submit"], #import-confirm) {
+  border: 0;
+  border-radius: 10px;
+  background: var(--grad);
+  color: var(--user-fg);
+  font-weight: 600;
+}
+.settings-page :is(.log-head button, .log-tools button, #import-cancel) {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.settings-page button:not(:disabled):hover {
+  filter: brightness(1.06);
+}
+.settings-page :is(input, textarea, select):focus-visible {
+  border-color: var(--brand-3);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-3) 25%, transparent);
 }
 .settings-page .activity-log {
   max-height: none;
@@ -63,8 +135,15 @@ body.settings-page {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
 #settings-root .prompt-text {
   flex: 1;
   min-width: 0;
+}
+[data-contrast="high"] :is(.settings-card, .settings-page .tabs) {
+  border: 2px solid var(--fg);
+}
+[data-contrast="high"] .settings-page .tabs button[aria-selected="true"] {
+  background: var(--brand-1);
+  color: var(--user-fg);
+  box-shadow: none;
 }

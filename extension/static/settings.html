@@ -10,10 +10,39 @@
   </head>
   <body class="settings-page">
     <div id="settings-root">
-      <header>
-        <h1 data-i18n="settings">Impostazioni</h1>
+      <header class="brand">
+        <span class="logo">
+          <svg
+            class="bot"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <g class="bot-head">
+              <g class="bot-antenna">
+                <path d="M12 6.4V4" />
+                <circle class="bot-bulb" cx="12" cy="2.8" r="1.3" fill="currentColor" stroke="none" />
+              </g>
+              <path d="M2.4 11.6v3.8M21.6 11.6v3.8" />
+              <rect x="4.2" y="6.6" width="15.6" height="12.9" rx="4.6" />
+              <g class="bot-eyes" fill="currentColor" stroke="none">
+                <rect class="bot-eye" x="7.4" y="10.2" width="3.3" height="4.3" rx="1.65" />
+                <rect class="bot-eye" x="13.3" y="10.2" width="3.3" height="4.3" rx="1.65" />
+              </g>
+              <path class="bot-mouth" d="M10 16.9Q12 16.9 14 16.9" />
+            </g>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1 data-i18n="settings">Impostazioni</h1>
+          <span class="subtitle">Copilot in Browser</span>
+        </div>
       </header>
-      <nav role="tablist" aria-label="Sezioni" data-i18n-aria="tabs">
+      <nav class="tabs" role="tablist" aria-label="Sezioni" data-i18n-aria="tabs">
         <button type="button" role="tab" id="tabbtn-general" data-tab="general" aria-controls="tab-general" aria-selected="true" data-i18n="tab.general">
           Generale
         </button>

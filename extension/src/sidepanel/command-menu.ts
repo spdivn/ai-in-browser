@@ -1,10 +1,14 @@
 import type { CommandInfo } from "../../../shared/commands";
+import type { ModelInfo } from "../../../shared/protocol";
 import type { SavedPrompt } from "./saved-prompts";
 
 export interface MenuEntry {
-  kind: "saved" | "command" | "tab";
+  kind: "saved" | "command" | "tab" | "arg";
   /** For "tab": the tab to attach. */
   tabId?: number;
+  /** For "arg": the command being completed and the value picked ("" runs it without one). */
+  command?: string;
+  arg?: string;
   name: string;
   detail: string;
   hint?: string;
@@ -58,4 +62,30 @@ export function tabEntries(tabs: readonly { id?: number; title?: string; url?: s
     .filter((t) => t.id !== undefined && /^https?:/i.test(t.url ?? "") && `${t.title} ${t.url}`.toLowerCase().includes(q))
     .slice(0, MAX_TAB_ENTRIES)
     .map((t) => ({ kind: "tab", tabId: t.id!, name: t.title || t.url!, detail: t.url! }));
+}
+
+const TYPING_ARG = /^\/([^\s/]+) ([^\n]*)$/;
+const ALTERNATIVES = /^(\[)?\s*([\w-]+(?:\s*\|\s*[\w-]+)+)\s*\]?$/;
+
+/**
+ * What a command's argument can be picked from, because Copilot's own pickers only exist in its terminal UI: the models
+ * for `/model`, otherwise the alternatives listed in the hint (`[on|off|show]`; in brackets the argument is optional).
+ */
+export function argChoices(name: string, commands: readonly CommandInfo[], models: readonly ModelInfo[]): MenuEntry[] {
+  const command = commands.find((c) => c.name === name);
+  if (!command) return [];
+  const entry = (arg: string, label: string, detail: string): MenuEntry => ({ kind: "arg", command: name, arg, name: label, detail });
+  if (name === "model") return models.map((m) => entry(m.id, m.name, m.description ?? m.id));
+  const [, optional, list] = ALTERNATIVES.exec(command.hint ?? "") ?? [];
+  if (!list) return [];
+  const values = list.split("|").map((v) => v.trim());
+  return [...(optional ? [""] : []), ...values].map((v) => entry(v, v || `/${name}`, v ? `/${name} ${v}` : command.description));
+}
+
+/** The choices matching the argument being typed after `/command `. */
+export function argEntries(input: string, saved: readonly SavedPrompt[], commands: readonly CommandInfo[], models: readonly ModelInfo[]): MenuEntry[] {
+  const [, name, typed] = TYPING_ARG.exec(input) ?? [];
+  if (!name || saved.some((p) => p.name === name)) return [];
+  const q = typed!.trim().toLowerCase();
+  return argChoices(name, commands, models).filter((e) => !q || `${e.arg} ${e.name}`.toLowerCase().includes(q));
 }

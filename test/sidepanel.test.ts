@@ -6,7 +6,7 @@ import { transcript } from "../extension/src/sidepanel/transcript";
 import { fileName } from "../extension/src/sidepanel/download";
 import { pushHistory, quote } from "../extension/src/sidepanel/composer";
 import { expandSlash, isValidName, savePrompt } from "../extension/src/sidepanel/saved-prompts";
-import { isCopilotCommand, menuEntries } from "../extension/src/sidepanel/command-menu";
+import { argChoices, argEntries, isCopilotCommand, menuEntries } from "../extension/src/sidepanel/command-menu";
 import { blockedCommand, parseCommands } from "../shared/commands";
 import { appendActivity } from "../extension/src/background/activity-log";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
@@ -878,5 +878,32 @@ describe("side panel connection", () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(starts()).toHaveLength(3);
     });
+  });
+});
+
+describe("command arguments", () => {
+  const commands = [
+    { name: "model", description: "Select model", hint: "model" },
+    { name: "memory", description: "Memory status", hint: "[on|off|show]" },
+    { name: "compact", description: "Summarize", hint: "focus instructions" },
+  ];
+  const models = [
+    { id: "gpt-a", name: "GPT A" },
+    { id: "claude-b", name: "Claude B" },
+  ];
+
+  it("offers the models for /model and the alternatives of a hint", () => {
+    expect(argChoices("model", commands, models).map((e) => e.arg)).toEqual(["gpt-a", "claude-b"]);
+    expect(argChoices("memory", commands, models).map((e) => e.arg)).toEqual(["", "on", "off", "show"]);
+    expect(argChoices("compact", commands, models)).toEqual([]);
+    expect(argChoices("model", [], models)).toEqual([]);
+  });
+
+  it("filters on what is typed after the command", () => {
+    expect(argEntries("/model claude", [], commands, models).map((e) => e.name)).toEqual(["Claude B"]);
+    expect(argEntries("/memory ", [], commands, models)).toHaveLength(4);
+    expect(argEntries("/memory zzz", [], commands, models)).toEqual([]);
+    expect(argEntries("/model", [], commands, models)).toEqual([]);
+    expect(argEntries("/model ", [{ name: "model", text: "x" }], commands, models)).toEqual([]);
   });
 });

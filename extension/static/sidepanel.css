@@ -1129,6 +1129,7 @@ body:not(.debug) .activity {
     .allow-form button,
     #settings,
     #history,
+    .slash-list,
     .banner,
     .custom-colors input
   ) {
@@ -1441,11 +1442,20 @@ select option {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+/* Floats above the composer, so opening it never pushes the chat or the controls around */
 .slash-list {
+  position: absolute;
+  z-index: 5;
+  inset-inline: -1px;
+  bottom: calc(100% + 6px);
   list-style: none;
-  margin: 0 0 6px;
-  padding: 0;
-  max-height: 232px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  max-height: min(280px, 50vh);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -2113,6 +2123,7 @@ body[data-bot="sad"] .bot-eye {
 
 /* The composer bar never truncates: on narrow panels the hint gives way to the buttons. */
 .composer {
+  position: relative;
   container-type: inline-size;
 }
 .composer .hint {
