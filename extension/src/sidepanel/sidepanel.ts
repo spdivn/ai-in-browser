@@ -18,6 +18,7 @@ import { MAX_IMAGES, dataUrl, readImage } from "./images";
 import { RecoveryBudget } from "./recovery";
 import { fieldError, undoToast } from "./feedback";
 import { icon, toolIcon } from "./icons";
+import { issuePrompt } from "./bug-issue";
 import { casePrompt, caseResult, suiteReport, type QaResult, type QaSuite } from "./qa-suite";
 import { profileValues, type Profile } from "./profiles";
 import { botState, setBot } from "./robot";
@@ -1091,6 +1092,19 @@ function renderAttached(): void {
   attachedEl.title = t("attach.remove");
 }
 
+/** After a bug report: Copilot can open the issue, if the user's MCP servers are on. */
+function offerIssue(report: string): void {
+  const off = browserOnlyEl.checked;
+  const line = add("msg notice", t(off ? "bug.issue.off" : "bug.issue.hint"));
+  if (off) return;
+  line.append(
+    labelButton("retry", "bug.issue", () => {
+      if (!ready || busy || running) return;
+      post({ type: "hub", msg: { type: "prompt", blocks: [{ type: "text", text: issuePrompt(report) }] } });
+    }),
+  );
+}
+
 let suites: QaSuite[] = [];
 let running: { suite: QaSuite; results: QaResult[]; asserts: boolean[] } | undefined;
 
@@ -1622,8 +1636,10 @@ function onMessage(m: SwToPanel): void {
       setRecording(m.on);
       break;
     case "bug.report.result":
-      if (m.markdown) download("bug.md", m.markdown, "text/markdown");
-      else add("msg notice error", t("error", { message: m.error ?? "" }));
+      if (m.markdown) {
+        download("bug.md", m.markdown, "text/markdown");
+        offerIssue(m.markdown);
+      } else add("msg notice error", t("error", { message: m.error ?? "" }));
       break;
     case "har.result":
       if (m.har) download("network.har", m.har, "application/json");

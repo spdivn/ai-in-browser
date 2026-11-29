@@ -1002,6 +1002,13 @@ describe("side panel connection", () => {
     expect([...el("messages").querySelectorAll(".msg.notice")].at(-1)!.textContent).toContain("1 superati su 2");
   });
 
+  it("offers to open an issue from a bug report", () => {
+    last().emit({ type: "hub", msg: { type: "status", copilot: "ready" } });
+    last().emit({ type: "bug.report.result", markdown: "# Bug: x\n\n## Console\nNessun messaggio." });
+    [...el("messages").querySelectorAll<HTMLButtonElement>(".msg.notice button")].at(-1)!.click();
+    expect(JSON.stringify(sentOfType("prompt").at(-1))).toContain("Apri una issue per il bug");
+  });
+
   it("restarts Copilot when the tool set is changed from the settings page", async () => {
     const [listener] = vi.mocked(chrome.storage.onChanged.addListener).mock.calls.at(-1)! as unknown as [(c: unknown) => void];
     const before = sentOfType("session.start").length;
