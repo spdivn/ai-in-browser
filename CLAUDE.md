@@ -19,6 +19,7 @@ npm run smoke                                   # build + host integration test 
 npm run doctor                                  # build + check the host installed in the real profile (read-only)
 npm run setup                                   # build + register the native host and MCP server in the real profile
 npm run uninstall-host                          # undo setup
+npm run suite -- export.json [name…]            # QA suites headless (real Copilot and browser)
 ```
 
 `typescript` in devDependencies is the TS 6 compatibility package for typescript-eslint; `tsc` is TS 7 (`@typescript/native`). Releases: `npm version patch|minor|major` (syncs `extension/static/manifest.json`) then `git push --follow-tags`; `.github/workflows/release.yml` runs every check and publishes the zips. `npm run setup` writes into the user's real `~/.copilot-in-browser`, browser profiles and `~/.copilot/mcp-config.json`; use `npm run smoke` to verify installer changes. After a build, the extension must be reloaded in the browser, and a new chat session started to pick up tool changes.
@@ -56,10 +57,13 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 
 ## Constraints
 
+- A QA verdict is shared by the panel and `host/src/run-suite-lib.ts` (`caseResult` in `sidepanel/qa-suite.ts`): any failed `browser_assert` fails the case. Its report must quote only the arguments, never page content, because it travels as a tool error (not wrapped by `untrusted.ts`).
+- Settings export (`sidepanel/settings-io.ts`) must carry every user-authored setting; the import dialog shows everything the file adds.
+
 - Slash commands Copilot announces (`available_commands_update`) reach the panel as a `commands` message. The ones the panel must not offer or run are in `BLOCKED_COMMANDS` (`shared/commands.ts`); the hub refuses them even if typed.
 - The robot logo is inline SVG in `sidepanel.html`, driven by `body[data-bot]` (`robot.ts`) and CSS; `paintIcon` in `icon.ts` draws the same robot on canvas for the toolbar icon and the `icon*.png` files, so change both together. New motion goes inside `@media (prefers-reduced-motion: no-preference)`, and idle animations must stop on their own (finite iterations).
 - Functions in `page-scripts.ts` and `overlay-page.ts` are serialized by `chrome.scripting.executeScript({ func })`: no imports or module-scope references, all helpers live inside each function body.
-- `extension/src/content/selection-button.ts` is the only content script (built as a classic script). `chrome.runtime.onMessage` in the worker serves it and the overlay's Stop button.
+- Content scripts are built as classic scripts. `selection-button.ts` is the only one in the manifest; `error-watch.ts` (page world) and `error-relay.ts` are registered at runtime by `background/error-badge.ts` while the `errorBadge` setting is on. `chrome.runtime.onMessage` in the worker serves them and the overlay's Stop button.
 - The settings page (`settings.html`, `src/settings/`) and the panel only talk through `chrome.storage.local`. Do not reuse popover ids (`settings`, `history`) there: their CSS hides the element until opened, and text assertions still pass.
 - `targets-page.ts` is serialized too.
 - Copilot asks structured questions (`ask_user`) only because `acp-session.ts` declares `elicitation.form`; `elicitation/create` is parsed by `shared/questions.ts` and drawn by `sidepanel/question-card.ts`. Keep the two in step when adding field types.
