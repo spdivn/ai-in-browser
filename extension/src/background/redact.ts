@@ -32,3 +32,21 @@ export function redactText(text: string): string {
     .replace(/\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,}/g, "[JWT redatto]")
     .replace(/\b(Bearer)\s+[\w.~+/-]+=*/gi, `$1 ${REDACTED}`);
 }
+
+const SECRET_HEADER = /authorization|cookie|token|secret|api[-_]?key|session|csrf|xsrf|credential|password/i;
+export const isSecretName = (name: string): boolean => SECRET_PARAM.test(name) || SECRET_HEADER.test(name);
+
+export function redactHeaders(headers: Record<string, unknown> | undefined): string[] {
+  return Object.entries(headers ?? {}).map(([k, v]) => `  ${k}: ${SECRET_HEADER.test(k) ? REDACTED : redactText(String(v)).slice(0, 500)}`);
+}
+
+/** Like redactText, plus secret-named JSON and form fields. */
+export function redactBody(body: string): string {
+  const json = body.replace(/"([^"\\]{1,60})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?)/g, (m, name: string, sep: string) =>
+    isSecretName(name) ? `"${name}"${sep}"${REDACTED}"` : m,
+  );
+  const form = json.replace(/(^|&)([^=&\s{}"]{1,60})=([^&\s]*)/g, (m, sep: string, name: string, value: string) =>
+    value && isSecretName(paramName(name)) ? `${sep}${name}=${REDACTED}` : m,
+  );
+  return redactText(form);
+}

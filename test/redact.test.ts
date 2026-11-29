@@ -1,3 +1,4 @@
+import { redactBody, redactHeaders } from "../extension/src/background/redact";
 import { describe, expect, it } from "vitest";
 import { redactText, redactUrl } from "../extension/src/background/redact";
 import { markUntrusted } from "../extension/src/background/untrusted";
@@ -42,5 +43,19 @@ describe("markUntrusted", () => {
     expect(markUntrusted("browser_read_page", err)).toBe(err);
     const shot = { ok: true as const, content: [{ type: "image" as const, mimeType: "image/jpeg", data: "AA" }] };
     expect(markUntrusted("browser_evaluate", shot)).toEqual(shot);
+  });
+});
+
+describe("request details", () => {
+  it("hide credentials in headers, JSON and form bodies", () => {
+    expect(redactHeaders({ Authorization: "Basic abc", "Set-Cookie": "a=b", Accept: "text/html" })).toEqual([
+      "  Authorization: [redatto]",
+      "  Set-Cookie: [redatto]",
+      "  Accept: text/html",
+    ]);
+    expect(redactBody('{"user":"ada","password":"x\\"y","access_token":"zz","n":2}')).toBe(
+      '{"user":"ada","password":"[redatto]","access_token":"[redatto]","n":2}',
+    );
+    expect(redactBody("user=ada&password=hunter2")).toBe("user=ada&password=[redatto]");
   });
 });
