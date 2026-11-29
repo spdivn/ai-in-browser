@@ -1,6 +1,6 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { MCP_SERVER_NAME } from "../../shared/constants";
+import { MCP_SERVER_NAME, PANEL_ENV } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
 import { isAgentName } from "./agents";
 import { APP_VERSION } from "../../shared/version";
@@ -179,11 +179,12 @@ export class AcpSession {
     const agent = options.agent && isAgentName(options.agent) ? ["--agent", options.agent] : [];
     const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, ...tier, ...agent, ...tools];
     const isWin = this.platform === "win32";
+    const env = { ...process.env, [PANEL_ENV]: "1" };
     // Our browser tools enforce their own permissions, so Copilot must not ask again for them.
     // On Windows a .cmd shim needs a shell; pass one command string to avoid DEP0190.
     const proc = isWin
-      ? this.spawnFn(`"${this.copilotPath}" ${args.join(" ")}`, [], { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env, shell: true })
-      : this.spawnFn(this.copilotPath, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
+      ? this.spawnFn(`"${this.copilotPath}" ${args.join(" ")}`, [], { cwd, stdio: ["pipe", "pipe", "pipe"], env, shell: true })
+      : this.spawnFn(this.copilotPath, args, { cwd, stdio: ["pipe", "pipe", "pipe"], env });
     this.proc = proc;
     const peer = new JsonRpcPeer(proc.stdout!, proc.stdin!);
     this.peer = peer;

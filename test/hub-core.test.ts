@@ -190,6 +190,9 @@ describe("Hub", () => {
     const { hub, sent } = setup();
     void hub.callTool("browser_mock", {}, 4);
     expect(sent.at(-1)).toMatchObject({ type: "tool.call", client: 4 });
+    expect(sent.at(-1)).not.toHaveProperty("panel");
+    void hub.callTool("browser_click", {}, 5, true);
+    expect(sent.at(-1)).toMatchObject({ type: "tool.call", client: 5, panel: true });
     hub.clientGone(4);
     expect(sent.at(-1)).toEqual({ type: "client.gone", client: 4 });
     hub.shutdown();

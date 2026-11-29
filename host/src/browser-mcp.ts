@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { MCP_SERVER_NAME } from "../../shared/constants";
+import { MCP_SERVER_NAME, PANEL_ENV } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
 import { HubClient } from "./ipc-client";
 import { toMcpResult, zodShape } from "./mcp-helpers";
@@ -14,7 +14,7 @@ try {
   /* reported per call below */
 }
 
-const client = new HubClient(socketPath(), token);
+const client = new HubClient(socketPath(), token, process.env[PANEL_ENV] === "1");
 const server = new McpServer({ name: MCP_SERVER_NAME, version: "0.1.0" });
 
 for (const spec of TOOLS) {

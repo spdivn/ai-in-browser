@@ -4,8 +4,8 @@ import net from "node:net";
 import type { IpcClientMsg, IpcServerMsg, ToolResult } from "../../shared/protocol";
 import { LineDecoder, encodeLine } from "./ndjson";
 
-/** `client` numbers the connection the call came from. */
-export type ToolHandler = (name: string, args: Record<string, unknown>, client: number) => Promise<ToolResult>;
+/** `client` numbers the connection the call came from; `panel`: it belongs to the panel's copilot. */
+export type ToolHandler = (name: string, args: Record<string, unknown>, client: number, panel: boolean) => Promise<ToolResult>;
 
 const AUTH_TIMEOUT_MS = 5000;
 const MAX_PREAUTH_BYTES = 64 * 1024;
@@ -50,6 +50,7 @@ export async function startIpcServer(opts: {
     let rejected = false;
     let preAuthBytes = 0;
     let called = false;
+    let panel = false;
     const client = ++clients;
     const decoder = new LineDecoder();
     /** Writes one message to the client, if the socket is still open. */
@@ -87,6 +88,7 @@ export async function startIpcServer(opts: {
         if (!authed) {
           if (msg.type === "auth" && tokenMatches(msg.token, opts.token)) {
             authed = true;
+            panel = msg.panel === true;
             sock.setTimeout(0);
             sock.off("timeout", onAuthTimeout);
             send({ type: "auth.ok" });
@@ -102,7 +104,7 @@ export async function startIpcServer(opts: {
           const args = typeof msg.args === "object" && msg.args !== null && !Array.isArray(msg.args) ? msg.args : {};
           called = true;
           void Promise.resolve()
-            .then(() => opts.onToolCall(name, args, client))
+            .then(() => opts.onToolCall(name, args, client, panel))
             .catch((e: unknown): ToolResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
             .then((result) => send({ type: "tool.result", id, result }));
         }

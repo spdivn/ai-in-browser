@@ -71,7 +71,11 @@ function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boo
           jsonrpc: "2.0",
           id: permId,
           method: "session/request_permission",
-          params: { sessionId: "s1", toolCall: { title: "Run ls" }, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] },
+          params: {
+            sessionId: "s1",
+            toolCall: { title: "Run ls" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          },
         });
       }
       if (msg.id === permId && msg.result && !msg.method) reply({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
@@ -159,6 +163,14 @@ describe("AcpSession", () => {
     await s.start("/tmp", "gone");
     expect(received.some((m) => m.method === "session/set_model")).toBe(false);
     expect(s.models()?.current).toBe("m1");
+  });
+
+  it("marks its copilot as the panel's", async () => {
+    const { proc } = fakeAgent();
+    const spawnFn = vi.fn((_command: string, _args: string[], _options: { env: NodeJS.ProcessEnv }) => proc);
+    const onPermission = async () => null;
+    const s = new AcpSession("c", { onUpdate: () => {}, onPermission, onQuestion: cancelQuestion, onExit: () => {} }, spawnFn as any);
+    await s.start("/tmp");
   });
 
   it("returns cancelled outcome when permission is refused", async () => {

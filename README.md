@@ -91,7 +91,7 @@ At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0
 - **Browser tools only** (quick settings and General): the panel's Copilot restarts with an allowlist of this extension's tools, so none of your MCP servers, web access or files are available to it. The terminal is unaffected.
 - **Plan mode and sessions**: a selector switches between Agent and Plan (autopilot is not offered); the history lists Copilot's own saved sessions, terminal ones included.
 - **Confirmations** show a picture of the element when its tab is on screen, and answer to Alt+Y (allow) and Alt+X (deny). Click a step in the chat to outline its element again.
-- **Export Playwright test** (history): the chat's successful browser steps as a spec. Passwords are replaced by `process.env.TEST_PASSWORD`.
+- **Export Playwright test** (history): the chat's successful browser steps as a spec (calls made from a terminal meanwhile are left out). Passwords are replaced by `process.env.TEST_PASSWORD`.
 - **Context meter** above the input: tokens in context out of the model's window, as Copilot reports them; click it for `/context` or `/compact`.
 - **Context window and agent** (quick settings): the standard or long context tier, and a custom agent from `~/.copilot/agents`, `.github/agents` of the working folder or a plugin. Changing either restarts Copilot.
 - **Compaction and cost**: from 80% of the context a button offers `/compact`; the meter's menu shows the tokens spent in the session and runs `/usage`.

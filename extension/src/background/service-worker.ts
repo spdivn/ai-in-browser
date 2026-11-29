@@ -292,7 +292,7 @@ function activity(name: string, status: "running" | ActivityEntry["status"], det
 }
 
 /** The single path of every tool call: validate, check permissions, ask the user if needed, run it and log the outcome. */
-async function handleToolCall(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+async function handleToolCall(name: string, args: Record<string, unknown>, fromPanel = false): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
   const stopsBefore = stopCount;
@@ -424,7 +424,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>): Prom
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
     const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
     armIdle();
-    if (located && result.ok && recorded.length < MAX_RECORDED) {
+    // The chat's steps are those of its own copilot, not of a terminal using the browser meanwhile.
+    if (fromPanel && located && result.ok && recorded.length < MAX_RECORDED) {
       if (recorded.length === 0) recordedStart = name === "browser_navigate" || name === "browser_tab_new" ? undefined : url;
       recorded.push(...testLines(name, args, located));
     }
@@ -496,7 +497,7 @@ async function collectHar(): Promise<string> {
   }
 }
 
-/** MCP connections that used the browser outside the panel's answers. */
+/** MCP connections of terminals that used the browser. */
 const clients = new Set<number>();
 
 /** Where the user's own actions must not be recorded. */
@@ -526,9 +527,9 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
   };
   switch (msg.type) {
     case "tool.call": {
-      // The panel's own calls end with its answer; those made outside one are a terminal's.
-      if (msg.client !== undefined && !answering) clients.add(msg.client);
-      const result = await handleToolCall(msg.name, msg.args);
+      // The panel's own calls end with its answer, and its connection never closes while it lives.
+      if (msg.client !== undefined && !msg.panel) clients.add(msg.client);
+      const result = await handleToolCall(msg.name, msg.args, msg.panel);
       reply({ type: "tool.result", callId: msg.callId, result });
       break;
     }

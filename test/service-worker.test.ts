@@ -203,8 +203,12 @@ describe("history replayed to a reopened panel", () => {
 describe("recorded steps", () => {
   it("come back as a Playwright test, and are dropped with the session", async () => {
     await boot({ mode: "all", allowlist: [] });
-    await call("t1", "browser_navigate", { url: "https://a.it/x" });
+    // A terminal's call is not part of this chat.
+    await call("t0", "browser_navigate", { url: "https://a.it/terminale" });
+    hub().onMessage.emit({ type: "tool.call", callId: "t1", name: "browser_navigate", args: { url: "https://a.it/x" }, client: 1, panel: true });
+    await flush();
     await fromPanel({ type: "recording.export" });
+    expect(panel.posted.at(-1).code).not.toContain("terminale");
     expect(panel.posted.at(-1).code).toContain('await page.goto("https://a.it/x");');
     await fromPanel({ type: "hub", msg: { type: "session.start" } });
     await fromPanel({ type: "recording.export" });
@@ -316,6 +320,15 @@ describe("what a terminal session leaves on a tab", () => {
     await gone(9);
     expect(releaseAll).not.toHaveBeenCalled();
     await gone(2);
+    expect(releaseAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not tied to the panel's own MCP connection, which lives as long as the panel", async () => {
+    await boot();
+    await from(1);
+    hub().onMessage.emit({ type: "tool.call", callId: "p", name: "browser_tabs_list", args: {}, client: 2, panel: true });
+    await flush();
+    await gone(1);
     expect(releaseAll).toHaveBeenCalledTimes(1);
   });
 

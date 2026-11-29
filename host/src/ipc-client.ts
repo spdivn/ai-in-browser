@@ -18,6 +18,7 @@ export class HubClient {
   constructor(
     private path: string,
     private token: string,
+    private panel = false,
   ) {}
 
   /** Runs a browser tool through the hub. Never rejects: connection problems and timeouts come back as tool errors. */
@@ -76,7 +77,7 @@ export class HubClient {
       sock.on("error", (e) => {
         if (!authed) fail(e);
       });
-      sock.on("connect", () => sock.write(encodeLine({ type: "auth", token: this.token })));
+      sock.on("connect", () => sock.write(encodeLine({ type: "auth", token: this.token, ...(this.panel ? { panel: true } : {}) })));
       sock.on("data", (chunk) => {
         for (const line of decoder.push(chunk)) {
           let msg: IpcServerMsg;

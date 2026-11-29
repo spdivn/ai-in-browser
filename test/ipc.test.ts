@@ -172,6 +172,17 @@ describe("IPC", () => {
     expect(gone[1]).toBe(seen[2]);
   });
 
+  it("says whether a call comes from the panel's own copilot", async () => {
+    const p = tmpSock();
+    const seen: boolean[] = [];
+    await start(p, async (_n, _a, _c, panel) => (seen.push(panel), { ok: true, content: [] }));
+    const mine = new HubClient(p, "t", true);
+    clients.push(mine);
+    await mine.call("x", {});
+    await client(p).call("x", {});
+    expect(seen).toEqual([true, false]);
+  });
+
   it("reconnects after the hub restarts", async () => {
     const p = tmpSock();
     const c = client(p);

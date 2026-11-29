@@ -220,7 +220,7 @@ export class Hub {
   }
 
   /** Asks the extension to run a browser tool for an MCP client and resolves with its result, or with an error after a timeout. */
-  callTool(name: string, args: Record<string, unknown>, client?: number): Promise<ToolResult> {
+  callTool(name: string, args: Record<string, unknown>, client?: number, panel?: boolean): Promise<ToolResult> {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -230,7 +230,7 @@ export class Hub {
         clearTimeout(timer);
         resolve(r);
       });
-      if (!this.send({ type: "tool.call", callId, name, args, ...(client === undefined ? {} : { client }) })) {
+      if (!this.send({ type: "tool.call", callId, name, args, ...(client === undefined ? {} : { client }), ...(panel ? { panel } : {}) })) {
         clearTimeout(timer);
         this.pendingTools.delete(callId);
         resolve({ ok: false, error: "Argomenti del tool troppo grandi" });
