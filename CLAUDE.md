@@ -58,6 +58,9 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 ## Constraints
 
 - A QA verdict is shared by the panel and `host/src/run-suite-lib.ts` (`caseResult` in `sidepanel/qa-suite.ts`): any failed `browser_assert` fails the case. Its report must quote only the arguments, never page content, because it travels as a tool error (not wrapped by `untrusted.ts`).
+- Every named function carries an English `/** … */` comment saying what it does: add one with each new function.
+- Tabs held for a terminal session are released when its MCP connections are gone (`client.gone`, from `ipc-server.ts` through the hub); `browser-mcp.ts` closes its socket when stdin ends for that reason.
+- Files that leave the machine (HAR, bug report) also go through `redactPersonal`; what the model reads does not.
 - Settings export (`sidepanel/settings-io.ts`) must carry every user-authored setting; the import dialog shows everything the file adds.
 
 - Slash commands Copilot announces (`available_commands_update`) reach the panel as a `commands` message. The ones the panel must not offer or run are in `BLOCKED_COMMANDS` (`shared/commands.ts`); the hub refuses them even if typed.
