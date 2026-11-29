@@ -381,3 +381,20 @@ describe("running a suite", () => {
     expect(panel.posted.find((m) => m.type === "suite.started").error).toBeTruthy();
   });
 });
+
+describe("after the extension is installed or updated", () => {
+  it("puts the selection button back in the tabs already open, whose old one is disconnected", async () => {
+    await boot();
+    const injected: unknown[] = [];
+    Object.assign(chrome.tabs, { query: vi.fn(async () => [{ id: 3 }, { id: 4 }]) });
+    chrome.scripting.executeScript = vi.fn(async (o: unknown) => {
+      injected.push(o);
+      if (injected.length === 1) throw new Error("Cannot access contents of the page");
+      return [];
+    }) as never;
+    (chrome.runtime.onInstalled as unknown as { emit: () => void }).emit();
+    await flush();
+    expect(chrome.tabs.query).toHaveBeenCalledWith({ url: ["http://*/*", "https://*/*"] });
+    expect(injected).toEqual([3, 4].map((tabId) => ({ target: { tabId }, files: ["selection-button.js"] })));
+  });
+});

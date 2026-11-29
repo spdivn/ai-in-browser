@@ -852,10 +852,20 @@ chrome.notifications.onClicked.addListener((id) => void chrome.notifications.cle
 chrome.runtime.onStartup.addListener(connectHub);
 chrome.runtime.onInstalled.addListener(() => {
   connectHub();
+  void reviveSelectionButton();
   void permReady.then(() => {
     for (const m of MENUS) chrome.contextMenus.create({ id: m.id, title: t(m.title), contexts: [...m.contexts] }, () => void chrome.runtime.lastError);
   });
 });
+
+/** Tabs open before an install or update keep a disconnected selection button, or none: give them a working one. */
+async function reviveSelectionButton(): Promise<void> {
+  const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }).catch(() => []);
+  for (const { id } of tabs) {
+    // Some pages (the web store, an error page) refuse scripts.
+    if (id !== undefined) await chrome.scripting.executeScript({ target: { tabId: id }, files: ["selection-button.js"] }).catch(() => {});
+  }
+}
 
 const MAX_SELECTION = 10_000;
 /** Packs selected text with the page it comes from, truncated. */

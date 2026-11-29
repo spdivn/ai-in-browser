@@ -36,6 +36,8 @@ function button(label: string, action: SelectionMessage["action"], text: string)
 /** Draws the actions next to the selected text. */
 function show(text: string, rect: DOMRect): void {
   hide();
+  // One left by a copy of this script from before the extension was updated.
+  document.querySelectorAll(HOST_TAG).forEach((el) => el.remove());
   host = document.createElement(HOST_TAG);
   const top = Math.min(rect.bottom + 6, window.innerHeight - 40);
   const left = Math.max(8, Math.min(rect.right - 40, window.innerWidth - 240));
@@ -58,8 +60,10 @@ function show(text: string, rect: DOMRect): void {
 function check(): void {
   const selection = window.getSelection();
   const text = String(selection ?? "").trim();
-  // While Copilot works on the page, selections are its own.
+  // While Copilot works on the page, selections are its own. Without a runtime id this copy is disconnected
+  // (the extension was reloaded) and its button could do nothing.
   if (
+    !chrome.runtime?.id ||
     !enabled ||
     !selection ||
     selection.isCollapsed ||
