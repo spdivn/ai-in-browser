@@ -45,6 +45,11 @@ export interface PickedFile {
   data: string;
 }
 
+/** From error-relay.ts: the page threw. */
+export interface PageErrorMessage {
+  type: "page.error";
+}
+
 /** From the recording script injected in a page. */
 export interface RecordedMessage {
   type: "recorded";

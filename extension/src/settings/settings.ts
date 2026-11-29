@@ -57,6 +57,8 @@ const cwdEl = $<HTMLInputElement>("cwd");
 const debugEl = $<HTMLInputElement>("debug");
 const selectionEl = $<HTMLInputElement>("selection-button");
 const browserOnlyEl = $<HTMLInputElement>("browser-only");
+const errorBadgeEl = $<HTMLInputElement>("error-badge");
+errorBadgeEl.onchange = () => store({ errorBadge: errorBadgeEl.checked });
 browserOnlyEl.onchange = () => store({ browserOnly: browserOnlyEl.checked });
 langEl.onchange = () => store({ lang: langEl.value });
 cwdEl.onchange = () => store({ cwd: cwdEl.value });
@@ -456,6 +458,7 @@ function apply(values: Record<string, unknown>): void {
   if ("cwd" in values) cwdEl.value = (values.cwd as string | undefined) ?? "";
   if ("debug" in values) debugEl.checked = values.debug === true;
   if ("browserOnly" in values) browserOnlyEl.checked = values.browserOnly === true;
+  if ("errorBadge" in values) errorBadgeEl.checked = values.errorBadge === true;
   if ("selectionButton" in values) selectionEl.checked = values.selectionButton !== false;
   if ("lang" in values) applyLang(resolveLang(values.lang));
   else {
@@ -466,7 +469,21 @@ function apply(values: Record<string, unknown>): void {
   }
 }
 
-const KEYS = ["perm", "savedPrompts", "instructions", "activityLog", "theme", "cwd", "debug", "selectionButton", "lang", "browserOnly", "qaSuites", "profiles"];
+const KEYS = [
+  "perm",
+  "savedPrompts",
+  "instructions",
+  "activityLog",
+  "theme",
+  "cwd",
+  "debug",
+  "selectionButton",
+  "lang",
+  "browserOnly",
+  "errorBadge",
+  "qaSuites",
+  "profiles",
+];
 renderSwatches(themesEl);
 setTheme(theme);
 selectionEl.checked = true;

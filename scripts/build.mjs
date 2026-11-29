@@ -38,7 +38,11 @@ await build({
 
 // Content scripts are classic scripts, not modules.
 await build({
-  entryPoints: { "selection-button": "extension/src/content/selection-button.ts" },
+  entryPoints: {
+    "selection-button": "extension/src/content/selection-button.ts",
+    "error-watch": "extension/src/content/error-watch.ts",
+    "error-relay": "extension/src/content/error-relay.ts",
+  },
   bundle: true,
   format: "iife",
   target: "chrome116",

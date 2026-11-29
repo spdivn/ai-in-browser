@@ -2,7 +2,18 @@ import type { QuestionAnswer } from "../../../shared/questions";
 import { HOST_NAME } from "../../../shared/constants";
 import type { HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName, type ToolKind } from "../../../shared/tools";
-import type { ConfirmChoice, PanelToSw, PickedFile, RecordedMessage, Selection, SelectionMessage, StepTarget, StopMessage, SwToPanel } from "../messages";
+import type {
+  ConfirmChoice,
+  PageErrorMessage,
+  PanelToSw,
+  PickedFile,
+  RecordedMessage,
+  Selection,
+  SelectionMessage,
+  StepTarget,
+  StopMessage,
+  SwToPanel,
+} from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
 import { resolveLang, setLang, t, type Key } from "../i18n";
@@ -10,6 +21,7 @@ import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
 import { releaseAll } from "./debugger";
+import { clearErrors, pageError, showErrors, syncErrorWatch } from "./error-badge";
 import { isRepeatable, locate, testFile, testLines } from "./recording";
 import { highlight, hintsOf, previewOf } from "./page-extras";
 import { markDownloadsStart } from "./downloads";
@@ -87,8 +99,9 @@ const MENUS = [
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
-  .get(["perm", "lang"])
+  .get(["perm", "lang", "errorBadge"])
   .then((r) => {
+    void syncErrorWatch(r.errorBadge === true).catch((e) => console.warn("errorBadge", e));
     setLang(resolveLang(r.lang));
     if (r.perm) permState = r.perm as PermissionState;
   })
@@ -104,6 +117,7 @@ chrome.storage.onChanged.addListener((changes) => {
     if (next.mode !== permState.mode) turnHosts.clear();
     permState = next;
   }
+  if (changes.errorBadge) void syncErrorWatch(changes.errorBadge.newValue === true).catch((e) => console.warn("errorBadge", e));
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
 
@@ -152,6 +166,7 @@ function updateBadge(): void {
   // The count means "your turn": the same amber as the panel.
   if (pending.size) chrome.action.setBadgeBackgroundColor?.({ color: "#b25c00" })?.catch(() => {});
   chrome.action.setBadgeText({ text: pending.size ? String(pending.size) : "" }).catch(() => {});
+  showErrors(!pending.size);
 }
 
 function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T): Promise<T> {
@@ -795,13 +810,23 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 
 // The button next to selected text. Only our content script can send this (web pages cannot).
 // Also the overlay's Stop button.
-chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage | RecordedMessage, sender) => {
+chrome.runtime.onMessage.addListener((m: SelectionMessage | StopMessage | RecordedMessage | PageErrorMessage, sender) => {
   if (sender.id !== chrome.runtime.id || !sender.tab) return;
   if (m?.type === "stop") return void stopAll();
+  if (m?.type === "page.error") {
+    const { id, url } = sender.tab;
+    return void permReady.then(() => id !== undefined && !isExcluded(permState, url) && pageError(id, pending.size > 0));
+  }
   if (m?.type === "recorded") return addLine(sender.tab.id, String(m.line));
   if (m?.type !== "selection" || !m.text) return;
   openPanel(sender.tab);
   void permReady.then(() => toPanel(selectionMessage(m.action, selectionOf(String(m.text), sender.tab, sender.url))));
+});
+
+chrome.tabs?.onRemoved?.addListener((tabId) => clearErrors(tabId));
+// A new page starts from zero.
+chrome.tabs?.onUpdated?.addListener((tabId, change) => {
+  if (change.status === "loading") clearErrors(tabId);
 });
 
 // The recording script does not survive a page load: put it back.
