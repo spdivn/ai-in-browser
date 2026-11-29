@@ -64,6 +64,7 @@ export function parseSteps(text) {
 const COMMANDS = [
   { name: "usage", description: "Display session usage metrics", input: null },
   { name: "model", description: "Select AI model", input: { hint: "model" } },
+  { name: "rename", description: "Rename the current session", input: { hint: "name" } },
   { name: "allow-all", description: "Enable all permissions", input: null },
   { name: "superpowers:brainstorming", description: "Explore ideas before building", input: null },
 ];

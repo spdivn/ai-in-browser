@@ -6,7 +6,7 @@ import { transcript } from "../extension/src/sidepanel/transcript";
 import { fileName } from "../extension/src/sidepanel/download";
 import { pushHistory, quote } from "../extension/src/sidepanel/composer";
 import { expandSlash, isValidName, savePrompt } from "../extension/src/sidepanel/saved-prompts";
-import { argChoices, argEntries, isCopilotCommand, menuEntries } from "../extension/src/sidepanel/command-menu";
+import { argChoices, argEntries, isCopilotCommand, menuEntries, missingArgument } from "../extension/src/sidepanel/command-menu";
 import { blockedCommand, parseCommands } from "../shared/commands";
 import { appendActivity } from "../extension/src/background/activity-log";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
@@ -905,5 +905,23 @@ describe("command arguments", () => {
     expect(argEntries("/memory zzz", [], commands, models)).toEqual([]);
     expect(argEntries("/model", [], commands, models)).toEqual([]);
     expect(argEntries("/model ", [{ name: "model", text: "x" }], commands, models)).toEqual([]);
+  });
+});
+
+describe("commands that need a text", () => {
+  const commands = [
+    { name: "rename", description: "Rename", hint: "name" },
+    { name: "session", description: "Sessions", hint: "[info|rename]" },
+    { name: "plan", description: "Plan", hint: "prompt" },
+  ];
+
+  it("are recognised while the text is missing", () => {
+    expect(missingArgument("/rename", [], commands)).toBe("rename");
+    expect(missingArgument("/session rename ", [], commands)).toBe("rename");
+    expect(missingArgument("/plan  ", [], commands)).toBe("plan");
+    expect(missingArgument("/rename nuovo", [], commands)).toBeUndefined();
+    expect(missingArgument("/session", [], commands)).toBeUndefined();
+    expect(missingArgument("/plan", [{ name: "plan", text: "x" }], commands)).toBeUndefined();
+    expect(missingArgument("/plan", [], [])).toBeUndefined();
   });
 });

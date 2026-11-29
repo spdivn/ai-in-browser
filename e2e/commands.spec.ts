@@ -5,7 +5,7 @@ test("Commands: the menu lists Copilot's commands without the blocked ones, runs
   const input = panel.page.locator("#input");
   await input.fill("/");
   const names = panel.page.locator("#slash-list li .cmd-name");
-  await expect(names).toHaveText(["/usage", "/model", "/superpowers:brainstorming"]);
+  await expect(names).toHaveText(["/usage", "/model", "/rename", "/superpowers:brainstorming"]);
 
   await input.fill("/us");
   await input.press("Enter");
@@ -46,4 +46,17 @@ test("Settings: opening all settings closes the quick ones", async ({ panel, ext
   await panel.page.locator("#open-settings").click();
   await (await opened).close();
   await expect(panel.page.locator("#settings")).toBeHidden();
+});
+
+test("Commands: /rename waits for the name, then renames the chat too", async ({ panel }) => {
+  const page = panel.page;
+  const input = page.locator("#input");
+  await expect(page.locator("#status")).toHaveText("Pronto", { timeout: 15_000 });
+  await input.fill("/rename");
+  await input.press("Enter");
+  await expect(input).toHaveValue("/rename ");
+  await expect(page.locator('#slash-list li[data-kind="hint"]')).toContainText("Scrivi il nuovo nome");
+  await input.pressSequentially("Spesa");
+  await input.press("Enter");
+  await expect(page.locator("#chat-title")).toHaveText("Spesa");
 });

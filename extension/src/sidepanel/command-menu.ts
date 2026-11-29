@@ -3,7 +3,7 @@ import type { ModelInfo } from "../../../shared/protocol";
 import type { SavedPrompt } from "./saved-prompts";
 
 export interface MenuEntry {
-  kind: "saved" | "command" | "tab" | "arg";
+  kind: "saved" | "command" | "tab" | "arg" | "hint";
   /** For "tab": the tab to attach. */
   tabId?: number;
   /** For "arg": the command being completed and the value picked ("" runs it without one). */
@@ -88,4 +88,16 @@ export function argEntries(input: string, saved: readonly SavedPrompt[], command
   if (!name || saved.some((p) => p.name === name)) return [];
   const q = typed!.trim().toLowerCase();
   return argChoices(name, commands, models).filter((e) => !q || `${e.arg} ${e.name}`.toLowerCase().includes(q));
+}
+
+/** Commands that fail, or do nothing, without a text after them (checked on Copilot CLI 1.0.117). */
+const NEEDS_TEXT = /^\/(rename|session rename|plan)\s*$/;
+
+/** The command `input` still has to be given a text for, without its trailing spaces. */
+export function missingArgument(input: string, saved: readonly SavedPrompt[], commands: readonly CommandInfo[]): "rename" | "plan" | undefined {
+  const typed = NEEDS_TEXT.exec(input)?.[1];
+  if (!typed) return undefined;
+  const name = typed.split(" ")[0]!;
+  if (!commands.some((c) => c.name === name) || saved.some((p) => p.name === name)) return undefined;
+  return typed === "plan" ? "plan" : "rename";
 }
