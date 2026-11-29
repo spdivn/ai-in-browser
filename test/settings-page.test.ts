@@ -134,6 +134,8 @@ describe("settings page", () => {
           allowlist: ["ok.it"],
           savedPrompts: [{ name: "p", text: "TESTO PROMPT" }],
           instructions: { sites: [{ host: "a.it", text: "TESTO SITO" }] },
+          qaSuites: [{ name: "carrello", cases: [{ action: "apri", expected: "si apre" }] }],
+          profiles: [{ name: "shop", allowlist: ["shop.it"] }],
         }),
       ],
       "s.json",
@@ -144,9 +146,14 @@ describe("settings page", () => {
     await vi.waitFor(() => expect(el("import-summary").textContent).toContain("ok.it"));
     expect(el("import-summary").textContent).toContain("/p: TESTO PROMPT");
     expect(el("import-summary").textContent).toContain("a.it: TESTO SITO");
+    expect(el("import-summary").textContent).toContain("carrello: apri => si apre");
+    expect(el("import-summary").textContent).toContain("shop: shop.it · server MCP attivi");
     expect(el<HTMLDialogElement>("import-dialog").open).toBe(true);
     expect(chrome.storage.local.set).not.toHaveBeenCalledWith(expect.objectContaining({ perm: expect.anything() }));
     el("import-confirm").click();
+    expect(chrome.storage.local.set).toHaveBeenCalledWith(
+      expect.objectContaining({ qaSuites: [expect.objectContaining({ name: "carrello" })], profiles: [expect.objectContaining({ name: "shop" })] }),
+    );
     expect(chrome.storage.local.set).toHaveBeenCalledWith(expect.objectContaining({ perm: expect.objectContaining({ mode: "ask", allowlist: ["ok.it"] }) }));
   });
 

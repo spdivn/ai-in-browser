@@ -306,6 +306,8 @@ const currentBackup = (): Backup => ({
   instructions,
   allowlist: perm.allowlist,
   blocklist: perm.blocklist ?? [],
+  qaSuites: suites,
+  profiles,
   theme,
   lang: getLang(),
 });
@@ -327,6 +329,14 @@ async function importSettings(file: File): Promise<void> {
     allowed: pendingImport.allowlist.join(", ") || "—",
     excluded: pendingImport.blocklist.join(", ") || "—",
     global: pendingImport.instructions.global || "—",
+    // Suite cases become prompts and profiles allow sites: all of it is shown.
+    suites: lines(pendingImport.qaSuites.map((s) => `${s.name}: ${s.cases.map((c) => `${c.action} => ${c.expected}`).join("; ")}`)),
+    profiles: lines(
+      pendingImport.profiles.map(
+        (p) =>
+          `${p.name}: ${[p.cwd, p.agent, p.allowlist.join(", "), t(p.browserOnly ? "backup.browserOnly" : "backup.allTools")].filter(Boolean).join(" · ")}`,
+      ),
+    ),
   });
   importDialogEl.showModal();
 }
@@ -336,7 +346,7 @@ $("import-confirm").onclick = () => {
   pendingImport = undefined;
   importDialogEl.close();
   if (!backup) return;
-  const merged = mergeBackup({ savedPrompts, instructions, perm }, backup);
+  const merged = mergeBackup({ savedPrompts, instructions, perm, qaSuites: suites, profiles }, backup);
   store({ ...merged, ...(backup.theme ? { theme: backup.theme } : {}), ...(backup.lang ? { lang: backup.lang } : {}) });
 };
 $("import-cancel").onclick = () => importDialogEl.close();

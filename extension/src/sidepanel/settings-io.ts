@@ -1,5 +1,7 @@
 import { addToAllowlist, addToBlocklist, type PermissionState } from "../background/permissions";
 import type { Lang } from "../i18n";
+import { saveProfile, type Profile } from "./profiles";
+import { MAX_CASES, type QaSuite } from "./qa-suite";
 import { MAX_INSTRUCTION_CHARS, saveSiteInstruction, type Instructions } from "./instructions";
 import { isValidName, savePrompt, type SavedPrompt } from "./saved-prompts";
 import { PRESETS, type ThemeSettings } from "./theme";
@@ -10,6 +12,8 @@ export interface Backup {
   instructions: Instructions;
   allowlist: string[];
   blocklist: string[];
+  qaSuites: QaSuite[];
+  profiles: Profile[];
   theme?: ThemeSettings;
   lang?: Lang;
 }
@@ -34,6 +38,46 @@ function themeOf(v: unknown): ThemeSettings | undefined {
   if (typeof from !== "string" || typeof to !== "string" || !COLOR.test(from) || !COLOR.test(to)) return undefined;
   return { scheme: scheme as ThemeSettings["scheme"], preset, contrast: contrast === true, custom: { from, to } };
 }
+
+/** One line: that is how a case is edited. */
+const line = (v: unknown, max: number) => text(v, max).replace(/\s+/g, " ").trim();
+
+const suitesOf = (v: unknown): QaSuite[] =>
+  list(v).flatMap((s) => {
+    if (!isObject(s)) return [];
+    const name = line(s.name, 100);
+    const cases = list(s.cases)
+      .flatMap((c) => {
+        if (!isObject(c)) return [];
+        const action = line(c.action, 1000);
+        const expected = line(c.expected, 1000);
+        return action && expected ? [{ action, expected }] : [];
+      })
+      .slice(0, MAX_CASES);
+    return name && cases.length ? [{ name, cases }] : [];
+  });
+
+/** The same shape the host accepts for --agent. */
+const AGENT = /^[\w.-]+(:[\w.-]+)?$/;
+
+const profilesOf = (v: unknown): Profile[] =>
+  list(v).flatMap((p) => {
+    if (!isObject(p)) return [];
+    const name = line(p.name, 100);
+    if (!name) return [];
+    const agent = text(p.agent, 100);
+    const tier = text(p.contextTier, 20);
+    return [
+      {
+        name,
+        cwd: line(p.cwd, 500),
+        agent: AGENT.test(agent) ? agent : "",
+        contextTier: tier === "default" || tier === "long_context" ? tier : "",
+        browserOnly: p.browserOnly === true,
+        allowlist: hosts(p.allowlist),
+      },
+    ];
+  });
 
 /** Reads an exported file, keeping only what is well formed. Undefined when it is not one of ours. */
 export function parseBackup(source: string): Backup | undefined {
@@ -62,16 +106,24 @@ export function parseBackup(source: string): Backup | undefined {
     },
     allowlist: hosts(raw.allowlist),
     blocklist: hosts(raw.blocklist),
+    qaSuites: suitesOf(raw.qaSuites),
+    profiles: profilesOf(raw.profiles),
     ...(theme ? { theme } : {}),
     ...(raw.lang === "it" || raw.lang === "en" ? { lang: raw.lang } : {}),
   };
 }
 
-/** Adds the imported settings to the current ones. A site excluded here stays excluded. */
-export function mergeBackup(
-  current: { savedPrompts: SavedPrompt[]; instructions: Instructions; perm: PermissionState },
-  incoming: Backup,
-): { savedPrompts: SavedPrompt[]; instructions: Instructions; perm: PermissionState } {
+/** What an import changes besides theme and language. */
+export interface Stored {
+  savedPrompts: SavedPrompt[];
+  instructions: Instructions;
+  perm: PermissionState;
+  qaSuites: QaSuite[];
+  profiles: Profile[];
+}
+
+/** Adds the imported settings to the current ones, by name. A site excluded here stays excluded. */
+export function mergeBackup(current: Stored, incoming: Backup): Stored {
   const savedPrompts = incoming.savedPrompts.reduce((all, p) => savePrompt(all, p.name, p.text), current.savedPrompts);
   const instructions = incoming.instructions.sites.reduce((all, s) => saveSiteInstruction(all, s.host, s.text), {
     ...current.instructions,
@@ -80,5 +132,7 @@ export function mergeBackup(
   const excluded = new Set(current.perm.blocklist ?? []);
   let perm = incoming.allowlist.filter((h) => !excluded.has(h)).reduce(addToAllowlist, current.perm);
   perm = incoming.blocklist.reduce(addToBlocklist, perm);
-  return { savedPrompts, instructions, perm };
+  const qaSuites = incoming.qaSuites.reduce((all, suite) => [...all.filter((s) => s.name !== suite.name), suite], current.qaSuites);
+  const profiles = incoming.profiles.reduce(saveProfile, current.profiles);
+  return { savedPrompts, instructions, perm, qaSuites, profiles };
 }

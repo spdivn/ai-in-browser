@@ -61,6 +61,8 @@ describe("settings export and import", () => {
     allowlist: ["ok.it", "banca.it"],
     blocklist: ["no.it"],
     lang: "en" as const,
+    qaSuites: [],
+    profiles: [],
   };
 
   it("round-trips, and drops what is malformed", () => {
@@ -76,11 +78,14 @@ describe("settings export and import", () => {
         theme: { scheme: "dark", preset: "custom", custom: { from: "red", to: "#000000" } },
       }),
     )!;
-    expect(dirty).toEqual({ savedPrompts: [], instructions: NO_INSTRUCTIONS, allowlist: ["good.it"], blocklist: [] });
+    expect(dirty).toEqual({ savedPrompts: [], instructions: NO_INSTRUCTIONS, allowlist: ["good.it"], blocklist: [], qaSuites: [], profiles: [] });
   });
 
   it("never changes the mode nor un-excludes a site", () => {
-    const merged = mergeBackup({ savedPrompts: [], instructions: NO_INSTRUCTIONS, perm: { mode: "ask", allowlist: [], blocklist: ["banca.it"] } }, backup);
+    const merged = mergeBackup(
+      { savedPrompts: [], instructions: NO_INSTRUCTIONS, perm: { mode: "ask", allowlist: [], blocklist: ["banca.it"] }, qaSuites: [], profiles: [] },
+      backup,
+    );
     expect(merged.perm).toEqual({ mode: "ask", allowlist: ["ok.it"], blocklist: ["banca.it", "no.it"] });
     expect(merged.savedPrompts).toEqual(backup.savedPrompts);
     expect(merged.instructions).toEqual(backup.instructions);
