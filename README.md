@@ -190,7 +190,7 @@ While Copilot acts on a page, a purple border and the "Copilot sta lavorando qui
 
 `browser_set_viewport`, `browser_emulate`, `browser_console`, `browser_network` and `browser_dialog` keep `chrome.debugger` attached (the yellow bar stays and the emulated viewport lasts) until the answer ends or, from the terminal, until that `copilot` session ends (5 idle minutes at most). Closing the bar ends the session.
 
-`browser_press_key`, `browser_hover` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome briefly shows the yellow "… started debugging this browser" bar. This is expected; the debug session is closed right afterwards. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
+`browser_press_key`, `browser_hover` and `browser_type` on `contenteditable` editors use `chrome.debugger`: Chrome shows the yellow "… started debugging this browser" bar. This is expected; the debug session stays open for a minute after the last such call, so that consecutive calls do not make the bar appear and disappear (moving the page), then it is closed. Only the browser can hide the bar: start it with `--silent-debugger-extension-api`. If DevTools is already attached to the tab, `browser_type` falls back to DOM editing.
 
 Chrome lets the extension answer only dialogs opened while it was watching, hence `browser_dialog` comes first; a dialog already open on other tabs must be closed by hand. A page that does not answer within 15 s (for example blocked by an `alert`/`confirm` dialog) makes the tool fail with "La pagina non risponde" instead of hanging.
 
@@ -251,7 +251,7 @@ Steps 3–5, 9, 10, 14–15, the tools of 22 (and the copy, prompt recall and me
 5. **Auto** mode: on the first action choose **Consenti sempre per questo sito** → `localhost` appears in Settings; the next request does not ask for confirmation.
 6. **Pagina corrente** + "What is this page about?" → answer based on the fixture.
 7. Paste a screenshot (Ctrl+V) + "What do you see?" → the thumbnail shows in the composer and in the message; the answer describes the image.
-8. "Press Tab in the page" → yellow debug bar for a moment, focus moves.
+8. "Press Tab in the page" → yellow debug bar (closed a minute later), focus moves.
 9. Open `chrome://settings` and ask to read it → "Pagina protetta" error.
 10. `browser_screenshot` ("take a screenshot of the page") → the image does not contain the overlay.
 11. **Chat recenti**: open an earlier chat → history is replayed and the conversation continues.

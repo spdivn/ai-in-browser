@@ -24,11 +24,11 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser_evaluate", () => {
-  it("returns primitive values as JSON and detaches", async () => {
+  it("returns primitive values as JSON", async () => {
     replies["Runtime.evaluate"] = { result: { type: "object", value: { w: 402 } } };
     await expect(textOf("browser_evaluate", { code: "({w: innerWidth})" })).resolves.toBe('{"w":402}');
     expect(calls("Runtime.evaluate")[0]).toMatchObject({ expression: "({w: innerWidth})", awaitPromise: true, replMode: true });
-    expect(fake.attached.size).toBe(0);
+    expect(fake.chrome.debugger.attach).toHaveBeenCalledTimes(1);
   });
 
   it("handles undefined and truncates long results", async () => {

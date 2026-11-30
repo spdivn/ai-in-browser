@@ -94,7 +94,7 @@ describe("new tool execution", () => {
     expect(calls("Input.setInterceptDrags")).toEqual([{ enabled: true }, { enabled: false }]);
     expect(calls("Input.dispatchMouseEvent").at(-1)).toMatchObject({ type: "mouseReleased", x: 10, y: 20 });
     expect(calls("Input.dispatchDragEvent")).toEqual([]);
-    expect(fake.attached.size).toBe(0);
+    expect(fake.chrome.debugger.attach).toHaveBeenCalledTimes(1);
   });
 
   it("drops the data of an intercepted HTML5 drag", async () => {

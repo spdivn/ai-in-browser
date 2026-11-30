@@ -16,11 +16,33 @@ afterEach(() => {
 });
 
 describe("debugger session", () => {
-  it("withDebugger attaches and detaches around the call, also on errors", async () => {
+  it("withDebugger keeps one attachment for consecutive calls and detaches after a minute unused", async () => {
+    vi.useFakeTimers();
     await expect(dbg.withDebugger(1, async () => "ok")).resolves.toBe("ok");
     await expect(dbg.withDebugger(1, async () => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
+    expect(fake.chrome.debugger.attach).toHaveBeenCalledTimes(1);
+    expect(fake.chrome.debugger.detach).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(fake.attached.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(fake.attached.size).toBe(0);
-    expect(fake.chrome.debugger.detach).toHaveBeenCalledTimes(2);
+    expect(fake.chrome.debugger.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("hold adopts a lingering attachment, and releaseAll or the user's cancel ends it", async () => {
+    await dbg.withDebugger(1, async () => {});
+    await dbg.hold(1);
+    expect(fake.chrome.debugger.attach).toHaveBeenCalledTimes(1);
+    expect(dbg.isHeld(1)).toBe(true);
+
+    await dbg.withDebugger(2, async () => {});
+    await dbg.releaseAll();
+    expect(fake.attached.size).toBe(0);
+
+    await dbg.withDebugger(3, async () => {});
+    fake.userDetach(3);
+    await dbg.withDebugger(3, async () => {});
+    expect(fake.chrome.debugger.attach).toHaveBeenCalledTimes(4);
   });
 
   it("reuses a held session without detaching it", async () => {

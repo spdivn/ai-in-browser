@@ -57,7 +57,18 @@ export interface DialogAnswer {
 
 export type Send = <T = any>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
+/** A one-off attachment kept open for a while, shared by concurrent calls. */
+interface Linger {
+  ready: Promise<void>;
+  users: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/** How long a one-off attachment stays open after its last use. */
+const LINGER_MS = 60_000;
+
 const held = new Map<number, Session>();
+const lingering = new Map<number, Linger>();
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
 
@@ -221,6 +232,13 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
   }
 }
 
+/** Drops what we know about a tab whose debugger is gone. */
+function forget(tabId: number): void {
+  held.delete(tabId);
+  clearTimeout(lingering.get(tabId)?.timer);
+  lingering.delete(tabId);
+}
+
 /** Registered on first use, so importing this module needs no chrome API. */
 function listen(): void {
   if (listening) return;
@@ -228,25 +246,53 @@ function listen(): void {
   chrome.debugger.onEvent.addListener(onEvent as any);
   // The user closed the yellow bar, or the tab went away.
   chrome.debugger.onDetach.addListener((source) => {
-    if (source.tabId !== undefined) held.delete(source.tabId);
+    if (source.tabId !== undefined) forget(source.tabId);
   });
-  chrome.tabs.onRemoved.addListener((tabId) => void held.delete(tabId));
+  chrome.tabs.onRemoved.addListener(forget);
 }
 
 /** Whether the debugger is staying attached to the tab. */
 export const isHeld = (tabId: number): boolean => held.has(tabId);
 
-/** Runs fn with the debugger attached, detaching afterwards unless the tab has a held session. */
+/** Detaches a one-off attachment once it has gone unused for LINGER_MS. */
+function armLinger(tabId: number, l: Linger): void {
+  clearTimeout(l.timer);
+  l.timer = setTimeout(() => {
+    if (lingering.get(tabId) !== l || l.users) return;
+    lingering.delete(tabId);
+    void detach(tabId);
+  }, LINGER_MS);
+}
+
+/**
+ * Runs fn with the debugger attached. Outside a held session the attachment lingers for LINGER_MS,
+ * so that consecutive calls do not make Chrome's debugging bar appear and disappear (moving the page).
+ */
 export async function withDebugger<T>(tabId: number, fn: (send: Send) => Promise<T>): Promise<T> {
   if (held.has(tabId)) {
     armIdle();
     return fn(sender(tabId));
   }
-  await attach(tabId);
+  listen();
+  let l = lingering.get(tabId);
+  if (!l) {
+    l = { ready: attach(tabId), users: 0 };
+    lingering.set(tabId, l);
+  }
+  l.users++;
+  clearTimeout(l.timer);
+  try {
+    await l.ready;
+  } catch (e) {
+    l.users--;
+    if (lingering.get(tabId) === l) lingering.delete(tabId);
+    throw e;
+  }
   try {
     return await fn(sender(tabId));
   } finally {
-    await detach(tabId);
+    l.users--;
+    if (lingering.get(tabId) === l && !l.users) armLinger(tabId, l);
   }
 }
 
@@ -280,7 +326,19 @@ export function watchEvent<T = any>(tabId: number, method: string): { get: (ms: 
 export async function hold(tabId: number): Promise<Send> {
   listen();
   if (!held.has(tabId)) {
-    await attach(tabId);
+    const l = lingering.get(tabId);
+    if (l) {
+      // A one-off attachment is still open: adopt it, a second attach would fail.
+      lingering.delete(tabId);
+      clearTimeout(l.timer);
+      await l.ready;
+    } else {
+      await attach(tabId);
+    }
+    if (held.has(tabId)) {
+      armIdle();
+      return sender(tabId);
+    }
     const tab = await chrome.tabs.get?.(tabId)?.catch(() => undefined);
     held.set(tabId, { console: [], network: [], mocks: [], seq: 0, origin: originOf(tab?.url) });
     try {
@@ -313,7 +371,8 @@ export function answerDialogs(tabId: number, answer: DialogAnswer): void {
 
 /** Detaches every held session; this also drops the emulated viewport. */
 export async function releaseAll(): Promise<void> {
-  const tabs = [...held.keys()];
+  const tabs = [...held.keys(), ...[...lingering].filter(([, l]) => !l.users).map(([id]) => id)];
+  for (const id of tabs) forget(id);
   held.clear();
   armIdle();
   await Promise.all(tabs.map(detach));
