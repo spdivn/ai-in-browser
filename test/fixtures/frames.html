@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="it">
+<head><meta charset="utf-8"><title>Fixture frames</title></head>
+<body>
+  <h1>Pagina con iframe</h1>
+  <iframe id="same" srcdoc="<button onclick=&quot;parent.document.getElementById('log').textContent += 'srcdoc;'&quot;>Bottone interno</button>"></iframe>
+  <iframe id="cross" width="300" height="200"></iframe>
+  <p id="log"></p>
+  <script>cross.src = location.href.replace('127.0.0.1', 'localhost').replace('frames.html', 'form.html');</script>
+</body>
+</html>

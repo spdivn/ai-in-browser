@@ -8,20 +8,38 @@
     "setup": "node scripts/build.mjs && node dist/host/install.js",
     "install-host": "node scripts/build.mjs && node dist/host/install.js",
     "uninstall-host": "node scripts/build.mjs && node dist/host/uninstall.js",
+    "doctor": "node scripts/build.mjs && node dist/host/doctor.js",
+    "suite": "node scripts/build.mjs && node dist/host/run-suite.js",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
+    "package": "node scripts/build.mjs && node scripts/package.mjs",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:e2e": "node scripts/build.mjs && playwright test",
+    "version": "node scripts/sync-version.mjs && git add extension/static/manifest.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
     "@types/chrome": "^0.3.8",
     "@types/node": "^26.6.11",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "axe-core": "4.14.1",
     "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
     "happy-dom": "^21.0.4",
-    "typescript": "^7.0.2",
+    "prettier": "^3.10.1",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.74.0",
     "vite": "^8.3.8",
     "vitest": "^5.1.2"
   }

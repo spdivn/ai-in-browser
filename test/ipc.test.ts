@@ -5,8 +5,8 @@ import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ToolResult } from "../shared/protocol";
 import { HubClient, NOT_CONNECTED } from "../host/src/ipc-client";
-import { startIpcServer, type ToolHandler } from "../host/src/ipc-server";
-import { socketPath } from "../host/src/paths";
+import { removeStaleSockets, startIpcServer, type ToolHandler } from "../host/src/ipc-server";
+import { hubSocketPath, socketPath } from "../host/src/paths";
 
 type Tracked = { server: net.Server; conns: Set<net.Socket>; total: () => number };
 
@@ -87,6 +87,20 @@ describe("socketPath", () => {
     expect(socketPath("win32", "C:\\Users\\a", "a")).toBe("\\\\.\\pipe\\copilot-in-browser-a");
     expect(socketPath("linux", "/home/a", "a")).toBe("/home/a/.copilot-in-browser/hub.sock");
   });
+
+  it("gives each hub its own socket, so two browsers do not share one", () => {
+    expect(hubSocketPath(42, "win32", "C:\\Users\\a", "a")).toBe("\\\\.\\pipe\\copilot-in-browser-a-42");
+    expect(hubSocketPath(42, "linux", "/home/a", "a")).toBe("/home/a/.copilot-in-browser/hub-42.sock");
+  });
+});
+
+describe("removeStaleSockets", () => {
+  it("removes only the private sockets of hubs that are gone", () => {
+    const dir = path.dirname(tmpSock());
+    for (const f of ["hub-1.sock", "hub-2.sock", "hub.sock", "hub-x.sock", "token"]) fs.writeFileSync(path.join(dir, f), "");
+    removeStaleSockets(dir, (pid) => pid === 2);
+    expect(fs.readdirSync(dir).sort()).toEqual(["hub-2.sock", "hub-x.sock", "hub.sock", "token"]);
+  });
 });
 
 describe("IPC", () => {
@@ -142,6 +156,45 @@ describe("IPC", () => {
     await until(() => t.conns.size === 1);
     await stop(t);
     expect(await pending).toEqual({ ok: false, error: "Connessione al browser persa." });
+  });
+
+  it("numbers the clients and says when one that called a tool goes away", async () => {
+    const p = tmpSock();
+    const seen: number[] = [];
+    const gone: number[] = [];
+    const server = await startIpcServer({
+      path: p,
+      token: "t",
+      onToolCall: async (_n, _a, from) => (seen.push(from), { ok: true, content: [] }),
+      onClientGone: (from) => gone.push(from),
+    });
+    servers.push({ server, conns: new Set(), total: () => 0 });
+    const [a, b] = [client(p), client(p)];
+    await a.call("x", {});
+    await a.call("x", {});
+    await b.call("x", {});
+    expect(new Set(seen).size).toBe(2);
+    a.close();
+    await until(() => gone.length === 1);
+    expect(gone).toEqual([seen[0]]);
+    // A connection that never authenticated is nobody.
+    const raw = net.createConnection(p, () => raw.end("{}\n"));
+    raw.resume();
+    await new Promise((r) => raw.on("close", r));
+    b.close();
+    await until(() => gone.length === 2);
+    expect(gone[1]).toBe(seen[2]);
+  });
+
+  it("says whether a call comes from the panel's own copilot", async () => {
+    const p = tmpSock();
+    const seen: boolean[] = [];
+    await start(p, async (_n, _a, _c, panel) => (seen.push(panel), { ok: true, content: [] }));
+    const mine = new HubClient(p, "t", true);
+    clients.push(mine);
+    await mine.call("x", {});
+    await client(p).call("x", {});
+    expect(seen).toEqual([true, false]);
   });
 
   it("reconnects after the hub restarts", async () => {

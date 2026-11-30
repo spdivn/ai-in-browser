@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8"><title>Fixture tools</title>
+  <style>
+    #menu .items { display: none; }
+    #menu:hover .items { display: block; }
+  </style>
+</head>
+<body>
+  <div id="menu"><span>Menu</span><div class="items"><a href="#voce">Voce segreta</a></div></div>
+  <button id="later" onclick="setTimeout(() => (document.getElementById('status').textContent = 'Caricamento completato'), 700)">Carica</button>
+  <p id="status"></p>
+  <a href="form.html">Vai al modulo</a>
+</body>
+</html>

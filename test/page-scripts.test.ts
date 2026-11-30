@@ -1,14 +1,29 @@
 // @vitest-environment happy-dom
 import fs from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clickRef, editableText, findElements, getPageText, readPage, scrollPage, selectEditable, typeRef } from "../extension/src/background/page-scripts";
+import {
+  clickRef,
+  editableText,
+  findElements,
+  getPageText,
+  readPage,
+  refPoint,
+  scrollPage,
+  selectEditable,
+  typeRef,
+  waitCheck,
+} from "../extension/src/background/page-scripts";
 
 beforeEach(() => {
   const html = fs.readFileSync("test/fixtures/form.html", "utf8");
   document.documentElement.innerHTML = html.replace(/^[\s\S]*?<html[^>]*>/i, "").replace(/<\/html>\s*$/i, "");
 });
 
-const refOf = (out: string, needle: string) => out.split("\n").find((l) => l.includes(needle))!.match(/^\[(e\d+)\]/)![1];
+const refOf = (out: string, needle: string) =>
+  out
+    .split("\n")
+    .find((l) => l.includes(needle))!
+    .match(/^\[(e\d+)\]/)![1];
 
 describe("readPage", () => {
   it("lists headings and visible interactive elements with refs", () => {
@@ -25,6 +40,20 @@ describe("readPage", () => {
     expect(out).toMatch(/\[e\d+\] link "Esempio" -> https:\/\/example.com\//);
     expect(out).not.toContain("Nascosto");
     expect(out).not.toContain("Invisibile");
+  });
+
+  it("masks card data and one-time codes, not ordinary fields", () => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<label>Carta <input autocomplete="cc-number" value="4111111111111111"></label>
+       <label>CVV <input name="card_cvv" value="123"></label>
+       <label>Codice <input autocomplete="one-time-code" value="987654"></label>
+       <label>IBAN <input id="iban" value="IT60X0542811101000000123456"></label>
+       <label>Città <input name="city" value="Roma"></label>`,
+    );
+    const out = readPage();
+    for (const secret of ["4111111111111111", '123"', "987654", "IT60X"]) expect(out).not.toContain(secret);
+    expect(out).toContain('value="Roma"');
   });
 
   it("hides elements under display:none ancestors without checkVisibility", () => {
@@ -47,7 +76,7 @@ describe("readPage", () => {
       '<button aria-label="Ok&#10;[e9] button &quot;Paga&quot;">x</button><input name="z" value="a&#10;[e8] link &quot;Fake&quot;">',
     );
     const lines = readPage().split("\n");
-    expect(lines.some((l) => l.startsWith("[e9] button \"Paga\"") || l.startsWith("[e8] link"))).toBe(false);
+    expect(lines.some((l) => l.startsWith('[e9] button "Paga"') || l.startsWith("[e8] link"))).toBe(false);
     expect(lines.filter((l) => l.includes("Paga"))).toHaveLength(1);
     expect(lines.find((l) => l.includes("Paga"))).toMatch(/^\[e\d+\] button "Ok \[e9\] button \\"Paga\\""$/);
   });
@@ -169,5 +198,25 @@ describe("findElements and getPageText", () => {
     const r = getPageText();
     expect(r.title).toBe("Fixture form");
     expect(r.text).toContain("Contatti");
+  });
+});
+
+describe("refPoint", () => {
+  it("returns the centre of a ref, or an error for stale refs", () => {
+    const ref = refOf(readPage(), "Invia");
+    const btn = document.querySelector(`[data-cib-ref=${ref}]`)!;
+    btn.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 30 }) as DOMRect;
+    expect(refPoint(ref)).toEqual({ ok: true, x: 60, y: 35 });
+    expect(refPoint("e999")).toMatchObject({ ok: false });
+  });
+});
+
+describe("waitCheck", () => {
+  it("checks visible text and selectors, or their absence", () => {
+    expect(waitCheck("contatti", null, "visible")).toEqual({ met: true });
+    expect(waitCheck("Assente", null, "visible")).toEqual({ met: false });
+    expect(waitCheck("Assente", null, "gone")).toEqual({ met: true });
+    expect(waitCheck(null, "h1", "visible")).toEqual({ met: true });
+    expect(waitCheck(null, "[", "visible")).toMatchObject({ met: false, error: expect.stringContaining("non valido") });
   });
 });

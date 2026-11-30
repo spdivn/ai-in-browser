@@ -1,3 +1,4 @@
+/** Encodes a message for Chrome Native Messaging: a 4-byte little-endian length followed by JSON. */
 export function encodeNative(msg: unknown): Buffer {
   const body = Buffer.from(JSON.stringify(msg), "utf8");
   const header = Buffer.alloc(4);
@@ -8,6 +9,7 @@ export function encodeNative(msg: unknown): Buffer {
 export class NativeDecoder {
   private buf = Buffer.alloc(0);
 
+  /** Adds received bytes and returns the messages that are now complete. */
   push(chunk: Buffer): unknown[] {
     this.buf = Buffer.concat([this.buf, chunk]);
     const out: unknown[] = [];

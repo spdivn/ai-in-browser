@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8"><title>Fixture power</title>
+  <style>#card, #zone, #slider { width: 140px; height: 40px; border: 1px solid #333; margin: 6px; }</style>
+</head>
+<body>
+  <button id="dbl" ondblclick="log('doppio')" oncontextmenu="event.preventDefault(); log('destro')">Bersaglio</button>
+  <div id="card" role="button" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'scheda')">Scheda</div>
+  <div id="zone" role="button" ondragover="event.preventDefault()" ondrop="event.preventDefault(); log('rilasciato ' + event.dataTransfer.getData('text/plain'))">Zona</div>
+  <div id="slider" role="button">Cursore</div>
+  <input id="name" aria-label="Campo">
+  <button id="ask" onclick="log('risposta ' + prompt('Nome?'))">Chiedi nome</button>
+  <table><tr><th>Voce</th><th>Prezzo</th></tr><tr><td>Mela</td><td>2</td></tr></table>
+  <a href="form.html">Vai al modulo</a>
+  <p id="log"></p>
+  <script>
+    function log(text) { document.getElementById('log').textContent += text + ';'; }
+    let down = false;
+    slider.addEventListener('pointerdown', () => (down = true));
+    zone.addEventListener('pointerup', () => { if (down) log('puntatore'); down = false; });
+  </script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+import { expect, test } from "./fixtures";
+
+test("Commands: the menu lists Copilot's commands without the blocked ones, runs a command and refuses a blocked one", async ({ panel, ext }) => {
+  await ext.sw.evaluate(() => chrome.storage.local.set({ savedPrompts: [] }));
+  const input = panel.page.locator("#input");
+  await input.fill("/");
+  const names = panel.page.locator("#slash-list li .cmd-name");
+  await expect(names).toHaveText(["/usage", "/model", "/rename", "/superpowers:brainstorming"]);
+
+  await input.fill("/us");
+  await input.press("Enter");
+  await expect(input).toHaveValue("/usage ");
+  await input.press("Enter");
+  await expect(panel.page.locator(".msg.agent").last()).toHaveText(/Session Usage: 0 premium requests/);
+
+  await input.fill("/allow-all on");
+  await input.press("Enter");
+  await expect(panel.page.locator(".msg.notice.error").last()).toContainText("Comando non disponibile nel pannello: /allow-all");
+});
+
+test("Commands: /model is picked from a list floating over the chat, without reaching Copilot", async ({ panel }) => {
+  const page = panel.page;
+  const input = page.locator("#input");
+  await expect(page.locator("#status")).toHaveText("Pronto", { timeout: 15_000 });
+  const top = (await page.locator("#composer").boundingBox())!.y;
+  const sent = await page.locator(".msg.user").count();
+  await input.fill("/model");
+  await expect(page.locator("#slash-list")).toBeVisible();
+  expect((await page.locator("#composer").boundingBox())!.y).toBe(top);
+
+  await input.press("Enter");
+  await expect(input).toHaveValue("/model ");
+  const choices = page.locator('#slash-list li[data-kind="arg"]');
+  await expect(choices.first()).toBeVisible();
+  const name = await choices.last().locator(".cmd-name").textContent();
+  await choices.last().click();
+  await expect(page.locator(".msg.notice").last()).toHaveText(`Modello: ${name}`);
+  await expect(input).toHaveValue("");
+  await expect(page.locator(".msg.user")).toHaveCount(sent);
+});
+
+test("Settings: opening all settings closes the quick ones", async ({ panel, ext }) => {
+  await panel.page.locator('[popovertarget="settings"]').click();
+  await expect(panel.page.locator("#settings")).toBeVisible();
+  const opened = ext.context.waitForEvent("page");
+  await panel.page.locator("#open-settings").click();
+  await (await opened).close();
+  await expect(panel.page.locator("#settings")).toBeHidden();
+});
+
+test("Commands: /rename waits for the name, then renames the chat too", async ({ panel }) => {
+  const page = panel.page;
+  const input = page.locator("#input");
+  await expect(page.locator("#status")).toHaveText("Pronto", { timeout: 15_000 });
+  await input.fill("/rename");
+  await input.press("Enter");
+  await expect(input).toHaveValue("/rename ");
+  await expect(page.locator('#slash-list li[data-kind="hint"]')).toContainText("Scrivi il nuovo nome");
+  await input.pressSequentially("Spesa");
+  await input.press("Enter");
+  await expect(page.locator("#chat-title")).toHaveText("Spesa");
+});

@@ -24,6 +24,7 @@ if (!fs.existsSync(path.join(root, "dist", "host", "install.js"))) {
 }
 
 let failures = 0;
+/** Prints the outcome of one check and counts failures. */
 const check = (ok, label, detail = "") => {
   console.log(`${ok ? "✔" : "✖"} ${label}${!ok && detail ? `\n    ${detail}` : ""}`);
   if (!ok) failures++;
@@ -63,9 +64,17 @@ check(!!JSON.parse(fs.readFileSync(path.join(appDir, "config.json"), "utf8")).co
 const mcp = JSON.parse(fs.readFileSync(path.join(copilotHome, "mcp-config.json"), "utf8"));
 check(!!mcp.mcpServers.other && mcp.mcpServers["copilot-in-browser"]?.args?.[0]?.endsWith("browser-mcp.js"), "mcp-config.json merged, existing servers kept");
 
+// 1b. Doctor: everything installed, hub not running yet (a warning, not a failure).
+try {
+  const out = execFileSync(process.execPath, [path.join(root, "dist", "host", "doctor.js"), "--extension-id", EXT_ID], { env, encoding: "utf8" });
+  check(!out.includes("✖") && out.includes("Hub non in esecuzione"), "doctor reports a healthy install", out);
+} catch (e) {
+  check(false, "doctor reports a healthy install", String(e.stdout ?? e));
+}
+
 // Minimal MCP stdio client for browser-mcp.
-function mcpClient() {
-  const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env, stdio: ["pipe", "pipe", "inherit"] });
+function mcpClient(extraEnv = {}) {
+  const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env: { ...env, ...extraEnv }, stdio: ["pipe", "pipe", "inherit"] });
   const waiters = new Map();
   let buf = "";
   let nextId = 1;
@@ -78,6 +87,7 @@ function mcpClient() {
       waiters.get(msg.id)?.(msg);
     }
   });
+  /** Sends a JSON-RPC request to the MCP server and resolves with its response. */
   const request = (method, params) =>
     new Promise((resolve) => {
       const id = nextId++;
@@ -85,6 +95,7 @@ function mcpClient() {
       p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     });
   return {
+    /** Performs the MCP handshake. */
     async init() {
       await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } });
       p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
@@ -95,6 +106,7 @@ function mcpClient() {
   };
 }
 
+/** Fails when a promise does not settle in time. */
 const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout: ${label}`)), ms))]);
 
 // 2. browser-mcp without a hub
@@ -102,9 +114,9 @@ const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => s
   const c = mcpClient();
   await c.init();
   const tools = (await c.request("tools/list", {})).result.tools.map((t) => t.name);
-  check(tools.length === 13 && tools.every((t) => t.startsWith("browser_")), `browser-mcp lists 13 browser_* tools (${tools.length})`);
+  check(tools.length === 38 && tools.every((t) => t.startsWith("browser_")), `browser-mcp lists 38 browser_* tools (${tools.length})`);
   const r = await c.callTool("browser_tabs_list");
-  check(r.isError && /Browser non connesso/.test(r.content[0].text), "without hub: \"Browser non connesso\"", JSON.stringify(r));
+  check(r.isError && /Browser non connesso/.test(r.content[0].text), 'without hub: "Browser non connesso"', JSON.stringify(r));
   c.close();
 }
 
@@ -128,9 +140,11 @@ hub.stdout.on("data", (c) => {
     for (const l of hubListeners) l(msg);
   }
 });
+/** Resolves with the next hub message that matches. */
 const nextHubMsg = (pred, ms, label) =>
   withTimeout(
     new Promise((resolve) => {
+      /** Takes the first matching message and stops listening. */
       const l = (m) => {
         if (pred(m)) {
           hubListeners.delete(l);
@@ -143,14 +157,21 @@ const nextHubMsg = (pred, ms, label) =>
     label,
   );
 hubListeners.add((m) => {
-  if (m.type === "tool.call") hub.stdin.write(enc({ type: "tool.result", callId: m.callId, result: { ok: true, content: [{ type: "text", text: `fake:${m.name}` }] } }));
+  if (m.type === "tool.call")
+    hub.stdin.write(enc({ type: "tool.result", callId: m.callId, result: { ok: true, content: [{ type: "text", text: `fake:${m.name}` }] } }));
 });
 
 try {
   const idle = await nextHubMsg((m) => m.type === "status", 10_000, "hub status idle");
   check(idle.copilot === "idle", "hub starts via launcher and reports status idle");
   const sock = path.join(appDir, "hub.sock");
-  await withTimeout((async () => { while (!fs.existsSync(sock)) await new Promise((r) => setTimeout(r, 50)); })(), 5000, "socket");
+  await withTimeout(
+    (async () => {
+      while (!fs.existsSync(sock)) await new Promise((r) => setTimeout(r, 50));
+    })(),
+    5000,
+    "socket",
+  );
   check((fs.statSync(sock).mode & 0o777) === 0o600, "hub socket has mode 0600");
 
   const c = mcpClient();
@@ -158,6 +179,21 @@ try {
   const r = await c.callTool("browser_tabs_list");
   check(!r.isError && r.content[0].text === "fake:browser_tabs_list", "terminal MCP call reaches the extension through the hub", JSON.stringify(r));
   c.close();
+
+  // Another browser's hub takes over hub.sock: the panel's copilot still reaches this hub through its private socket.
+  const own = path.join(appDir, `hub-${hub.pid}.sock`);
+  check(
+    fs.existsSync(own),
+    "hub listens on its private socket too",
+    fs.readdirSync(appDir).join(" ") + "\n" + fs.readFileSync(path.join(appDir, "hub.log"), "utf8"),
+  );
+  fs.renameSync(sock, `${sock}.away`);
+  const panel = mcpClient({ CIB_PANEL: "1", CIB_SOCKET: own });
+  await panel.init();
+  const pr = await panel.callTool("browser_tabs_list");
+  check(!pr.isError && pr.content[0].text === "fake:browser_tabs_list", "panel MCP call reaches its own hub without hub.sock", JSON.stringify(pr));
+  panel.close();
+  fs.renameSync(`${sock}.away`, sock);
 
   if (withPrompt) {
     // Real copilot: authenticate with the user's own Copilot home (read-only use, no install).

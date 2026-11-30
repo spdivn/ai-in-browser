@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
-import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
+import { DEV_EXTENSION_ID, HOST_NAME, MCP_SERVER_NAME, STORE_EXTENSION_ID } from "../../shared/constants";
 
 /** Joins PATH lists keeping first occurrences; empty entries are dropped. */
 export function mergePath(delimiter: string, lists: (string | undefined)[]): string {
@@ -9,17 +10,40 @@ export function mergePath(delimiter: string, lists: (string | undefined)[]): str
 
 /** The user's PATH without the `node_modules/.bin` and node-gyp entries that `npm run` prepends. */
 export function userPath(envPath: string | undefined, delimiter: string): string {
-  return mergePath(delimiter, (envPath ?? "").split(delimiter).filter((p) => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)));
+  return mergePath(
+    delimiter,
+    (envPath ?? "").split(delimiter).filter((p) => !/node_modules[\\/]\.bin|node-gyp-bin/.test(p)),
+  );
 }
 
-export function nativeManifest(launcherPath: string, extensionId: string) {
+/** The Native Messaging manifest that lets only our extension (its development and Store IDs) start the host. */
+export function nativeManifest(launcherPath: string, extensionIds: string[]) {
   return {
     name: HOST_NAME,
     description: "Copilot in Browser native host",
     path: launcherPath,
     type: "stdio",
-    allowed_origins: [`chrome-extension://${extensionId}/`],
+    allowed_origins: extensionIds.map((id) => `chrome-extension://${id}/`),
   };
+}
+
+/** IDs the host must accept: those given with `--extension-id` (repeatable) first, then the development and Store ones; undefined when an argument is not an ID. */
+export function extensionIds(argv: string[]): string[] | undefined {
+  const given: string[] = [];
+  for (let i = argv.indexOf("--extension-id"); i >= 0; i = argv.indexOf("--extension-id", i + 1)) {
+    if (!isValidExtensionId(argv[i + 1])) return undefined;
+    given.push(argv[i + 1]!);
+  }
+  return [...new Set([...given, DEV_EXTENSION_ID, STORE_EXTENSION_ID].filter(Boolean))];
+}
+
+/** Copies the built host scripts into `destDir` (with a package.json marking them as ES modules), so the install no longer depends on where they were run from. */
+export function copyHostFiles(srcDir: string, destDir: string): void {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const f of fs.readdirSync(srcDir)) {
+    if (f.endsWith(".js")) fs.copyFileSync(path.join(srcDir, f), path.join(destDir, f));
+  }
+  fs.writeFileSync(path.join(destDir, "package.json"), JSON.stringify({ type: "module" }) + "\n");
 }
 
 /** `dir` is where the manifest goes; it is used only if `requires` (the browser's profile root) exists. */
@@ -45,7 +69,9 @@ export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\
   (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
 );
 
+/** Quotes a string for a POSIX shell script. */
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+/** Escapes percent signs for a Windows batch file. */
 const batEscape = (s: string) => s.replace(/%/g, "%%");
 
 /** Launcher pins the absolute node path and prepends its dir to PATH (Chrome's PATH may lack nvm's node, needed by `#!/usr/bin/env node`). */
@@ -64,8 +90,10 @@ export function launcherScript(platform: NodeJS.Platform, nodePath: string, scri
   };
 }
 
+/** Whether a value is a plain JSON object. */
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Adds our server to Copilot's MCP configuration, keeping the others; refuses a file that is not valid JSON. */
 export function mergeMcpConfig(existing: string | undefined, entry: { command: string; args: string[] }, fileName = "mcp-config.json"): string {
   const text = existing?.trim();
   let cfg: unknown = {};
@@ -73,7 +101,7 @@ export function mergeMcpConfig(existing: string | undefined, entry: { command: s
     try {
       cfg = JSON.parse(text);
     } catch (e) {
-      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`);
+      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`, { cause: e });
     }
   }
   if (!isPlainObject(cfg)) throw new Error(`${fileName}: la radice deve essere un oggetto JSON.`);
@@ -90,7 +118,7 @@ export function removeMcpServer(existing: string | undefined, fileName = "mcp-co
   try {
     cfg = JSON.parse(existing);
   } catch (e) {
-    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`);
+    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`, { cause: e });
   }
   if (!isPlainObject(cfg) || !isPlainObject(cfg.mcpServers) || !(MCP_SERVER_NAME in cfg.mcpServers)) return undefined;
   delete cfg.mcpServers[MCP_SERVER_NAME];
@@ -99,10 +127,14 @@ export function removeMcpServer(existing: string | undefined, fileName = "mcp-co
 
 /** Picks the runnable copilot from `where copilot` output: first .exe, else .cmd/.bat (skips the extensionless npm shim). */
 export function pickWindowsExecutable(whereOutput: string): string | undefined {
-  const lines = whereOutput.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = whereOutput
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   return lines.find((l) => /\.exe$/i.test(l)) ?? lines.find((l) => /\.(cmd|bat)$/i.test(l));
 }
 
+/** Whether a string has the shape of a Chrome extension ID. */
 export function isValidExtensionId(id: string | undefined): id is string {
   return !!id && /^[a-p]{32}$/.test(id);
 }

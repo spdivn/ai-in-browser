@@ -2,35 +2,38 @@ import fs from "node:fs";
 import type net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { SOCKET_ENV } from "../../shared/constants";
 import type { ExtToHub } from "../../shared/protocol";
+import { APP_VERSION } from "../../shared/version";
 import { AcpSession } from "./acp-session";
 import { Hub } from "./hub-core";
 import { mergePath } from "./install-lib";
-import { startIpcServer } from "./ipc-server";
+import { appendLog } from "./log";
+import { removeStaleSockets, startIpcServer } from "./ipc-server";
 import { NativeDecoder } from "./native-codec";
 import { makeNativeSender } from "./native-send";
-import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
+import { appDir, configPath, hubSocketPath, logPath, socketPath, tokenPath } from "./paths";
 
+/** Appends a timestamped line to the hub log file. */
 function log(...parts: unknown[]): void {
-  try {
-    fs.appendFileSync(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
-  } catch {
-    /* logging must never crash the host */
-  }
+  appendLog(logPath(), `[${new Date().toISOString()}] ${parts.map(String).join(" ")}\n`);
 }
 
 const send = makeNativeSender((frame) => process.stdout.write(frame), log);
 
 let hub: Hub | undefined;
 let ipc: net.Server | undefined;
+let ownIpc: net.Server | undefined;
 let closing = false;
 
+/** Stops Copilot and the local socket, then exits the process; only the first call does anything. */
 function close(code = 0): void {
   if (closing) return;
   closing = true;
   try {
     hub?.shutdown();
     ipc?.close();
+    ownIpc?.close();
   } catch (e) {
     log("shutdown error", e);
   }
@@ -48,6 +51,7 @@ process.on("uncaughtException", (e) => {
 });
 process.on("unhandledRejection", (e) => log("fatal", e));
 
+/** Entry point of the native host: reads the config, starts the tool socket and relays messages between Chrome and Copilot. */
 async function main(): Promise<void> {
   fs.mkdirSync(appDir(), { recursive: true, mode: 0o700 });
   let copilotPath = "copilot";
@@ -73,9 +77,22 @@ async function main(): Promise<void> {
   hub = h;
 
   if (token) {
+    const serve = (p: string, exclusive = false) =>
+      startIpcServer({ path: p, token, exclusive, onToolCall: (n, a, c, panel) => h.callTool(n, a, c, panel), onClientGone: (c) => h.clientGone(c) });
+    // Shared socket: the terminal's copilot reaches the newest hub (the last browser started).
     try {
-      ipc = await startIpcServer({ path: socketPath(), token, onToolCall: (n, a) => h.callTool(n, a) });
+      ipc = await serve(socketPath());
       ipc.on("error", (e) => log("ipc error", e));
+    } catch (e) {
+      log("ipc error", e);
+    }
+    // Private socket: with several browsers open, this hub's panel keeps driving this browser.
+    removeStaleSockets(appDir());
+    try {
+      const own = hubSocketPath(process.pid);
+      ownIpc = await serve(own, true);
+      ownIpc.on("error", (e) => log("ipc error", e));
+      process.env[SOCKET_ENV] = own;
     } catch (e) {
       log("ipc error", e);
     }
@@ -95,8 +112,8 @@ async function main(): Promise<void> {
   });
   process.stdin.on("end", () => close(0));
 
-  send({ type: "status", copilot: "idle" });
-  log("hub started");
+  h.hello(APP_VERSION);
+  log(`hub started pid=${process.pid}`);
 }
 
 main().catch((e) => {

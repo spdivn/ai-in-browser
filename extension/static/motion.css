@@ -1,0 +1,229 @@
+/* Hover, press and entrance motion for the panel and the settings page. Movement only without reduced motion. */
+
+body :is(button, summary, select, input, textarea, .toggle, .swatches span, .allowlist li, .chat-list li, .steps li, .mentions li, .settings-card, .msg.agent) {
+  transition:
+    background-color 0.18s ease-out,
+    border-color 0.18s ease-out,
+    color 0.18s ease-out,
+    box-shadow 0.18s ease-out,
+    filter 0.18s ease-out,
+    opacity 0.18s ease-out,
+    outline-color 0.18s ease-out,
+    translate 0.18s ease-out,
+    scale 0.18s ease-out,
+    transform 0.18s ease-out;
+}
+svg {
+  transition:
+    rotate 0.35s ease-out,
+    translate 0.2s ease-out,
+    scale 0.2s ease-out;
+}
+
+/* Hover colors */
+:is(
+    .toggle,
+    .model-select,
+    .wide-button,
+    .allow-form button,
+    .card button,
+    .msg-actions button,
+    .log-head button,
+    .log-tools button,
+    .history-tools button
+  ):hover:not(:disabled) {
+  border-color: var(--brand-3);
+  color: var(--fg);
+}
+:is(.field input, .field textarea, .field select, .allow-form input, #chat-search):hover:not(:focus) {
+  border-color: color-mix(in srgb, var(--brand-3) 60%, var(--border));
+}
+.segmented label:hover input:not(:checked) + span {
+  background: color-mix(in srgb, var(--brand-3) 14%, transparent);
+  color: var(--fg);
+}
+:is(.allowlist li, .chat-list li, .mentions li, .steps li):hover {
+  background: color-mix(in srgb, var(--brand-3) 16%, var(--surface-2));
+}
+.steps li {
+  border-radius: 6px;
+  padding-inline: 4px;
+}
+.allowlist button:hover {
+  text-decoration: underline;
+}
+.msg.agent:hover,
+.settings-card:hover {
+  border-color: color-mix(in srgb, var(--brand-3) 45%, var(--border));
+}
+.round-btn:hover:not(:disabled) {
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--brand-1) 45%, transparent);
+}
+
+/* Tool output opens and closes smoothly */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+      block-size 0.25s ease-out,
+      content-visibility 0.25s allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+
+  :is(
+      .chip,
+      .toggle,
+      .wide-button,
+      .allow-form button,
+      .card button,
+      .banner button,
+      .msg-actions button,
+      .copy,
+      .history-tools button,
+      .log-head button,
+      .log-tools button,
+      .icon-btn,
+      .round-btn,
+      .settings-page .tabs button
+    ):active:not(:disabled) {
+    scale: 0.94;
+  }
+  :is(
+      .wide-button,
+      .allow-form button,
+      .card button,
+      .banner button,
+      .msg-actions button,
+      .history-tools button,
+      .log-head button,
+      .log-tools button,
+      .toggle,
+      .mentions li,
+      .thumbs li
+    ):hover:not(:disabled) {
+    translate: 0 -1px;
+  }
+  :is(.allowlist li, .chat-list li, .slash-list li, .steps li):hover {
+    translate: 2px 0;
+  }
+  .slash-list li {
+    transition:
+      background-color 0.12s,
+      translate 0.15s ease-out;
+  }
+
+  /* Each icon moves in its own way */
+  .icon-btn:hover {
+    scale: 1.08;
+  }
+  .icon-btn[popovertarget="settings"]:hover svg {
+    rotate: 70deg;
+  }
+  .icon-btn[popovertarget="history"]:hover svg {
+    rotate: -35deg;
+  }
+  #new-session:hover svg {
+    rotate: 90deg;
+  }
+  #send:hover:not(:disabled) svg {
+    translate: 0 -2px;
+  }
+  :is(#add-image, #pick, .toggle):hover svg {
+    scale: 1.2;
+  }
+  .brand:hover .logo,
+  .welcome .logo:hover {
+    animation: wiggle 0.5s ease-in-out;
+  }
+  /* A slight overshoot, like a spring */
+  .swatches label:hover span {
+    scale: 1.2;
+  }
+  .swatches span {
+    transition-timing-function: linear(0, 0.45 15%, 1.08 35%, 0.97 55%, 1.01 75%, 1);
+    transition-duration: 0.35s;
+  }
+  .swatches input:checked + span {
+    animation: pop 0.3s ease-out;
+  }
+
+  /* Rows and sections come in */
+  .allowlist li,
+  .steps[open] li {
+    animation: rise 0.2s ease-out backwards;
+  }
+  .settings-card:not([hidden]) {
+    animation: rise 0.25s ease-out;
+  }
+}
+
+/* The selection slides between the choices of a segmented control */
+@supports (anchor-name: --a) {
+  .segmented,
+  .settings-page .tabs {
+    anchor-scope: --selected;
+  }
+  .segmented {
+    position: relative;
+  }
+  .segmented label:has(input:checked),
+  .settings-page .tabs button[aria-selected="true"] {
+    anchor-name: --selected;
+  }
+  .segmented label,
+  .settings-page .tabs button {
+    position: relative;
+    z-index: 1;
+  }
+  .segmented::after,
+  .settings-page .tabs::after {
+    content: "";
+    position: absolute;
+    position-anchor: --selected;
+    top: anchor(top);
+    right: anchor(right);
+    bottom: anchor(bottom);
+    left: anchor(left);
+    border: 1px solid color-mix(in srgb, var(--brand-3) 35%, transparent);
+    border-radius: 9px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .segmented input:checked + span,
+  .settings-page .tabs button[aria-selected="true"] {
+    background: transparent;
+    box-shadow: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .segmented::after,
+    .settings-page .tabs::after {
+      transition:
+        top 0.25s ease-out,
+        right 0.25s ease-out,
+        bottom 0.25s ease-out,
+        left 0.25s ease-out;
+    }
+  }
+  [data-contrast="high"] :is(.segmented, .settings-page .tabs)::after {
+    content: none;
+  }
+  [data-contrast="high"] .segmented input:checked + span,
+  [data-contrast="high"] .settings-page .tabs button[aria-selected="true"] {
+    background: var(--brand-1);
+  }
+}
+
+@keyframes wiggle {
+  25% {
+    rotate: -9deg;
+  }
+  60% {
+    rotate: 7deg;
+  }
+}

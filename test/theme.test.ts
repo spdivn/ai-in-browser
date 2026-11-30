@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { DEFAULT_THEME, PRESETS, applyTheme, iconColors, themeColors } from "../extension/src/sidepanel/theme";
+import { DEFAULT_THEME, PRESETS, applyTheme, contrast, iconColors, readableColors, themeColors } from "../extension/src/sidepanel/theme";
 
 describe("theme", () => {
   it("applies a preset palette and the color scheme", () => {
@@ -13,7 +13,11 @@ describe("theme", () => {
   });
 
   it("uses custom colors, dark text on light ones, and falls back on unknown presets", () => {
-    expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "#ffee99", to: "#ffffff" } })).toEqual({ from: "#ffee99", to: "#ffffff", fg: "#1f2328" });
+    expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "#ffee99", to: "#ffffff" } })).toEqual({
+      from: "#ffee99",
+      to: "#ffffff",
+      fg: "#1f2328",
+    });
     expect(themeColors({ ...DEFAULT_THEME, preset: "nope" })).toEqual({ from: PRESETS.viola!.from, to: PRESETS.viola!.to, fg: "#fff" });
     expect(themeColors({ ...DEFAULT_THEME, preset: "custom", custom: { from: "red", to: "x" } }).from).toBe(PRESETS.viola!.from);
   });
@@ -33,5 +37,24 @@ describe("theme", () => {
   it("gives the toolbar icon the theme gradient, or black and yellow in high contrast", () => {
     expect(iconColors({ ...DEFAULT_THEME, preset: "oceano" })).toEqual({ from: PRESETS.oceano!.from, to: PRESETS.oceano!.to, fg: "#fff" });
     expect(iconColors({ ...DEFAULT_THEME, contrast: true })).toEqual({ from: "#000", to: "#000", fg: "#ffe600" });
+  });
+
+  it("keeps text, links and focus readable with every preset and with hard custom colors", () => {
+    const themes = [
+      ...Object.keys(PRESETS).map((preset) => ({ ...DEFAULT_THEME, preset })),
+      { ...DEFAULT_THEME, preset: "custom", custom: { from: "#ffee99", to: "#ffffff" } },
+      { ...DEFAULT_THEME, preset: "custom", custom: { from: "#777777", to: "#888888" } },
+    ];
+    for (const theme of themes) {
+      const c = readableColors(theme);
+      const fg = c.fg === "#fff" ? "#ffffff" : c.fg;
+      for (const [color, on] of [
+        [c.userFrom, fg],
+        [c.userTo, fg],
+        [c.inkLight, "#eeecf4"],
+        [c.inkDark, "#2a2830"],
+      ] as const)
+        expect(contrast(color, on), `${theme.preset} ${color} on ${on}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
