@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import type { IpcClientMsg, IpcServerMsg, ToolResult } from "../../shared/protocol";
 import { LineDecoder, encodeLine } from "./ndjson";
 
@@ -8,6 +9,8 @@ import { LineDecoder, encodeLine } from "./ndjson";
 export type ToolHandler = (name: string, args: Record<string, unknown>, client: number, panel: boolean) => Promise<ToolResult>;
 
 const AUTH_TIMEOUT_MS = 5000;
+// Shared by every server of the process: a hub listens on two sockets, and client numbers must not collide.
+let clients = 0;
 const MAX_PREAUTH_BYTES = 64 * 1024;
 
 /** Compares the client's token with ours in constant time. */
@@ -28,6 +31,30 @@ function lstatOrUndefined(p: string): fs.Stats | undefined {
   }
 }
 
+/** Removes `hub-<pid>.sock` files left in `dir` by hubs that are no longer running (a killed hub cannot clean up). */
+export function removeStaleSockets(dir: string, isAlive: (pid: number) => boolean = pidAlive): void {
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = Number(/^hub-(\d+)\.sock$/.exec(name)?.[1]);
+    if (pid && !isAlive(pid)) fs.rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+/** Whether a process with this pid exists (EPERM: it exists but belongs to someone else). */
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /** Serves tool calls on a local socket (a named pipe on Windows) to clients that present the token. */
 export async function startIpcServer(opts: {
   path: string;
@@ -35,8 +62,9 @@ export async function startIpcServer(opts: {
   onToolCall: ToolHandler;
   /** A connection that had called tools closed: its copilot ended. */
   onClientGone?: (client: number) => void;
+  /** The path belongs to this process alone: bind it directly, without the takeover rename (and its longer temp name). */
+  exclusive?: boolean;
 }): Promise<net.Server> {
-  let clients = 0;
   const isPipe = process.platform === "win32";
   if (!isPipe) {
     const existing = lstatOrUndefined(opts.path);
@@ -114,6 +142,12 @@ export async function startIpcServer(opts: {
 
   if (isPipe) {
     await listen(server, opts.path);
+    return server;
+  }
+  if (opts.exclusive) {
+    fs.rmSync(opts.path, { force: true });
+    await listen(server, opts.path);
+    fs.chmodSync(opts.path, 0o600);
     return server;
   }
 

@@ -11,6 +11,7 @@
     "doctor": "node scripts/build.mjs && node dist/host/doctor.js",
     "suite": "node scripts/build.mjs && node dist/host/run-suite.js",
     "smoke": "node scripts/build.mjs && node scripts/smoke.mjs",
+    "package": "node scripts/build.mjs && node scripts/package.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

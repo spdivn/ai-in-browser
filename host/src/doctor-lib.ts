@@ -22,13 +22,13 @@ export interface DoctorEnv {
   /** Folder of this build's host scripts (dist/host). */
   distDir: string;
   nodeVersion: string;
-  /** Undefined when it cannot be derived: the allowed_origins check is then skipped. */
-  extensionId?: string;
+  /** IDs that allowed_origins must contain. */
+  extensionIds: string[];
   exec(cmd: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; out: string }>;
   probeHub(socket: string, token: string): Promise<HubProbe>;
 }
 
-const REINSTALL = "esegui di nuovo l'installer (npm run setup, oppure node host/install.js della release)";
+const REINSTALL = "esegui di nuovo l'installer (npx copilot-in-browser-host, npm run setup, oppure node host/install.js della release)";
 
 /** Parses a JSON file; throws when missing or malformed. */
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, "utf8"));
@@ -49,7 +49,7 @@ export function parseLauncher(platform: NodeJS.Platform, content: string): { nod
 }
 
 /** Problems with a native messaging manifest, empty when it is valid. */
-function manifestProblems(file: string, launcherPath: string, extensionId: string | undefined): string[] {
+function manifestProblems(file: string, launcherPath: string, extensionIds: string[]): string[] {
   if (!fs.existsSync(file)) return ["manifest assente"];
   let m: unknown;
   try {
@@ -61,7 +61,7 @@ function manifestProblems(file: string, launcherPath: string, extensionId: strin
   const problems: string[] = [];
   if (m.path !== launcherPath) problems.push(`path punta a ${String(m.path)}`);
   const origins = Array.isArray(m.allowed_origins) ? m.allowed_origins : [];
-  if (extensionId && !origins.includes(`chrome-extension://${extensionId}/`)) problems.push(`allowed_origins non contiene l'ID ${extensionId}`);
+  for (const id of extensionIds) if (!origins.includes(`chrome-extension://${id}/`)) problems.push(`allowed_origins non contiene l'ID ${id}`);
   return problems;
 }
 
@@ -73,7 +73,7 @@ async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<C
     for (const key of WINDOWS_REGISTRY_KEYS) {
       const r = await env.exec("reg", ["query", key, "/ve"], 10_000);
       const file = r.ok ? /REG_SZ\s+(.+)$/m.exec(r.out)?.[1]?.trim() : undefined;
-      const problems = file ? manifestProblems(file, launcherPath, env.extensionId) : ["chiave di registro assente"];
+      const problems = file ? manifestProblems(file, launcherPath, env.extensionIds) : ["chiave di registro assente"];
       if (problems.length === 0) valid++;
       checks.push(problems.length ? { level: "warn", text: `${key}: ${problems.join(", ")}` } : { level: "ok", text: `Host nativo registrato: ${key}` });
     }
@@ -81,7 +81,7 @@ async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<C
     for (const { dir, requires } of manifestDirs(env.platform, env.home)) {
       if (!fs.existsSync(requires)) continue;
       const file = path.join(dir, `${HOST_NAME}.json`);
-      const problems = manifestProblems(file, launcherPath, env.extensionId);
+      const problems = manifestProblems(file, launcherPath, env.extensionIds);
       if (problems.length === 0) valid++;
       checks.push(problems.length ? { level: "warn", text: `${file}: ${problems.join(", ")}` } : { level: "ok", text: `Host nativo registrato: ${file}` });
     }
@@ -99,7 +99,7 @@ function launcherChecks(env: DoctorEnv, launcherPath: string): Check[] {
   const checks: Check[] = [];
   if (!fs.existsSync(parsed.node)) checks.push({ level: "fail", text: `Il launcher usa ${parsed.node}, che non esiste più: ${REINSTALL}.` });
   if (!fs.existsSync(parsed.script)) checks.push({ level: "fail", text: `Il launcher avvia ${parsed.script}, che non esiste: ${REINSTALL}.` });
-  else if (path.resolve(parsed.script) !== path.resolve(env.distDir, "hub.js"))
+  else if (![env.distDir, path.join(appDir(env.home), "host")].some((d) => path.resolve(parsed.script) === path.resolve(d, "hub.js")))
     checks.push({ level: "warn", text: `L'host è registrato da un'altra cartella (${path.dirname(parsed.script)}): se vuoi usare questa, ${REINSTALL}.` });
   if (checks.length === 0) checks.push({ level: "ok", text: `Launcher: ${launcherPath}` });
   return checks;

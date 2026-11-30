@@ -5,8 +5,8 @@ import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ToolResult } from "../shared/protocol";
 import { HubClient, NOT_CONNECTED } from "../host/src/ipc-client";
-import { startIpcServer, type ToolHandler } from "../host/src/ipc-server";
-import { socketPath } from "../host/src/paths";
+import { removeStaleSockets, startIpcServer, type ToolHandler } from "../host/src/ipc-server";
+import { hubSocketPath, socketPath } from "../host/src/paths";
 
 type Tracked = { server: net.Server; conns: Set<net.Socket>; total: () => number };
 
@@ -86,6 +86,20 @@ describe("socketPath", () => {
   it("uses a named pipe on Windows and a file elsewhere", () => {
     expect(socketPath("win32", "C:\\Users\\a", "a")).toBe("\\\\.\\pipe\\copilot-in-browser-a");
     expect(socketPath("linux", "/home/a", "a")).toBe("/home/a/.copilot-in-browser/hub.sock");
+  });
+
+  it("gives each hub its own socket, so two browsers do not share one", () => {
+    expect(hubSocketPath(42, "win32", "C:\\Users\\a", "a")).toBe("\\\\.\\pipe\\copilot-in-browser-a-42");
+    expect(hubSocketPath(42, "linux", "/home/a", "a")).toBe("/home/a/.copilot-in-browser/hub-42.sock");
+  });
+});
+
+describe("removeStaleSockets", () => {
+  it("removes only the private sockets of hubs that are gone", () => {
+    const dir = path.dirname(tmpSock());
+    for (const f of ["hub-1.sock", "hub-2.sock", "hub.sock", "hub-x.sock", "token"]) fs.writeFileSync(path.join(dir, f), "");
+    removeStaleSockets(dir, (pid) => pid === 2);
+    expect(fs.readdirSync(dir).sort()).toEqual(["hub-2.sock", "hub-x.sock", "hub.sock", "token"]);
   });
 });
 

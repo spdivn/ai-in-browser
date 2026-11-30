@@ -20,6 +20,18 @@ The hub is started by Chrome through Native Messaging when the extension loads a
 
 ## Installation
 
+### From the Chrome Web Store
+
+A Store extension cannot install programs, so the native host is installed separately, once per computer (Node ≥ 20 and Copilot CLI required):
+```bash
+npx copilot-in-browser-host            # install or update
+npx copilot-in-browser-host doctor     # check
+npx copilot-in-browser-host uninstall  # remove
+```
+The npx package is copied into `~/.copilot-in-browser/host`, so clearing the npm cache does not break it. The host accepts both the development ID and the Store ID (`STORE_EXTENSION_ID` in `shared/constants.ts`, to be filled in once the Store assigns it); other IDs can be added with `--extension-id <ID>` (repeatable). Without the host, the panel shows these instructions with a **Riprova ora** button.
+
+Without npm, the release also contains `copilot-in-browser-vX.Y.Z-host.zip`: unzip it in a permanent folder and run `node host/install.js`.
+
 ### From a release
 
 1. Download `copilot-in-browser-vX.Y.Z.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page and unzip it in a permanent folder (the installer records absolute paths).
@@ -41,7 +53,7 @@ To update, unzip the new release, re-run its `host/install.js` and load its `ext
 2. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`), enable **Developer mode**, click **Load unpacked** and select the `dist/extension` folder.
 3. Click the extension icon: the side panel opens and the status turns to **Pronto** (Ready). If the browser was already open with the extension loaded, reload it.
 
-You don't need to copy the ID: `manifest.json` contains a public key (`"key"`) that pins the ID to `cdlghmlokolpmlichmfgbddfbbhjomkf` on any machine and folder, and the installer derives it from there. Only if you remove the key from the manifest do you need to pass the ID by hand: `npm run setup -- --extension-id <ID>` (`install-host` remains as an alias).
+You don't need to copy the ID: `manifest.json` contains a public key (`"key"`) that pins the ID to `cdlghmlokolpmlichmfgbddfbbhjomkf` on any machine and folder, and the installer always allows it (plus the Store ID, when set). For another ID (e.g. the key was removed), add it with `npm run setup -- --extension-id <ID>`; the option can be repeated (`install-host` remains as an alias).
 
 Re-run `npm run setup` if you change Node version or move the project folder (paths in `dist/host` are absolute).
 
@@ -52,8 +64,9 @@ Re-run `npm run setup` if you change Node version or move the project folder (pa
 | `~/.copilot-in-browser/` (mode `0700`) | app folder |
 | `~/.copilot-in-browser/token` (`0600`) | random token for hub ↔ browser-mcp IPC (created only if missing) |
 | `~/.copilot-in-browser/config.json` | `{ "copilotPath": "…", "path": "…" }`: path of `copilot` and the `PATH` of the terminal you ran setup from (needed by Copilot hooks and MCP servers, e.g. commands in `~/.local/bin`). **If you change your `PATH`, re-run setup.** |
-| `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher that pins the current `node` and runs `dist/host/hub.js` |
-| Native Messaging manifest `com.github.copilot_in_browser.json` | see below; `allowed_origins` contains only `chrome-extension://<ID>/` |
+| `~/.copilot-in-browser/hub.sh` (Windows: `hub.bat`) | launcher that pins the current `node` and runs `dist/host/hub.js` (with npx: `~/.copilot-in-browser/host/hub.js`) |
+| `~/.copilot-in-browser/host/` | only with npx (`--copy`): copy of the host scripts |
+| Native Messaging manifest `com.github.copilot_in_browser.json` | see below; `allowed_origins` contains only the extension's IDs (development, Store, `--extension-id`) |
 | `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`) | adds/updates the `copilot-in-browser` server (`node dist/host/browser-mcp.js`, `tools: ["*"]`) keeping the other servers; if the file is not valid JSON the installer stops without touching anything |
 
 Native Messaging manifests are written **only for browsers whose profile folder exists**:
@@ -64,7 +77,13 @@ Native Messaging manifests are written **only for browsers whose profile folder 
 
 If no browser is found the installer exits with an error listing the folders it checked. **Flatpak** browsers (`~/.var/app/…`) are not supported.
 
-At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0600`; on Windows the named pipe `\\.\pipe\copilot-in-browser-<user>`) and the log `~/.copilot-in-browser/hub.log`.
+At runtime the hub also creates `~/.copilot-in-browser/hub.sock` (Unix socket `0600`; on Windows the named pipe `\\.\pipe\copilot-in-browser-<user>`), its private socket `hub-<pid>.sock` (pipe `…-<user>-<pid>`) and the log `~/.copilot-in-browser/hub.log`.
+
+### Several browsers at once
+
+One installation serves every Chromium browser and profile it registered (Chrome, Chromium, Edge, Brave): load the extension in each one. Each browser starts its own hub and Copilot session.
+- **Side panel**: always drives the browser it is open in (its copilot talks to its hub's private socket).
+- **Terminal `copilot`**: drives the browser whose hub started last (it takes over `hub.sock`). To switch, reload the extension in the browser you want (or restart it), then start a new `copilot` session.
 
 ## Usage
 
@@ -276,11 +295,13 @@ git push --follow-tags
 ```
 The tag starts `.github/workflows/release.yml`: it checks that the tag matches both versions, runs typecheck, lint, format check, unit, smoke and e2e tests, then publishes a GitHub release with `copilot-in-browser-vX.Y.Z.zip` (`host/` + `extension/`) and `copilot-in-browser-vX.Y.Z-extension.zip`. Versions must be numeric (`x.y.z`): Chrome refuses others.
 
+`npm run package` builds every artifact in `release/` (needs `zip`): the two zips above, `…-host.zip` (host only), `…-store.zip` (the extension without `"key"`, to upload to the Chrome Web Store) and `copilot-in-browser-host-X.Y.Z.tgz`; publish the npm package with `npm publish release/npm`. After the first Store upload, put the assigned ID in `STORE_EXTENSION_ID` (`shared/constants.ts`), so the host accepts it. The Store review will ask why `nativeMessaging`, `debugger` and `<all_urls>` are needed.
+
 ## Troubleshooting
 
-Start with `npm run doctor` (from a release: `node host/doctor.js`). It checks Node, `config.json` and `copilot --version`, the token, the launcher, the Native Messaging manifests of each installed browser (path and extension ID), the `mcp-config.json` entry and whether the hub answers on its socket, and shows the last errors in `hub.log`. Each line is ✔, ⚠ or ✖ with the fix; the exit code is 1 if any check fails. `hub.log` is rotated at 1 MiB (the previous one is kept as `hub.log.1`).
+Start with `npm run doctor` (from a release: `node host/doctor.js`; with npx: `npx copilot-in-browser-host doctor`). It checks Node, `config.json` and `copilot --version`, the token, the launcher, the Native Messaging manifests of each installed browser (path and extension ID), the `mcp-config.json` entry and whether the hub answers on its socket, and shows the last errors in `hub.log`. Each line is ✔, ⚠ or ✖ with the fix; the exit code is 1 if any check fails. `hub.log` is rotated at 1 MiB (the previous one is kept as `hub.log.1`).
 
-- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer not run, wrong ID or browser not detected (check the installer output: it lists the folders where it wrote the manifest). Re-run `npm run setup` and reload the extension.
+- **"Host nativo non disponibile (Specified native messaging host not found)"**: installer not run, wrong ID or browser not detected (check the installer output: it lists the folders where it wrote the manifest). Re-run the installer (`npx copilot-in-browser-host` or `npm run setup`) and reload the extension.
 - **"Native host has exited" / the hub dies immediately**: usually the `node` pinned in the launcher no longer exists (nvm version removed) or `dist/` was deleted/moved. Re-run the installer. Details in `~/.copilot-in-browser/hub.log`.
 - **"Copilot CLI non trovato"** (not found): `copilot` was moved or reinstalled elsewhere; re-run the installer (it saves the path in `config.json`).
 - **"Copilot non autenticato"** (not authenticated): run `copilot login` in the terminal, then **Nuova sessione**.

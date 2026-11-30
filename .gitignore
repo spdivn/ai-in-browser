@@ -3,3 +3,4 @@ dist/
 .smoke/
 test-results/
 playwright-report/
+release/

@@ -1,4 +1,5 @@
 dist/
+release/
 .smoke/
 node_modules/
 package-lock.json

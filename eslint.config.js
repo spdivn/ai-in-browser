@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/", ".smoke/", "node_modules/", "test/fixtures/", "test-results/", "playwright-report/"] },
+  { ignores: ["dist/", "release/", ".smoke/", "node_modules/", "test/fixtures/", "test-results/", "playwright-report/"] },
   {
     files: ["**/*.ts"],
     extends: [js.configs.recommended, ...tseslint.configs.recommendedTypeChecked],

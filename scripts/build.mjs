@@ -14,6 +14,7 @@ await build({
     uninstall: "host/src/uninstall.ts",
     doctor: "host/src/doctor.ts",
     "run-suite": "host/src/run-suite.ts",
+    cli: "host/src/cli.ts",
   },
   bundle: true,
   platform: "node",

@@ -73,8 +73,8 @@ try {
 }
 
 // Minimal MCP stdio client for browser-mcp.
-function mcpClient() {
-  const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env, stdio: ["pipe", "pipe", "inherit"] });
+function mcpClient(extraEnv = {}) {
+  const p = spawn(process.execPath, [path.join(root, "dist", "host", "browser-mcp.js")], { env: { ...env, ...extraEnv }, stdio: ["pipe", "pipe", "inherit"] });
   const waiters = new Map();
   let buf = "";
   let nextId = 1;
@@ -179,6 +179,21 @@ try {
   const r = await c.callTool("browser_tabs_list");
   check(!r.isError && r.content[0].text === "fake:browser_tabs_list", "terminal MCP call reaches the extension through the hub", JSON.stringify(r));
   c.close();
+
+  // Another browser's hub takes over hub.sock: the panel's copilot still reaches this hub through its private socket.
+  const own = path.join(appDir, `hub-${hub.pid}.sock`);
+  check(
+    fs.existsSync(own),
+    "hub listens on its private socket too",
+    fs.readdirSync(appDir).join(" ") + "\n" + fs.readFileSync(path.join(appDir, "hub.log"), "utf8"),
+  );
+  fs.renameSync(sock, `${sock}.away`);
+  const panel = mcpClient({ CIB_PANEL: "1", CIB_SOCKET: own });
+  await panel.init();
+  const pr = await panel.callTool("browser_tabs_list");
+  check(!pr.isError && pr.content[0].text === "fake:browser_tabs_list", "panel MCP call reaches its own hub without hub.sock", JSON.stringify(pr));
+  panel.close();
+  fs.renameSync(`${sock}.away`, sock);
 
   if (withPrompt) {
     // Real copilot: authenticate with the user's own Copilot home (read-only use, no install).

@@ -17,6 +17,7 @@ npm run test:e2e                                # build + Playwright e2e with a 
 npm run build                                   # esbuild bundles into dist/host and dist/extension
 npm run smoke                                   # build + host integration test in a throwaway HOME (.smoke/)
 npm run doctor                                  # build + check the host installed in the real profile (read-only)
+npm run package                                 # build + release/ artifacts: zips, Store zip (no "key"), npm package of the host
 npm run setup                                   # build + register the native host and MCP server in the real profile
 npm run uninstall-host                          # undo setup
 npm run suite -- export.json [name…]            # QA suites headless (real Copilot and browser)
@@ -77,4 +78,5 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
 - Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).
 - User-facing text is Italian by default with English translations; tool errors returned to the model are hardcoded in Italian.
-- The extension ID is pinned by `key` in `extension/static/manifest.json`; the installer derives `allowed_origins` from it.
+- The extension ID is pinned by `key` in `extension/static/manifest.json` (`DEV_EXTENSION_ID`); the Store build has no key and its ID goes in `STORE_EXTENSION_ID` (`shared/constants.ts`). `allowed_origins` lists both plus any `--extension-id`.
+- Each hub listens on the shared `hub.sock` (terminal copilot, newest hub wins) and on its own `hub-<pid>.sock`, passed to its panel's copilot through `SOCKET_ENV`, so with several browsers each panel drives its own.

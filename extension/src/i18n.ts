@@ -129,10 +129,10 @@ const IT = {
   "page.title": "Titolo",
   notSent: "Messaggio non inviato ({error}): riprova dopo la riconnessione.",
   hostMismatch:
-    "L'host installato è della versione {host}, l'estensione della {ext}: riesegui l'installer (npm run setup, oppure node host/install.js della release) e ricarica l'estensione.",
+    "L'host installato è della versione {host}, l'estensione della {ext}: riesegui l'installer (npx copilot-in-browser-host, npm run setup, oppure node host/install.js della release) e ricarica l'estensione.",
   "hostMismatch.old": "precedente",
   hostBanner:
-    "Host nativo non disponibile ({message}).\n\nSe non è installato, dal terminale nella cartella del progetto:\n  npm run setup\n(da una release: node host/install.js), poi ricarica l'estensione.\nPer un controllo completo: npm run doctor (da una release: node host/doctor.js).",
+    "Host nativo non disponibile ({message}).\n\nL'estensione ha bisogno di un programma sul computer (Node 20+ e Copilot CLI). Per installarlo, da un terminale:\n  npx copilot-in-browser-host\n(dal progetto: npm run setup; da una release: node host/install.js), poi premi Riprova ora.\nPer un controllo completo: npx copilot-in-browser-host doctor.",
   retryNow: "Riprova ora",
   "status.hostRetry": "Host non connesso, nuovo tentativo automatico…",
   allow: "Consenti",
@@ -487,10 +487,10 @@ const EN: Record<Key, string> = {
   "page.title": "Title",
   notSent: "Message not sent ({error}): try again once reconnected.",
   hostMismatch:
-    "The installed host is version {host}, the extension is {ext}: re-run the installer (npm run setup, or node host/install.js from the release) and reload the extension.",
+    "The installed host is version {host}, the extension is {ext}: re-run the installer (npx copilot-in-browser-host, npm run setup, or node host/install.js from the release) and reload the extension.",
   "hostMismatch.old": "an older one",
   hostBanner:
-    "Native host not available ({message}).\n\nIf it is not installed, from a terminal in the project folder:\n  npm run setup\n(from a release: node host/install.js), then reload the extension.\nFor a full check: npm run doctor (from a release: node host/doctor.js).",
+    "Native host not available ({message}).\n\nThe extension needs a program on this computer (Node 20+ and Copilot CLI). To install it, from a terminal:\n  npx copilot-in-browser-host\n(from the project: npm run setup; from a release: node host/install.js), then press Retry now.\nFor a full check: npx copilot-in-browser-host doctor.",
   retryNow: "Retry now",
   "status.hostRetry": "Host not connected, retrying automatically…",
   allow: "Allow",

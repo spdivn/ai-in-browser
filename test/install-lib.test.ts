@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEV_EXTENSION_ID } from "../shared/constants";
 import {
   WINDOWS_REGISTRY_KEYS,
+  copyHostFiles,
   extensionIdFromKey,
+  extensionIds,
   isValidExtensionId,
   launcherScript,
   manifestDirs,
@@ -34,18 +38,40 @@ describe("install-lib", () => {
 
   it("derives the fixed extension ID from the manifest key", () => {
     const { key } = JSON.parse(fs.readFileSync("extension/static/manifest.json", "utf8"));
-    expect(extensionIdFromKey(key)).toBe("cdlghmlokolpmlichmfgbddfbbhjomkf");
+    expect(extensionIdFromKey(key)).toBe(DEV_EXTENSION_ID);
     expect(isValidExtensionId(extensionIdFromKey(key))).toBe(true);
   });
 
   it("builds the native messaging manifest", () => {
-    expect(nativeManifest("/x/hub.sh", "abcdefghijklmnopabcdefghijklmnop")).toEqual({
+    expect(nativeManifest("/x/hub.sh", ["abcdefghijklmnopabcdefghijklmnop", DEV_EXTENSION_ID])).toEqual({
       name: "com.github.copilot_in_browser",
       description: "Copilot in Browser native host",
       path: "/x/hub.sh",
       type: "stdio",
-      allowed_origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/"],
+      allowed_origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/", `chrome-extension://${DEV_EXTENSION_ID}/`],
     });
+  });
+
+  it("accepts the given IDs first, then the known ones, and refuses a malformed one", () => {
+    const a = "abcdefghijklmnopabcdefghijklmnop";
+    const b = "pppppppppppppppppppppppppppppppp";
+    expect(extensionIds([])).toEqual([DEV_EXTENSION_ID]);
+    expect(extensionIds(["--extension-id", a, "--copy", "--extension-id", b, "--extension-id", a])).toEqual([a, b, DEV_EXTENSION_ID]);
+    expect(extensionIds(["--extension-id", "nope"])).toBeUndefined();
+    expect(extensionIds(["--extension-id"])).toBeUndefined();
+  });
+
+  it("copies the host scripts with a package.json that marks them as ES modules", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "copy-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "src"));
+      for (const f of ["hub.js", "browser-mcp.js", "notes.txt"]) fs.writeFileSync(path.join(tmp, "src", f), f);
+      copyHostFiles(path.join(tmp, "src"), path.join(tmp, "dest", "host"));
+      expect(fs.readdirSync(path.join(tmp, "dest", "host")).sort()).toEqual(["browser-mcp.js", "hub.js", "package.json"]);
+      expect(JSON.parse(fs.readFileSync(path.join(tmp, "dest", "host", "package.json"), "utf8"))).toEqual({ type: "module" });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("lists per-browser manifest dirs on linux (incl. snap) and mac, none on windows", () => {

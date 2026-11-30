@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
-import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
+import { DEV_EXTENSION_ID, HOST_NAME, MCP_SERVER_NAME, STORE_EXTENSION_ID } from "../../shared/constants";
 
 /** Joins PATH lists keeping first occurrences; empty entries are dropped. */
 export function mergePath(delimiter: string, lists: (string | undefined)[]): string {
@@ -15,15 +16,34 @@ export function userPath(envPath: string | undefined, delimiter: string): string
   );
 }
 
-/** The Native Messaging manifest that lets only our extension start the host. */
-export function nativeManifest(launcherPath: string, extensionId: string) {
+/** The Native Messaging manifest that lets only our extension (its development and Store IDs) start the host. */
+export function nativeManifest(launcherPath: string, extensionIds: string[]) {
   return {
     name: HOST_NAME,
     description: "Copilot in Browser native host",
     path: launcherPath,
     type: "stdio",
-    allowed_origins: [`chrome-extension://${extensionId}/`],
+    allowed_origins: extensionIds.map((id) => `chrome-extension://${id}/`),
   };
+}
+
+/** IDs the host must accept: those given with `--extension-id` (repeatable) first, then the development and Store ones; undefined when an argument is not an ID. */
+export function extensionIds(argv: string[]): string[] | undefined {
+  const given: string[] = [];
+  for (let i = argv.indexOf("--extension-id"); i >= 0; i = argv.indexOf("--extension-id", i + 1)) {
+    if (!isValidExtensionId(argv[i + 1])) return undefined;
+    given.push(argv[i + 1]!);
+  }
+  return [...new Set([...given, DEV_EXTENSION_ID, STORE_EXTENSION_ID].filter(Boolean))];
+}
+
+/** Copies the built host scripts into `destDir` (with a package.json marking them as ES modules), so the install no longer depends on where they were run from. */
+export function copyHostFiles(srcDir: string, destDir: string): void {
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const f of fs.readdirSync(srcDir)) {
+    if (f.endsWith(".js")) fs.copyFileSync(path.join(srcDir, f), path.join(destDir, f));
+  }
+  fs.writeFileSync(path.join(destDir, "package.json"), JSON.stringify({ type: "module" }) + "\n");
 }
 
 /** `dir` is where the manifest goes; it is used only if `requires` (the browser's profile root) exists. */

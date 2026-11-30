@@ -3,21 +3,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extensionIdFromKey, isValidExtensionId } from "./install-lib";
+import { extensionIdFromKey, extensionIds } from "./install-lib";
 import { formatChecks, probeHub, runChecks } from "./doctor-lib";
 
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 
-/** The extension ID to check: the `--extension-id` argument, otherwise the one derived from the built manifest's key. */
-function extensionId(argv: string[]): string | undefined {
-  const i = argv.indexOf("--extension-id");
-  if (i >= 0) return isValidExtensionId(argv[i + 1]) ? argv[i + 1] : undefined;
+/** The extension IDs to check: the `--extension-id` arguments, the built manifest's key (when present), the development and Store IDs. */
+function checkedIds(argv: string[]): string[] {
+  const ids = extensionIds(argv) ?? [];
   try {
     const { key } = JSON.parse(fs.readFileSync(path.join(distDir, "..", "extension", "manifest.json"), "utf8")) as { key?: string };
-    return key ? extensionIdFromKey(key) : undefined;
+    if (key) return [...new Set([...ids, extensionIdFromKey(key)])];
   } catch {
-    return undefined;
+    // No built extension next to the host: the known IDs are enough.
   }
+  return ids;
 }
 
 const home = os.homedir();
@@ -28,7 +28,7 @@ const checks = await runChecks({
   user: os.userInfo().username,
   distDir,
   nodeVersion: process.version,
-  extensionId: extensionId(process.argv.slice(2)),
+  extensionIds: checkedIds(process.argv.slice(2)),
   exec: (cmd, args, timeout) =>
     new Promise((resolve) => {
       // .cmd/.bat shims cannot be run without a shell on Windows.

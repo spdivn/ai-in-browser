@@ -33,7 +33,7 @@ describe("doctor", () => {
     const launcher = launcherScript("linux", process.execPath, path.join(dist, "hub.js"));
     fs.writeFileSync(path.join(app(), launcher.fileName), launcher.content);
     fs.mkdirSync(path.dirname(manifestFile()), { recursive: true });
-    fs.writeFileSync(manifestFile(), JSON.stringify(nativeManifest(path.join(app(), launcher.fileName), EXT_ID)));
+    fs.writeFileSync(manifestFile(), JSON.stringify(nativeManifest(path.join(app(), launcher.fileName), [EXT_ID])));
     fs.mkdirSync(path.join(home, ".copilot"));
     fs.writeFileSync(
       path.join(home, ".copilot", "mcp-config.json"),
@@ -51,7 +51,7 @@ describe("doctor", () => {
       user: "me",
       distDir: dist,
       nodeVersion: "v22.1.0",
-      extensionId: EXT_ID,
+      extensionIds: [EXT_ID],
       exec: async () => ({ ok: true, out: "copilot 1.2.3\n" }),
       probeHub: async () => hub,
       ...over,
@@ -77,8 +77,9 @@ describe("doctor", () => {
   });
 
   it("fails on a manifest for another extension ID", async () => {
-    expect((await run({ extensionId: "pppppppppppppppppppppppppppppppp" })).some((c) => c.text.includes("allowed_origins"))).toBe(true);
-    expect((await failing({ extensionId: "pppppppppppppppppppppppppppppppp" })).join()).toContain("Nessun browser");
+    const other = { extensionIds: [EXT_ID, "pppppppppppppppppppppppppppppppp"] };
+    expect((await run(other)).some((c) => c.text.includes("allowed_origins non contiene l'ID pppp"))).toBe(true);
+    expect((await failing(other)).join()).toContain("Nessun browser");
   });
 
   it("fails when copilot is missing or does not answer", async () => {
@@ -93,6 +94,15 @@ describe("doctor", () => {
     expect((await run({ distDir: other })).find((c) => c.level === "warn")?.text).toContain("un'altra cartella");
     fs.rmSync(path.join(dist, "hub.js"));
     expect((await failing()).join()).toContain("hub.js");
+  });
+
+  it("accepts a host copied into the app folder (npx install) when run from elsewhere", async () => {
+    const copied = path.join(app(), "host");
+    fs.mkdirSync(copied);
+    fs.writeFileSync(path.join(copied, "hub.js"), "");
+    const launcher = launcherScript("linux", process.execPath, path.join(copied, "hub.js"));
+    fs.writeFileSync(path.join(app(), launcher.fileName), launcher.content);
+    expect((await run({ distDir: path.join(tmp, "npx-cache") })).every((c) => c.level === "ok")).toBe(true);
   });
 
   it("warns about a readable token and recent hub errors", async () => {

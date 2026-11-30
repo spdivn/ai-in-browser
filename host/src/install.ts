@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { HOST_NAME } from "../../shared/constants";
 import {
   WINDOWS_REGISTRY_KEYS,
+  copyHostFiles,
   extensionIdFromKey,
-  isValidExtensionId,
+  extensionIds,
   launcherScript,
   manifestDirs,
   mergeMcpConfig,
@@ -26,23 +27,22 @@ function fail(msg: string): never {
 
 const distDir = path.dirname(fileURLToPath(import.meta.url));
 
-/** The manifest "key" pins the ID of the unpacked extension, so no argument is needed; --extension-id overrides it. */
-function resolveExtensionId(argv: string[]): string {
-  if (argv.includes("--extension-id")) {
-    const id = argv[argv.indexOf("--extension-id") + 1];
-    if (!isValidExtensionId(id)) fail("Uso: npm run setup [-- --extension-id <ID mostrato in chrome://extensions>]");
-    return id;
-  }
+/** IDs written in allowed_origins: the `--extension-id` arguments, the built manifest's key (when present), the development and Store IDs. */
+function resolveExtensionIds(argv: string[]): string[] {
+  const ids = extensionIds(argv);
+  if (!ids) fail("Uso: install [--copy] [--extension-id <ID mostrato in chrome://extensions>]…");
   try {
     const { key } = JSON.parse(fs.readFileSync(path.join(distDir, "..", "extension", "manifest.json"), "utf8")) as { key?: string };
-    if (key) return extensionIdFromKey(key);
+    if (key) return [...new Set([...ids, extensionIdFromKey(key)])];
   } catch {
-    // Fall through to the error below.
+    // No built extension next to the host (npm package, host-only zip): the known IDs are enough.
   }
-  fail("Impossibile ricavare l'ID dell'estensione da dist/extension/manifest.json: esegui `npm run setup` oppure passa --extension-id <ID>.");
+  return ids;
 }
 
-const extensionId = resolveExtensionId(process.argv.slice(2));
+const ids = resolveExtensionIds(process.argv.slice(2));
+// From npx the scripts sit in a cache that can be wiped: copy them next to the token and config.
+const copy = process.argv.includes("--copy");
 
 const platform = process.platform;
 const home = os.homedir();
@@ -67,8 +67,9 @@ if (!copilotPath) {
   );
 }
 
-const hubJs = path.join(distDir, "hub.js");
-const mcpJs = path.join(distDir, "browser-mcp.js");
+const hostDir = copy ? path.join(dir, "host") : distDir;
+const hubJs = path.join(hostDir, "hub.js");
+const mcpJs = path.join(hostDir, "browser-mcp.js");
 
 // Merge MCP config before touching anything, so a broken user file aborts the install cleanly.
 const mcpFile = path.join(process.env.COPILOT_HOME || path.join(home, ".copilot"), "mcp-config.json");
@@ -82,6 +83,7 @@ try {
 
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 fs.chmodSync(dir, 0o700);
+if (copy) copyHostFiles(distDir, hostDir);
 
 const tokenFile = tokenPath(home);
 if (!fs.existsSync(tokenFile) || fs.readFileSync(tokenFile, "utf8").trim() === "") {
@@ -95,7 +97,7 @@ const launcher = launcherScript(platform, process.execPath, hubJs);
 const launcherPath = path.join(dir, launcher.fileName);
 fs.writeFileSync(launcherPath, launcher.content, { mode: 0o755 });
 
-const manifest = JSON.stringify(nativeManifest(launcherPath, extensionId), null, 2);
+const manifest = JSON.stringify(nativeManifest(launcherPath, ids), null, 2);
 const registered: string[] = [];
 if (platform === "win32") {
   const manifestFile = path.join(dir, `${HOST_NAME}.json`);
@@ -126,7 +128,8 @@ const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
 fs.writeFileSync(tmpMcp, mcpContent);
 fs.renameSync(tmpMcp, mcpFile);
 
-console.log(`✔ ID estensione: ${extensionId}`);
+console.log(`✔ ID estensione ammessi: ${ids.join(", ")}`);
+if (copy) console.log(`✔ Host copiato in ${hostDir}`);
 console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
 console.log(`✔ Server MCP aggiunto a ${mcpFile}`);
 console.log("→ Ricarica l'estensione in chrome://extensions e apri il side panel.");
