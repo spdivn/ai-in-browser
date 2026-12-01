@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /** Before/after comparison of screenshots. Baselines stay on this machine, in the extension's cache. */
 const CACHE = "cib-baselines";
 /** JPEG noise and font smoothing stay under this per-channel difference. */
@@ -58,7 +59,7 @@ export async function compare(baseline: string, current: string): Promise<Differ
   const same = a.width === b.width && a.height === b.height;
   return {
     percent: Math.round((changed / (width * height)) * 10000) / 100,
-    sizes: same ? `${width}×${height}` : `dimensioni diverse: prima ${a.width}×${a.height}, ora ${b.width}×${b.height}`,
+    sizes: same ? `${width}×${height}` : t("bg.sizesDiffer", { before: `${a.width}×${a.height}`, after: `${b.width}×${b.height}` }),
     image: `data:image/jpeg;base64,${btoa(Array.from(bytes, (x) => String.fromCharCode(x)).join(""))}`,
   };
 }

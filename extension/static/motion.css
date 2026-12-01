@@ -35,6 +35,11 @@ svg {
   border-color: var(--brand-3);
   color: var(--fg);
 }
+/* Filled primary buttons keep their own colors: only brightness changes */
+.card button:first-child:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--user-fg);
+}
 :is(.field input, .field textarea, .field select, .allow-form input, #chat-search):hover:not(:focus) {
   border-color: color-mix(in srgb, var(--brand-3) 60%, var(--border));
 }

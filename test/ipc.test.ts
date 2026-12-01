@@ -4,9 +4,12 @@ import path from "node:path";
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ToolResult } from "../shared/protocol";
-import { HubClient, NOT_CONNECTED } from "../host/src/ipc-client";
+import { setHostLang } from "../host/src/i18n";
+import { HubClient } from "../host/src/ipc-client";
 import { removeStaleSockets, startIpcServer, type ToolHandler } from "../host/src/ipc-server";
 import { hubSocketPath, socketPath } from "../host/src/paths";
+
+setHostLang("en");
 
 type Tracked = { server: net.Server; conns: Set<net.Socket>; total: () => number };
 
@@ -121,7 +124,7 @@ describe("IPC", () => {
 
   it("reports not connected when no hub is listening", async () => {
     const r = await client(tmpSock()).call("browser_tabs_list", {});
-    expect(r).toEqual({ ok: false, error: expect.stringContaining(NOT_CONNECTED) });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("Browser not connected: open Chrome with the AI Pilot extension enabled.") });
   });
 
   it("converts handler exceptions into tool errors, including sync throws", async () => {
@@ -155,7 +158,7 @@ describe("IPC", () => {
     const pending = client(p).call("hang", {});
     await until(() => t.conns.size === 1);
     await stop(t);
-    expect(await pending).toEqual({ ok: false, error: "Connessione al browser persa." });
+    expect(await pending).toEqual({ ok: false, error: "Connection to the browser lost." });
   });
 
   it("numbers the clients and says when one that called a tool goes away", async () => {

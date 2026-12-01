@@ -1,8 +1,9 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
-import { MCP_SERVER_NAME, PANEL_ENV } from "../../shared/constants";
+import { LANG_ENV, MCP_SERVER_NAME, PANEL_ENV } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
 import { isAgentName } from "./agents";
+import { getHostLang, t } from "./i18n";
 import { APP_VERSION } from "../../shared/version";
 import type {
   AgentMode,
@@ -74,9 +75,14 @@ export const EXCLUDED_TOOLS = [
 /** How a session is started, beyond folder, model and chat to resume. */
 export interface StartOptions {
   browserOnly?: boolean;
+  /** The user opened the working directory with /folder: Copilot's read-only file tools are on. */
+  readFiles?: boolean;
   contextTier?: ContextTier;
   agent?: string;
 }
+
+/** Copilot's built-ins that only read files: /folder turns them on; paths outside the folder still ask through a card. */
+export const READ_TOOLS = ["view", "grep", "glob", "rg"];
 
 /** The only tools of a "browser only" session: an allowlist also hides MCP servers nobody can name in advance. */
 export const BROWSER_ONLY_TOOLS = [...TOOLS.map((t) => `${MCP_SERVER_NAME}-${t.name}`), "ask_user"];
@@ -94,7 +100,7 @@ const DECEPTIVE = /[\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u
 function describeInput(input: unknown): string | undefined {
   if (input === undefined || input === null) return undefined;
   const json = JSON.stringify(input, null, 2).replace(DECEPTIVE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
-  return json.length > MAX_DETAIL ? `${json.slice(0, MAX_DETAIL)}\n… (${json.length - MAX_DETAIL} caratteri omessi)` : json;
+  return json.length > MAX_DETAIL ? `${json.slice(0, MAX_DETAIL)}\n… (${t("acp.charsOmitted", { count: json.length - MAX_DETAIL })})` : json;
 }
 
 /** Reads Copilot's model list, dropping duplicates and malformed entries. */
@@ -157,7 +163,7 @@ export function parseEffort(raw: unknown): EffortState {
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label}: nessuna risposta entro ${ms / 1000}s`)), ms);
+    timer = setTimeout(() => reject(new Error(t("acp.timeout", { label, seconds: ms / 1000 }))), ms);
   });
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
@@ -184,13 +190,16 @@ export class AcpSession {
   async start(cwd: string, model?: string, resumeId?: string, options: StartOptions = {}): Promise<void> {
     this.stop();
     // The tool lists are variadic: keep them last.
-    const tools = options.browserOnly ? ["--disable-builtin-mcps", "--available-tools", ...BROWSER_ONLY_TOOLS] : ["--excluded-tools", ...EXCLUDED_TOOLS];
+    const read = options.readFiles ? READ_TOOLS : [];
+    const tools = options.browserOnly
+      ? ["--disable-builtin-mcps", "--available-tools", ...BROWSER_ONLY_TOOLS, ...read]
+      : ["--excluded-tools", ...EXCLUDED_TOOLS.filter((name) => !read.includes(name))];
     // Both values reach a command line (a shell one on Windows): only known shapes.
     const tier = options.contextTier === "default" || options.contextTier === "long_context" ? ["--context", options.contextTier] : [];
     const agent = options.agent && isAgentName(options.agent) ? ["--agent", options.agent] : [];
     const args = ["--acp", "--allow-tool", MCP_SERVER_NAME, ...tier, ...agent, ...tools];
     const isWin = this.platform === "win32";
-    const env = { ...process.env, [PANEL_ENV]: "1" };
+    const env = { ...process.env, [PANEL_ENV]: "1", [LANG_ENV]: getHostLang() };
     // Our browser tools enforce their own permissions, so Copilot must not ask again for them.
     // On Windows a .cmd shim needs a shell; pass one command string to avoid DEP0190.
     const proc = isWin
@@ -230,7 +239,7 @@ export class AcpSession {
             this.events
               .onPermission(
                 {
-                  title: params?.toolCall?.title ?? "Richiesta di permesso",
+                  title: params?.toolCall?.title ?? t("acp.permissionTitle"),
                   options: params?.options ?? [],
                   detail: describeInput(params?.toolCall?.rawInput),
                 },
@@ -276,7 +285,7 @@ export class AcpSession {
     proc.on("error", (err) => finish(null, err));
     proc.on("exit", (code) => {
       const tail = stderrTail.trim();
-      finish(code, new Error(`copilot terminato (codice ${code})${tail ? `: ${tail}` : ""}`));
+      finish(code, new Error(`${t("copilot.exited", { code })}${tail ? `: ${tail}` : ""}`));
     });
 
     try {
@@ -307,7 +316,7 @@ export class AcpSession {
           "session/new",
         );
       }
-      if (this.proc !== proc) throw new Error("Sessione sostituita durante l'avvio");
+      if (this.proc !== proc) throw new Error(t("acp.replaced"));
       this.sessionId = resumeId ?? res.sessionId;
       if (early && early.sessionId === this.sessionId) this.events.onUpdate(early.update);
       early = undefined;
@@ -328,7 +337,7 @@ export class AcpSession {
 
   /** Sends the user's message and resolves with the reason the answer stopped, after reporting token use. */
   async prompt(blocks: PromptBlock[]): Promise<string> {
-    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    if (!this.peer || !this.sessionId) throw new Error(t("acp.noSession"));
     const res = await this.peer.request<{ stopReason: string; usage?: { inputTokens?: number; outputTokens?: number } }>("session/prompt", {
       sessionId: this.sessionId,
       prompt: blocks,
@@ -353,7 +362,7 @@ export class AcpSession {
 
   /** Switches the model of the open session. */
   async setModel(modelId: string): Promise<void> {
-    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    if (!this.peer || !this.sessionId) throw new Error(t("acp.noSession"));
     await this.peer.request("session/set_model", { sessionId: this.sessionId, modelId });
     if (this.modelState) this.modelState = { ...this.modelState, current: modelId };
   }
@@ -368,7 +377,7 @@ export class AcpSession {
     if (!this.effortState?.available.includes(value)) return;
     /** Asks Copilot to apply the chosen effort, with a time limit. */
     const set = () => {
-      if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+      if (!this.peer || !this.sessionId) throw new Error(t("acp.noSession"));
       const params = { sessionId: this.sessionId, configId: EFFORT_ID, value };
       return withTimeout(this.peer.request("session/set_config_option", params), HANDSHAKE_TIMEOUT_MS, "session/set_config_option");
     };
@@ -391,7 +400,7 @@ export class AcpSession {
   /** Switches between agent and plan mode; unknown modes are ignored. */
   async setAgentMode(mode: AgentMode): Promise<void> {
     if (!this.modeState?.available.includes(mode)) return;
-    if (!this.peer || !this.sessionId) throw new Error("Nessuna sessione attiva");
+    if (!this.peer || !this.sessionId) throw new Error(t("acp.noSession"));
     const params = { sessionId: this.sessionId, configId: "mode", value: MODE_PREFIX + mode };
     await withTimeout(this.peer.request("session/set_config_option", params), HANDSHAKE_TIMEOUT_MS, "session/set_config_option");
     this.modeState = { ...this.modeState, current: mode };
@@ -421,7 +430,7 @@ export class AcpSession {
     this.modeState = undefined;
     this.spent = { input: 0, output: 0 };
     abortAll(this.permAborts);
-    peer?.close(new Error("copilot arrestato"));
+    peer?.close(new Error(t("copilot.stopped")));
     if (p) this.kill(p);
   }
 

@@ -9,7 +9,7 @@ describe("readImage", () => {
   });
 
   it("rejects unsupported types and oversized images it cannot shrink", async () => {
-    await expect(readImage(new File(["x"], "a.svg", { type: "image/svg+xml" }))).rejects.toThrow(/formato/i);
-    await expect(readImage(new File([new Uint8Array(MAX_RAW_BYTES + 1)], "b.png", { type: "image/png" }))).rejects.toThrow(/grande/i);
+    await expect(readImage(new File(["x"], "a.svg", { type: "image/svg+xml" }))).rejects.toThrow(/format/i);
+    await expect(readImage(new File([new Uint8Array(MAX_RAW_BYTES + 1)], "b.png", { type: "image/png" }))).rejects.toThrow(/too large/i);
   });
 });

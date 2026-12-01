@@ -43,11 +43,11 @@ describe("what a failed check found", () => {
     };
     const passed = caseResult(c, "ESITO: PASS", [], [{ check: "noConsoleErrors", ok: true }]);
     const report = suiteReport({ name: "s", url: "https://a.it/", cases: [c, c] }, [passed, failed], new Date(0));
-    expect(report).toContain("Pagina di partenza: https://a.it/");
-    expect(report).toContain("## Caso 2: a");
+    expect(report).toContain("Starting page: https://a.it/");
+    expect(report).toContain("## Case 2: a");
     expect(report).toContain("noConsoleErrors\n[error] ˋˋˋ rotto");
-    expect(report).toContain("![caso 2](data:image/jpeg;base64,FOTO)");
-    expect(report).not.toContain("## Caso 1");
+    expect(report).toContain("![case 2](data:image/jpeg;base64,FOTO)");
+    expect(report).not.toContain("## Case 1");
   });
 
   it("reads a screenshot out of the tool result", () => {
@@ -67,8 +67,8 @@ describe("JUnit report", () => {
       ],
     };
     const xml = junitReport(suite, [
-      { ...suite.cases[0]!, passed: true, reason: "", by: "giudizio" },
-      { ...suite.cases[1]!, passed: false, reason: "rotto <\u0007>", by: "controlli", detail: ["noConsoleErrors", "[error] &"] },
+      { ...suite.cases[0]!, passed: true, reason: "", by: "judgement" },
+      { ...suite.cases[1]!, passed: false, reason: "rotto <\u0007>", by: "checks", detail: ["noConsoleErrors", "[error] &"] },
     ]);
     expect(xml).toContain('<testsuite name="carrello &lt;&quot;1&quot;&gt;" tests="3" failures="1" skipped="1">');
     expect(xml).toContain('<testcase classname="carrello &lt;&quot;1&quot;&gt;" name="1. a &amp; b"/>');

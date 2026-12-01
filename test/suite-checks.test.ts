@@ -25,13 +25,13 @@ describe("checks written in a QA case", () => {
   it("decide the outcome: a failed one beats the model's PASS", () => {
     expect(caseResult(c!, "ESITO: PASS", [], [{ check: "url=/grazie", ok: false }])).toMatchObject({
       passed: false,
-      by: "controlli",
-      reason: "Controllo fallito: url=/grazie",
+      by: "checks",
+      reason: "Check failed: url=/grazie",
     });
-    expect(caseResult(c!, "ESITO: PASS", [], [{ check: "noConsoleErrors", ok: true }])).toMatchObject({ passed: false, by: "controlli" });
+    expect(caseResult(c!, "ESITO: PASS", [], [{ check: "noConsoleErrors", ok: true }])).toMatchObject({ passed: false, by: "checks" });
     const all = c!.checks!.map((check) => ({ check, ok: true }));
-    expect(caseResult(c!, "ESITO: PASS", [], all)).toMatchObject({ passed: true, by: "controlli" });
-    expect(suiteReport({ name: "s", cases: [c!] }, [caseResult(c!, "ESITO: PASS", [], all)], new Date(0))).toContain("| PASS | controlli |");
+    expect(caseResult(c!, "ESITO: PASS", [], all)).toMatchObject({ passed: true, by: "checks" });
+    expect(suiteReport({ name: "s", cases: [c!] }, [caseResult(c!, "ESITO: PASS", [], all)], new Date(0))).toContain("| PASS | checks |");
   });
 
   it("survive export and import", () => {
@@ -47,7 +47,7 @@ describe("checks written in a QA case", () => {
     });
     const copilot = async (_args: string[], prompt: string) => {
       order.push("copilot");
-      expect(prompt).toContain("Azione: apri");
+      expect(prompt).toContain("Action: apri");
       return {
         stdout: `${JSON.stringify({ type: "assistant.message", data: { content: "ESITO: PASS" } })}\n{"type":"result"}`,
         stderr: "",
@@ -56,6 +56,6 @@ describe("checks written in a QA case", () => {
     };
     const [result] = await runSuite({ name: "s", cases: [c!] }, copilot, { session: "ID", verify });
     expect(order).toEqual(["browser_console", "copilot", "browser_assert text", "browser_assert url", "browser_assert noConsoleErrors", "browser_screenshot"]);
-    expect(result).toMatchObject({ passed: false, reason: "Controllo fallito: url=/grazie" });
+    expect(result).toMatchObject({ passed: false, reason: "Check failed: url=/grazie" });
   });
 });

@@ -12,7 +12,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const home = path.join(root, ".smoke", "home");
 const withPrompt = process.argv.includes("--prompt");
 const EXT_ID = "abcdefghijklmnopabcdefghijklmnop";
-const HOST_NAME = "com.github.copilot_in_browser";
+const HOST_NAME = "dev.spdivn.ai_pilot";
 
 if (process.platform === "win32") {
   console.error("smoke.mjs: on Windows the installer writes to the real HKCU registry; not supported.");
@@ -39,7 +39,13 @@ const copilotHome = path.join(home, ".copilot");
 fs.mkdirSync(copilotHome, { recursive: true });
 fs.writeFileSync(path.join(copilotHome, "mcp-config.json"), JSON.stringify({ mcpServers: { other: { type: "local", command: "x", args: [] } } }));
 
-const env = { ...process.env, HOME: home, COPILOT_HOME: copilotHome };
+// English messages whatever the developer's locale: the checks below match the host's texts.
+const env = { ...process.env, HOME: home, COPILOT_HOME: copilotHome, LANG: "en_US.UTF-8" };
+for (const name of ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "CIB_LANG"]) delete env[name];
+// A host registered under the name older versions used: the installer must remove it.
+const legacyManifest = path.join(browserRoot, "NativeMessagingHosts", "com.github.copilot_in_browser.json");
+fs.mkdirSync(path.dirname(legacyManifest), { recursive: true });
+fs.writeFileSync(legacyManifest, "{}");
 
 // 1. Installer
 try {
@@ -58,6 +64,7 @@ for (const f of manifestFiles) {
   check(m.path === launcher && m.allowed_origins?.[0] === `chrome-extension://${EXT_ID}/`, `native manifest ${path.relative(home, f)}`);
 }
 check(!fs.existsSync(path.join(home, ".config", "chromium", "NativeMessagingHosts")), "no manifest for browsers that are not installed");
+check(!fs.existsSync(legacyManifest), "legacy host manifest removed");
 check((fs.statSync(path.join(appDir, "token")).mode & 0o777) === 0o600, "token has mode 0600");
 check(fs.readFileSync(launcher, "utf8").includes(process.execPath), "launcher pins the node path");
 check(!!JSON.parse(fs.readFileSync(path.join(appDir, "config.json"), "utf8")).copilotPath, "config.json has copilotPath");
@@ -67,7 +74,7 @@ check(!!mcp.mcpServers.other && mcp.mcpServers["copilot-in-browser"]?.args?.[0]?
 // 1b. Doctor: everything installed, hub not running yet (a warning, not a failure).
 try {
   const out = execFileSync(process.execPath, [path.join(root, "dist", "host", "doctor.js"), "--extension-id", EXT_ID], { env, encoding: "utf8" });
-  check(!out.includes("✖") && out.includes("Hub non in esecuzione"), "doctor reports a healthy install", out);
+  check(!out.includes("✖") && out.includes("Hub not running"), "doctor reports a healthy install", out);
 } catch (e) {
   check(false, "doctor reports a healthy install", String(e.stdout ?? e));
 }
@@ -116,7 +123,7 @@ const withTimeout = (p, ms, label) => Promise.race([p, new Promise((_, rej) => s
   const tools = (await c.request("tools/list", {})).result.tools.map((t) => t.name);
   check(tools.length === 38 && tools.every((t) => t.startsWith("browser_")), `browser-mcp lists 38 browser_* tools (${tools.length})`);
   const r = await c.callTool("browser_tabs_list");
-  check(r.isError && /Browser non connesso/.test(r.content[0].text), 'without hub: "Browser non connesso"', JSON.stringify(r));
+  check(r.isError && /Browser not connected/.test(r.content[0].text), 'without hub: "Browser not connected"', JSON.stringify(r));
   c.close();
 }
 
@@ -214,12 +221,12 @@ try {
           const line = `${m.type} ${m.copilot ?? m.stopReason ?? m.update?.sessionUpdate ?? m.message ?? ""}`.trim();
           if (seen.at(-1) !== line) console.log(`    ${line}`);
           seen.push(line);
-          if (m.copilot === "ready") h2.stdin.write(enc({ type: "prompt", blocks: [{ type: "text", text: "Rispondi solo: ok" }] }));
+          if (m.copilot === "ready") h2.stdin.write(enc({ type: "prompt", blocks: [{ type: "text", text: "Reply only: ok" }] }));
           if (m.type === "prompt.done" || m.type === "prompt.error" || m.copilot === "error" || m.copilot === "exited") resolve(m);
         }
       });
     });
-    h2.stdin.write(enc({ type: "session.start", cwd: home }));
+    h2.stdin.write(enc({ type: "session.start" }));
     const end = await withTimeout(done, 120_000, "copilot prompt");
     check(end.type === "prompt.done" && seen.some((l) => l.includes("agent_message_chunk")), "real copilot answers a prompt", JSON.stringify(end));
     h2.stdin.end();
@@ -241,5 +248,5 @@ try {
   check(false, "uninstaller exits 0", String(e.stderr ?? e));
 }
 
-console.log(failures ? `\n${failures} check falliti (log: ${path.join(appDir, "hub.log")})` : "\nSmoke test OK");
+console.log(failures ? `\n${failures} checks failed (log: ${path.join(appDir, "hub.log")})` : "\nSmoke test OK");
 process.exit(failures ? 1 : 0);

@@ -116,7 +116,7 @@ export function actionIconPainter(): { theme(theme: Partial<ThemeSettings> | und
         if (!images) cache.set(look, (images = iconImages(current, look)));
         chrome.action.setIcon({ imageData: images }).catch(() => {});
       } catch (e) {
-        console.warn("setIcon non riuscito", e);
+        console.warn("setIcon failed", e);
       }
     },
   };

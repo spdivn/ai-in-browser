@@ -274,7 +274,7 @@ describe("the checks of a QA case", () => {
 
   it("are forgotten by a new session and by a host that went away", async () => {
     await arm();
-    await fromPanel({ type: "hub", msg: { type: "session.start", cwd: "" } });
+    await fromPanel({ type: "hub", msg: { type: "session.start" } });
     await done();
     expect(ran()).toEqual(["browser_console"]);
     await fromPanel({ type: "suite.checks", checks: ["text=x"] });

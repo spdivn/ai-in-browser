@@ -23,21 +23,21 @@ describe("browser_assert", () => {
     const result = await run({ text: "Ordine inviato", url: "a.it" });
     expect(result).toEqual({
       ok: true,
-      content: [{ type: "text", text: 'VERIFICA SUPERATA\n✔ testo "Ordine inviato" presente\n✔ l\'URL contiene "a.it"' }],
+      content: [{ type: "text", text: 'ASSERTION PASSED\n✔ text "Ordine inviato" present\n✔ the URL contains "a.it"' }],
     });
   });
 
   it("fails naming each condition that does not hold, without quoting the page", async () => {
     pageHas(false);
     const result = await run({ selector: ".ok", url: "/grazie" });
-    expect(result).toEqual({ ok: false, error: 'VERIFICA FALLITA\n✖ selettore .ok presente\n✖ l\'URL contiene "/grazie"' });
+    expect(result).toEqual({ ok: false, error: 'ASSERTION FAILED\n✖ selector .ok present\n✖ the URL contains "/grazie"' });
   });
 
   it("checks that something is gone", async () => {
     pageHas(true);
     const result = await run({ text: "Caricamento", state: "gone" });
     expect(result).toMatchObject({ ok: true });
-    expect(fake.chrome.scripting.executeScript.mock.calls[0]![0].args).toEqual(["Caricamento", null, "gone"]);
+    expect(fake.chrome.scripting.executeScript.mock.calls[0]![0].args.slice(1)).toEqual(["Caricamento", null, "gone"]);
   });
 
   it("counts the errors in the console", async () => {
@@ -45,7 +45,7 @@ describe("browser_assert", () => {
     fake.emit(1, "Runtime.exceptionThrown", { exceptionDetails: { text: "boom" } });
     fake.emit(1, "Runtime.consoleAPICalled", { type: "warning", args: [{ value: "attenzione" }] });
     const result = await run({ noConsoleErrors: "true" });
-    expect(result).toEqual({ ok: false, error: "VERIFICA FALLITA\n✖ nessun errore in console (1: leggili con browser_console)" });
+    expect(result).toEqual({ ok: false, error: "ASSERTION FAILED\n✖ no errors in the console (1: read them with browser_console)" });
   });
 
   it("ignores the icon the browser asks for by itself", async () => {
@@ -59,12 +59,12 @@ describe("browser_assert", () => {
 
   it("does not certify the network before it was being recorded", async () => {
     const first = await run({ noFailedRequests: "true" });
-    expect(first).toMatchObject({ ok: false, error: expect.stringContaining("ricarica la pagina") });
+    expect(first).toMatchObject({ ok: false, error: expect.stringContaining("reload the page") });
     await expect(run({ noFailedRequests: "true" })).resolves.toMatchObject({ ok: true });
   });
 
   it("needs at least one condition", async () => {
-    await expect(run({})).resolves.toMatchObject({ ok: false, error: expect.stringContaining("almeno una condizione") });
+    await expect(run({})).resolves.toMatchObject({ ok: false, error: expect.stringContaining("at least one condition") });
   });
 });
 
@@ -72,14 +72,14 @@ describe("a suite case with assertions", () => {
   const c = { action: "a", expected: "b" };
 
   it("fails when an assertion failed, whatever the answer says", () => {
-    expect(caseResult(c, "ESITO: PASS", [true, false])).toEqual({ ...c, passed: false, reason: "Verifica fallita sulla pagina.", by: "verifica" });
+    expect(caseResult(c, "ESITO: PASS", [true, false])).toEqual({ ...c, passed: false, reason: "Assertion failed on the page.", by: "assert" });
   });
 
   it("says whether the pass was checked or is only a judgment", () => {
-    expect(caseResult(c, "ESITO: PASS", [true]).by).toBe("verifica");
-    expect(caseResult(c, "ESITO: PASS", []).by).toBe("giudizio");
+    expect(caseResult(c, "ESITO: PASS", [true]).by).toBe("assert");
+    expect(caseResult(c, "ESITO: PASS", []).by).toBe("judgement");
     const report = suiteReport({ name: "s", cases: [c, c] }, [caseResult(c, "ESITO: PASS", [true]), caseResult(c, "ESITO: PASS", [])], new Date(0));
-    expect(report).toContain("| 1 | a | b | PASS | verifica |  |");
-    expect(report).toContain("| 2 | a | b | PASS | giudizio |  |");
+    expect(report).toContain("| 1 | a | b | PASS | assertion |  |");
+    expect(report).toContain("| 2 | a | b | PASS | judgement |  |");
   });
 });

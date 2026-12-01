@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aria One – Cuffie wireless | Nordica</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.5 system-ui,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+        color: #1d2330;
+        background: #f6f7fb;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding: 16px 32px;
+        background: #fff;
+        border-bottom: 1px solid #e6e8ef;
+      }
+      .logo {
+        font-weight: 800;
+        font-size: 20px;
+        letter-spacing: 0.04em;
+        color: #0f6b5c;
+      }
+      nav {
+        display: flex;
+        gap: 20px;
+        color: #4b5468;
+      }
+      .cart {
+        margin-left: auto;
+        padding: 6px 14px;
+        border: 1px solid #d5d9e3;
+        border-radius: 999px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 36px;
+        max-width: 980px;
+        margin: 28px auto;
+        padding: 0 32px;
+      }
+      .photo {
+        aspect-ratio: 1;
+        border-radius: 18px;
+        background: linear-gradient(135deg, #cfe9e3, #e9e3f7);
+        display: grid;
+        place-items: center;
+      }
+      .photo svg {
+        width: 70%;
+      }
+      .crumbs {
+        color: #6b7385;
+        font-size: 13px;
+      }
+      h1 {
+        margin: 6px 0 4px;
+        font-size: 28px;
+      }
+      .stars {
+        color: #e3a008;
+      }
+      .price {
+        font-size: 26px;
+        font-weight: 700;
+        margin: 14px 0 4px;
+      }
+      .price s {
+        color: #8a91a1;
+        font-weight: 400;
+        font-size: 17px;
+        margin-left: 8px;
+      }
+      ul.features {
+        padding-left: 18px;
+        color: #3d4557;
+      }
+      .buy {
+        display: flex;
+        gap: 10px;
+        margin: 18px 0;
+      }
+      button {
+        font: inherit;
+        padding: 12px 20px;
+        border-radius: 10px;
+        border: 0;
+        cursor: pointer;
+      }
+      .primary {
+        background: #0f6b5c;
+        color: #fff;
+        font-weight: 600;
+        flex: 1;
+      }
+      .secondary {
+        background: #fff;
+        border: 1px solid #d5d9e3;
+      }
+      .ship {
+        font-size: 13px;
+        color: #4b5468;
+      }
+      section.reviews {
+        grid-column: 1 / -1;
+        background: #fff;
+        border-radius: 14px;
+        padding: 18px 22px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 6px;
+        border-bottom: 1px solid #eef0f4;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="logo">NORDICA</span>
+      <nav><a>Audio</a><a>Casa</a><a>Offerte</a></nav>
+      <span class="cart">Carrello (0)</span>
+    </header>
+    <main>
+      <div class="photo">
+        <svg viewBox="0 0 200 200" aria-hidden="true">
+          <path d="M40 120V95a60 60 0 0 1 120 0v25" fill="none" stroke="#23314d" stroke-width="12" stroke-linecap="round" />
+          <rect x="22" y="105" width="42" height="66" rx="18" fill="#23314d" />
+          <rect x="136" y="105" width="42" height="66" rx="18" fill="#23314d" />
+          <rect x="44" y="114" width="12" height="48" rx="6" fill="#0f6b5c" />
+          <rect x="144" y="114" width="12" height="48" rx="6" fill="#0f6b5c" />
+        </svg>
+      </div>
+      <div>
+        <div class="crumbs">Audio › Cuffie › Over-ear</div>
+        <h1>Aria One</h1>
+        <div><span class="stars">★★★★☆</span> 4,4 · 1.283 recensioni</div>
+        <div class="price">€ 149,00 <s>€ 199,00</s></div>
+        <ul class="features">
+          <li>Cancellazione attiva del rumore</li>
+          <li>Autonomia fino a 40 ore, ricarica rapida USB-C</li>
+          <li>Bluetooth 5.3 multipunto</li>
+          <li>Peso 250 g, pieghevoli, custodia inclusa</li>
+        </ul>
+        <div class="buy">
+          <button class="primary" type="button">Aggiungi al carrello</button>
+          <button class="secondary" type="button">♡</button>
+        </div>
+        <div class="ship">Spedizione gratuita, consegna in 2–3 giorni · Reso gratuito entro 30 giorni · Garanzia 2 anni</div>
+      </div>
+      <section class="reviews">
+        <h2>Le recensioni in breve</h2>
+        <table>
+          <tr>
+            <th>Aspetto</th>
+            <th>Voto medio</th>
+            <th>Commenti</th>
+          </tr>
+          <tr>
+            <td>Qualità audio</td>
+            <td>4,7</td>
+            <td>Bassi pieni, voci chiare</td>
+          </tr>
+          <tr>
+            <td>Comfort</td>
+            <td>4,1</td>
+            <td>Scaldano dopo 2–3 ore</td>
+          </tr>
+          <tr>
+            <td>Microfono</td>
+            <td>3,6</td>
+            <td>Debole all'aperto</td>
+          </tr>
+        </table>
+        <img src="banner-estate.jpg" width="1" height="1" />
+      </section>
+    </main>
+  </body>
+</html>

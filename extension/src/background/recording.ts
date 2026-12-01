@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { isHistoryStep } from "../../../shared/tools";
 import { parseRef, refsOf } from "./frames";
 import { framePath, locatorOf } from "./qa-page";
@@ -47,7 +48,7 @@ const q = (v: unknown) => JSON.stringify(String(v));
 /** The Playwright lines of one successful call. */
 export function testLines(name: string, args: Record<string, unknown>, found: Located): string[] {
   /** A TODO line for an element that could not be described. */
-  const missing = (ref: unknown) => [`// TODO: ${name} sull'elemento ${String(ref)} (da completare a mano)`];
+  const missing = (ref: unknown) => [t("bg.rec.todo", { name, ref: String(ref) })];
   /** Builds the line for an element, or the TODO when it is unknown. */
   const on = (ref: unknown, then: (l: { locator: string; secret: boolean; select: boolean }) => string) => {
     const target = found.get(String(ref));
@@ -95,7 +96,7 @@ export function testFile(lines: string[], startUrl: string | undefined): string 
   return [
     'import { expect, test } from "@playwright/test";',
     "",
-    'test("passi registrati con Copilot", async ({ page }) => {',
+    `test(${JSON.stringify(t("bg.rec.testName"))}, async ({ page }) => {`,
     ...[...first, ...lines].map((l) => `  ${l}`),
     "});",
     "",

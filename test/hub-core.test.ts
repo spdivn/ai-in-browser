@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AcpEvents } from "../host/src/acp-session";
 import { Hub, TOOL_CALL_TIMEOUT_MS, type SessionLike } from "../host/src/hub-core";
+import { getHostLang, setHostLang } from "../host/src/i18n";
 import type { HubToExt } from "../shared/protocol";
+
+setHostLang("en");
 
 function setup(overrides: Partial<SessionLike> = {}, deliver: (m: HubToExt) => boolean = () => true) {
   const sent: HubToExt[] = [];
@@ -47,7 +53,7 @@ describe("Hub", () => {
     });
     await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "  /allow-all on" }] });
     expect(session.prompt).not.toHaveBeenCalled();
-    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Comando non disponibile nel pannello: /allow-all" });
+    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Command not available in the panel: /allow-all" });
     await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "/usage" }] });
     expect(session.prompt).toHaveBeenCalled();
   });
@@ -78,12 +84,26 @@ describe("Hub", () => {
 
   it("starts a session in the default cwd and reports status", async () => {
     const { hub, sent, session } = setup();
-    await hub.handle({ type: "session.start", cwd: "  " });
+    await hub.handle({ type: "session.start", folder: "  " });
     expect(session.start).toHaveBeenCalledWith("/home/u", undefined, undefined);
     expect(sent).toEqual([
       { type: "status", copilot: "starting" },
       { type: "status", copilot: "ready" },
     ]);
+  });
+
+  it("opens an existing folder read-only and refuses a missing one", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "folder-"));
+    const { hub, sent, session } = setup();
+    await hub.handle({ type: "session.start", folder: dir });
+    expect(session.start).toHaveBeenLastCalledWith(dir, undefined, undefined, { readFiles: true });
+    expect(sent).toContainEqual({ type: "folder", path: dir });
+    sent.length = 0;
+    await hub.handle({ type: "session.start", folder: join(dir, "missing") });
+    expect(session.start).toHaveBeenLastCalledWith("/home/u", undefined, undefined);
+    expect(sent).toContainEqual({ type: "folder" });
+    expect(sent.find((m) => m.type === "prompt.error")).toMatchObject({ message: expect.stringContaining("Folder not found") });
+    rmSync(dir, { recursive: true });
   });
 
   it("passes the preferred model and reports the available models", async () => {
@@ -118,7 +138,7 @@ describe("Hub", () => {
       }),
     });
     await hub.handle({ type: "model.set", modelId: "x" });
-    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Cambio modello non riuscito: nope" });
+    expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Could not change the model: nope" });
   });
 
   it("explains a missing copilot binary", async () => {
@@ -128,7 +148,7 @@ describe("Hub", () => {
       }),
     });
     await hub.handle({ type: "session.start" });
-    expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("non trovato") });
+    expect(sent.at(-1)).toEqual({ type: "status", copilot: "error", message: expect.stringContaining("not found") });
   });
 
   it("explains missing authentication", async () => {
@@ -255,7 +275,7 @@ describe("Hub", () => {
 
   it("fails a tool call that cannot be delivered and ignores a later result", async () => {
     const { hub, sent } = setup({}, (m) => m.type !== "tool.call");
-    await expect(hub.callTool("browser_type", { text: "x" })).resolves.toEqual({ ok: false, error: "Argomenti del tool troppo grandi" });
+    await expect(hub.callTool("browser_type", { text: "x" })).resolves.toEqual({ ok: false, error: "Tool arguments too large" });
     const call = sent.at(-1) as Extract<HubToExt, { type: "tool.call" }>;
     await hub.handle({ type: "tool.result", callId: call.callId, result: { ok: true, content: [] } });
   });
@@ -278,8 +298,26 @@ describe("Hub", () => {
     const { hub, session } = setup();
     const p = hub.callTool("browser_tabs_list", {});
     hub.shutdown();
-    await expect(p).resolves.toEqual({ ok: false, error: "Hub terminato" });
+    await expect(p).resolves.toEqual({ ok: false, error: "Hub stopped" });
     expect(session.stop).toHaveBeenCalled();
+  });
+});
+
+describe("Hub lang", () => {
+  it("speaks the language the extension sets and ignores unknown ones", async () => {
+    const { hub, sent } = setup();
+    try {
+      await hub.handle({ type: "lang", value: "it" });
+      await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "/allow-all" }] });
+      expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Comando non disponibile nel pannello: /allow-all" });
+      await hub.handle({ type: "lang", value: "fr" } as never);
+      expect(getHostLang()).toBe("it");
+      await hub.handle({ type: "lang", value: "en" });
+      await hub.handle({ type: "prompt", blocks: [{ type: "text", text: "/allow-all" }] });
+      expect(sent.at(-1)).toEqual({ type: "prompt.error", message: "Command not available in the panel: /allow-all" });
+    } finally {
+      setHostLang("en");
+    }
   });
 });
 

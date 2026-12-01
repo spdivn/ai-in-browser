@@ -2,6 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
+import { t } from "./i18n";
 import { WINDOWS_REGISTRY_KEYS, launcherScript, manifestDirs } from "./install-lib";
 import { LineDecoder, encodeLine } from "./ndjson";
 import { appDir, configPath, logPath, socketPath, tokenPath } from "./paths";
@@ -28,8 +29,8 @@ export interface DoctorEnv {
   probeHub(socket: string, token: string): Promise<HubProbe>;
 }
 
-const REINSTALL = "esegui di nuovo l'installer (npx copilot-in-browser-host, npm run setup, oppure node host/install.js della release)";
-
+/** The advice to run the installer again, in the current language. */
+const reinstall = () => t("doctor.reinstall");
 /** Parses a JSON file; throws when missing or malformed. */
 const readJson = (file: string): unknown => JSON.parse(fs.readFileSync(file, "utf8"));
 /** Whether a value is a plain JSON object. */
@@ -50,18 +51,18 @@ export function parseLauncher(platform: NodeJS.Platform, content: string): { nod
 
 /** Problems with a native messaging manifest, empty when it is valid. */
 function manifestProblems(file: string, launcherPath: string, extensionIds: string[]): string[] {
-  if (!fs.existsSync(file)) return ["manifest assente"];
+  if (!fs.existsSync(file)) return [t("doctor.manifestMissing")];
   let m: unknown;
   try {
     m = readJson(file);
   } catch {
-    return ["manifest non è JSON valido"];
+    return [t("doctor.manifestBadJson")];
   }
-  if (!isObject(m)) return ["manifest non valido"];
+  if (!isObject(m)) return [t("doctor.manifestInvalid")];
   const problems: string[] = [];
-  if (m.path !== launcherPath) problems.push(`path punta a ${String(m.path)}`);
+  if (m.path !== launcherPath) problems.push(t("doctor.manifestPath", { path: String(m.path) }));
   const origins = Array.isArray(m.allowed_origins) ? m.allowed_origins : [];
-  for (const id of extensionIds) if (!origins.includes(`chrome-extension://${id}/`)) problems.push(`allowed_origins non contiene l'ID ${id}`);
+  for (const id of extensionIds) if (!origins.includes(`chrome-extension://${id}/`)) problems.push(t("doctor.originMissing", { id }));
   return problems;
 }
 
@@ -73,9 +74,11 @@ async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<C
     for (const key of WINDOWS_REGISTRY_KEYS) {
       const r = await env.exec("reg", ["query", key, "/ve"], 10_000);
       const file = r.ok ? /REG_SZ\s+(.+)$/m.exec(r.out)?.[1]?.trim() : undefined;
-      const problems = file ? manifestProblems(file, launcherPath, env.extensionIds) : ["chiave di registro assente"];
+      const problems = file ? manifestProblems(file, launcherPath, env.extensionIds) : [t("doctor.registryMissing")];
       if (problems.length === 0) valid++;
-      checks.push(problems.length ? { level: "warn", text: `${key}: ${problems.join(", ")}` } : { level: "ok", text: `Host nativo registrato: ${key}` });
+      checks.push(
+        problems.length ? { level: "warn", text: `${key}: ${problems.join(", ")}` } : { level: "ok", text: t("doctor.hostRegistered", { where: key }) },
+      );
     }
   } else {
     for (const { dir, requires } of manifestDirs(env.platform, env.home)) {
@@ -83,24 +86,26 @@ async function nativeHostChecks(env: DoctorEnv, launcherPath: string): Promise<C
       const file = path.join(dir, `${HOST_NAME}.json`);
       const problems = manifestProblems(file, launcherPath, env.extensionIds);
       if (problems.length === 0) valid++;
-      checks.push(problems.length ? { level: "warn", text: `${file}: ${problems.join(", ")}` } : { level: "ok", text: `Host nativo registrato: ${file}` });
+      checks.push(
+        problems.length ? { level: "warn", text: `${file}: ${problems.join(", ")}` } : { level: "ok", text: t("doctor.hostRegistered", { where: file }) },
+      );
     }
   }
-  if (valid === 0) checks.push({ level: "fail", text: `Nessun browser ha l'host nativo registrato correttamente: ${REINSTALL}.` });
-  else if (checks.some((c) => c.level === "warn")) checks.push({ level: "warn", text: `Per i browser segnalati sopra, ${REINSTALL}.` });
+  if (valid === 0) checks.push({ level: "fail", text: t("doctor.noBrowser", { reinstall: reinstall() }) });
+  else if (checks.some((c) => c.level === "warn")) checks.push({ level: "warn", text: t("doctor.fixBrowsers", { reinstall: reinstall() }) });
   return checks;
 }
 
 /** Checks that the launcher script exists and points to a Node and a hub that are still there. */
 function launcherChecks(env: DoctorEnv, launcherPath: string): Check[] {
-  if (!fs.existsSync(launcherPath)) return [{ level: "fail", text: `Launcher ${launcherPath} assente: ${REINSTALL}.` }];
+  if (!fs.existsSync(launcherPath)) return [{ level: "fail", text: t("doctor.launcherMissing", { path: launcherPath, reinstall: reinstall() }) }];
   const parsed = parseLauncher(env.platform, fs.readFileSync(launcherPath, "utf8"));
-  if (!parsed) return [{ level: "fail", text: `Launcher ${launcherPath} non riconosciuto: ${REINSTALL}.` }];
+  if (!parsed) return [{ level: "fail", text: t("doctor.launcherUnknown", { path: launcherPath, reinstall: reinstall() }) }];
   const checks: Check[] = [];
-  if (!fs.existsSync(parsed.node)) checks.push({ level: "fail", text: `Il launcher usa ${parsed.node}, che non esiste più: ${REINSTALL}.` });
-  if (!fs.existsSync(parsed.script)) checks.push({ level: "fail", text: `Il launcher avvia ${parsed.script}, che non esiste: ${REINSTALL}.` });
+  if (!fs.existsSync(parsed.node)) checks.push({ level: "fail", text: t("doctor.launcherNode", { path: parsed.node, reinstall: reinstall() }) });
+  if (!fs.existsSync(parsed.script)) checks.push({ level: "fail", text: t("doctor.launcherScript", { path: parsed.script, reinstall: reinstall() }) });
   else if (![env.distDir, path.join(appDir(env.home), "host")].some((d) => path.resolve(parsed.script) === path.resolve(d, "hub.js")))
-    checks.push({ level: "warn", text: `L'host è registrato da un'altra cartella (${path.dirname(parsed.script)}): se vuoi usare questa, ${REINSTALL}.` });
+    checks.push({ level: "warn", text: t("doctor.otherFolder", { dir: path.dirname(parsed.script), reinstall: reinstall() }) });
   if (checks.length === 0) checks.push({ level: "ok", text: `Launcher: ${launcherPath}` });
   return checks;
 }
@@ -112,13 +117,13 @@ function mcpChecks(env: DoctorEnv): Check[] {
   try {
     cfg = readJson(file);
   } catch (e) {
-    return [{ level: "fail", text: `${file} illeggibile (${(e as Error).message}): ${REINSTALL}.` }];
+    return [{ level: "fail", text: t("doctor.unreadable", { file, error: (e as Error).message, reinstall: reinstall() }) }];
   }
   const entry = isObject(cfg) && isObject(cfg.mcpServers) ? cfg.mcpServers[MCP_SERVER_NAME] : undefined;
-  if (!isObject(entry)) return [{ level: "fail", text: `${file} non contiene il server "${MCP_SERVER_NAME}": ${REINSTALL}.` }];
+  if (!isObject(entry)) return [{ level: "fail", text: t("doctor.mcpMissing", { file, server: MCP_SERVER_NAME, reinstall: reinstall() }) }];
   const missing = [entry.command, Array.isArray(entry.args) ? entry.args[0] : undefined].filter((p) => typeof p !== "string" || !fs.existsSync(p));
-  if (missing.length) return [{ level: "fail", text: `Il server MCP in ${file} punta a file inesistenti (${missing.map(String).join(", ")}): ${REINSTALL}.` }];
-  return [{ level: "ok", text: `Server MCP registrato in ${file}` }];
+  if (missing.length) return [{ level: "fail", text: t("doctor.mcpBadPaths", { file, paths: missing.map(String).join(", "), reinstall: reinstall() }) }];
+  return [{ level: "ok", text: t("doctor.mcpOk", { file }) }];
 }
 
 /** Last `count` error lines of the hub log. */
@@ -133,14 +138,14 @@ export function recentErrors(log: string, count = 3): string[] {
 export async function runChecks(env: DoctorEnv): Promise<Check[]> {
   const checks: Check[] = [];
   const major = Number(/^v?(\d+)/.exec(env.nodeVersion)?.[1]);
-  checks.push(major >= 20 ? { level: "ok", text: `Node ${env.nodeVersion}` } : { level: "fail", text: `Node ${env.nodeVersion}: serve Node 20 o successivo.` });
+  checks.push(major >= 20 ? { level: "ok", text: `Node ${env.nodeVersion}` } : { level: "fail", text: t("doctor.nodeOld", { version: env.nodeVersion }) });
 
   const dir = appDir(env.home);
   if (!fs.existsSync(dir)) {
-    checks.push({ level: "fail", text: `${dir} non esiste: l'host non è installato, ${REINSTALL}.` });
+    checks.push({ level: "fail", text: t("doctor.noAppDir", { dir, reinstall: reinstall() }) });
     return checks;
   }
-  checks.push({ level: "ok", text: `Cartella dell'host: ${dir}` });
+  checks.push({ level: "ok", text: t("doctor.appDir", { dir }) });
 
   let copilotPath: unknown;
   let configOk = true;
@@ -148,22 +153,22 @@ export async function runChecks(env: DoctorEnv): Promise<Check[]> {
     copilotPath = (readJson(configPath(env.home)) as { copilotPath?: unknown }).copilotPath;
   } catch (e) {
     configOk = false;
-    checks.push({ level: "fail", text: `config.json illeggibile (${(e as Error).message}): ${REINSTALL}.` });
+    checks.push({ level: "fail", text: t("doctor.unreadable", { file: "config.json", error: (e as Error).message, reinstall: reinstall() }) });
   }
   if (typeof copilotPath === "string") {
     if (!fs.existsSync(copilotPath)) {
-      checks.push({ level: "fail", text: `Copilot CLI non trovato in ${copilotPath}: reinstallalo, poi ${REINSTALL}.` });
+      checks.push({ level: "fail", text: t("doctor.copilotMissing", { path: copilotPath, reinstall: reinstall() }) });
     } else {
       const r = await env.exec(copilotPath, ["--version"], 10_000);
       const version = r.out.trim().split("\n")[0];
       checks.push(
         r.ok
           ? { level: "ok", text: `Copilot CLI: ${copilotPath}${version ? ` (${version})` : ""}` }
-          : { level: "fail", text: `${copilotPath} --version non risponde: verifica che Copilot CLI funzioni dal terminale.` },
+          : { level: "fail", text: t("doctor.copilotBroken", { path: copilotPath }) },
       );
     }
   } else if (configOk) {
-    checks.push({ level: "fail", text: `config.json non indica copilotPath: ${REINSTALL}.` });
+    checks.push({ level: "fail", text: t("doctor.noCopilotPath", { reinstall: reinstall() }) });
   }
 
   const tokenFile = tokenPath(env.home);
@@ -174,11 +179,11 @@ export async function runChecks(env: DoctorEnv): Promise<Check[]> {
     // Reported below.
   }
   if (!token) {
-    checks.push({ level: "fail", text: `Token assente (${tokenFile}): ${REINSTALL}.` });
+    checks.push({ level: "fail", text: t("doctor.noToken", { file: tokenFile, reinstall: reinstall() }) });
   } else if (env.platform !== "win32" && (fs.statSync(tokenFile).mode & 0o777) !== 0o600) {
-    checks.push({ level: "warn", text: `Il token è leggibile da altri utenti: esegui chmod 600 ${tokenFile}.` });
+    checks.push({ level: "warn", text: t("doctor.tokenReadable", { file: tokenFile }) });
   } else {
-    checks.push({ level: "ok", text: "Token presente" });
+    checks.push({ level: "ok", text: t("doctor.tokenOk") });
   }
 
   const launcherPath = path.join(dir, launcherScript(env.platform, "node", "hub.js").fileName);
@@ -188,9 +193,9 @@ export async function runChecks(env: DoctorEnv): Promise<Check[]> {
 
   if (token) {
     const hub = await env.probeHub(socketPath(env.platform, env.home, env.user), token);
-    if (hub === "running") checks.push({ level: "ok", text: "Hub in esecuzione e raggiungibile" });
-    else if (hub === "down") checks.push({ level: "warn", text: "Hub non in esecuzione: apri il browser con l'estensione e il side panel." });
-    else checks.push({ level: "fail", text: `L'hub rifiuta il token (${hub.authError}): ${REINSTALL}, poi chiudi e riapri il browser.` });
+    if (hub === "running") checks.push({ level: "ok", text: t("doctor.hubRunning") });
+    else if (hub === "down") checks.push({ level: "warn", text: t("doctor.hubDown") });
+    else checks.push({ level: "fail", text: t("doctor.hubRefuses", { error: hub.authError, reinstall: reinstall() }) });
   }
 
   let log = "";
@@ -200,7 +205,7 @@ export async function runChecks(env: DoctorEnv): Promise<Check[]> {
     // No log yet.
   }
   const errors = recentErrors(log);
-  if (errors.length) checks.push({ level: "warn", text: `Errori recenti in ${logPath(env.home)}:\n    ${errors.join("\n    ")}` });
+  if (errors.length) checks.push({ level: "warn", text: t("doctor.recentErrors", { file: logPath(env.home), lines: errors.join("\n    ") }) });
   return checks;
 }
 

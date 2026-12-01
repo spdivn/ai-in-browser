@@ -8,7 +8,7 @@ import path from "node:path";
 
 export const root = path.resolve(import.meta.dirname, "..");
 const extensionDir = path.join(root, "dist", "extension");
-const HOST_NAME = "com.github.copilot_in_browser";
+const HOST_NAME = "dev.spdivn.ai_pilot";
 
 export interface Step {
   tool: string;
@@ -175,7 +175,8 @@ export const test = base.extend<{ panel: Panel; openSite: (file: string) => Prom
 
   panel: async ({ ext }, use, testInfo) => {
     const { context, sw } = ext;
-    await sw.evaluate(() => chrome.storage.local.set({ perm: { mode: "ask", allowlist: [] } }));
+    // Several tests run scripts: the setting is off by default.
+    await sw.evaluate(() => chrome.storage.local.set({ perm: { mode: "ask", allowlist: [] }, scripts: true }));
     const id = new URL(sw.url()).host;
     const page = await context.newPage();
     await page.goto(`chrome-extension://${id}/sidepanel.html`);

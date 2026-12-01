@@ -18,6 +18,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test:e2e": "node scripts/build.mjs && playwright test",
+    "store-assets": "node scripts/build.mjs && playwright test -c store/playwright.config.ts",
     "version": "node scripts/sync-version.mjs && git add extension/static/manifest.json"
   },
   "dependencies": {

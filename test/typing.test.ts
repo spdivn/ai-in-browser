@@ -2,6 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasFocus, typeRef } from "../extension/src/background/page-scripts";
 import { fakeChrome } from "./chrome-debugger.fake";
+import { pageTexts } from "../extension/src/background/page-texts";
+
+const tx = pageTexts();
 
 vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {}, pointAt: async () => {} }));
 
@@ -24,7 +27,7 @@ describe("animated typing in fields", () => {
     let changes = 0;
     el.addEventListener("input", () => seen.push(el.value));
     el.addEventListener("change", () => changes++);
-    expect(await typeRef("e1", "ciao", true)).toMatchObject({ ok: true });
+    expect(await typeRef(tx, "e1", "ciao", true)).toMatchObject({ ok: true });
     expect(seen).toEqual(["c", "ci", "cia", "ciao"]);
     expect(changes).toBe(1);
   });
@@ -33,14 +36,14 @@ describe("animated typing in fields", () => {
     const area = field("<textarea></textarea>");
     let inputs = 0;
     area.addEventListener("input", () => inputs++);
-    await typeRef("e1", "x".repeat(700), true);
+    await typeRef(tx, "e1", "x".repeat(700), true);
     expect(area.value).toHaveLength(700);
     expect(inputs).toBe(70);
 
     const number = field('<input type="number">');
     let events = 0;
     number.addEventListener("input", () => events++);
-    await typeRef("e1", "12.5", true);
+    await typeRef(tx, "e1", "12.5", true);
     expect(events).toBe(1);
   });
 

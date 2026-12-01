@@ -5,6 +5,9 @@ import { overlayView } from "../extension/src/background/overlay-labels";
 import { describeAction } from "../extension/src/background/permissions";
 import { markUntrusted } from "../extension/src/background/untrusted";
 import { fakeChrome } from "./chrome-debugger.fake";
+import { pageTexts } from "../extension/src/background/page-texts";
+
+const tx = pageTexts();
 
 vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {}, pointAt: async () => {} }));
 
@@ -18,13 +21,13 @@ describe("browser_audit", () => {
       <button class="icon"></button><button>Ok</button><a href="/x"><img src="c.png" alt="Home"></a>
       <div id="d"></div><div id="d"></div>
       <div hidden><button></button></div>`;
-    const report = auditPage();
+    const report = auditPage(tx);
     expect(report).toContain("lang");
-    expect(report).toContain('Immagini senza alt (1)\n- img[src="a.png"]');
-    expect(report).toContain('Campi senza etichetta (1)\n- input[name="email"]');
-    expect(report).toContain("Pulsanti e link senza nome accessibile (1)\n- button.icon");
-    expect(report).toContain("#d usato 2 volte");
-    expect(report).toContain("h1 seguito da h3");
+    expect(report).toContain('Images without alt (1)\n- img[src="a.png"]');
+    expect(report).toContain('Fields without a label (1)\n- input[name="email"]');
+    expect(report).toContain("Buttons and links without an accessible name (1)\n- button.icon");
+    expect(report).toContain("#d used 2 times");
+    expect(report).toContain("h1 followed by h3");
   });
 
   it("says so when there is nothing to report", () => {
@@ -32,7 +35,7 @@ describe("browser_audit", () => {
     document.title = "T";
     document.head.innerHTML += `<meta name="viewport" content="width=device-width">`;
     document.body.innerHTML = "<h1>Titolo</h1><button>Ok</button>";
-    expect(auditPage()).toMatch(/^Nessun problema trovato\./);
+    expect(auditPage(tx)).toMatch(/^No problems found\./);
   });
 
   it("is page content, as are the performance figures", () => {
@@ -92,7 +95,7 @@ describe("browser_emulate", () => {
     expect(text).toContain("colorScheme=dark");
     expect(text).toContain("network=offline");
     expect(text).toContain("a.it");
-    expect(describeAction("browser_emulate", {}, "https://a.it/")).toMatch(/Ripristinare/);
-    expect(overlayView("browser_emulate", {})?.label).toBe("Emulazione");
+    expect(describeAction("browser_emulate", {}, "https://a.it/")).toMatch(/Restore/);
+    expect(overlayView("browser_emulate", {})?.label).toBe("Emulating");
   });
 });

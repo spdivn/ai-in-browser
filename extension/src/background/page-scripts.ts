@@ -6,7 +6,10 @@ export type PageResult = { ok: true; text: string } | { ok: false; error: string
 type RefWindow = { __cibSeq?: number; __cibRefs?: Map<string, Element> };
 
 /** Runs in the page: describes it as headings, text and interactive elements, each of these with a ref the click and type tools can use. */
-export function readPage(): string {
+export function readPage(tx: Record<string, string>): string {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -94,7 +97,7 @@ export function readPage(): string {
   let count = 0;
   for (const el of deepAll(root, `h1,h2,h3,h4,h5,h6,${INTERACTIVE}`)) {
     if (count >= 500) {
-      lines.push("… (troncato)");
+      lines.push(f("ps.truncated"));
       break;
     }
     if (isHidden(el)) continue;
@@ -124,12 +127,15 @@ export function readPage(): string {
     lines.push(line);
   }
   const out = lines.join("\n");
-  const marker = "\n… (troncato)";
+  const marker = `\n${f("ps.truncated")}`;
   return out.length > MAX ? out.slice(0, MAX - marker.length) + marker : out;
 }
 
 /** `next`: where the following call should start, when the page did not fit. */
-export function getPageText(offset = 0): { url: string; title: string; text: string; selection: string; total: number; next?: number } {
+export function getPageText(
+  tx: Record<string, string>,
+  offset = 0,
+): { url: string; title: string; text: string; selection: string; total: number; next?: number } {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -151,7 +157,7 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
   const raw = deepText(root)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  const marker = "\n… (troncato)";
+  const marker = `\n${tx["ps.truncated"]}`;
   const from = Math.max(0, Math.floor(offset) || 0);
   const cut = raw.length - from > MAX;
   const end = cut ? from + MAX - marker.length : raw.length;
@@ -166,7 +172,10 @@ export function getPageText(offset = 0): { url: string; title: string; text: str
 }
 
 /** Runs in the page: lists its links, optionally only those containing a filter. */
-export function getLinks(filter: string | null): string {
+export function getLinks(tx: Record<string, string>, filter: string | null): string {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -184,7 +193,7 @@ export function getLinks(filter: string | null): string {
   for (const a of deepAll(document, "a[href]") as HTMLAnchorElement[]) {
     if (!/^https?:/i.test(a.href)) continue;
     const label = (a.getAttribute("aria-label") || a.textContent || a.title || "").replace(/\s+/g, " ").trim().slice(0, 100);
-    const line = `${label || "(senza testo)"} -> ${a.href}`;
+    const line = `${label || f("ps.noText")} -> ${a.href}`;
     if (seen.has(line) || !line.toLowerCase().includes(needle)) continue;
     seen.add(line);
     if (lines.length >= MAX) {
@@ -193,12 +202,15 @@ export function getLinks(filter: string | null): string {
     }
     lines.push(line);
   }
-  if (more) lines.push("… (troncato: usa filter)");
-  return lines.join("\n") || "Nessun link trovato.";
+  if (more) lines.push(f("ps.linksCut"));
+  return lines.join("\n") || f("ps.noLinks");
 }
 
 /** Runs in the page: converts its tables into markdown. */
-export function getTables(): string {
+export function getTables(tx: Record<string, string>): string {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -220,29 +232,38 @@ export function getTables(): string {
     /** One markdown row, padded to the table's width. */
     const line = (r: string[]) => `| ${Array.from({ length: width }, (_, c) => r[c] ?? "").join(" | ")} |`;
     const caption = table.caption ? `: ${cell(table.caption)}` : "";
-    out.push([`Tabella ${i + 1}${caption}`, line(rows[0]!), line(Array(width).fill("---")), ...rows.slice(1).map(line)].join("\n"));
+    out.push([`${f("ps.table", { n: i + 1 })}${caption}`, line(rows[0]!), line(Array(width).fill("---")), ...rows.slice(1).map(line)].join("\n"));
   });
   const text = out.join("\n\n");
-  if (!text) return "Nessuna tabella trovata.";
-  return text.length > MAX ? `${text.slice(0, MAX)}\n… (troncato)` : text;
+  if (!text) return f("ps.noTables");
+  return text.length > MAX ? `${text.slice(0, MAX)}\n${f("ps.truncated")}` : text;
 }
 
 /** The element's box in document CSS px, after scrolling it into view. */
-export function refRect(ref: string): { ok: true; x: number; y: number; width: number; height: number } | { ok: false; error: string } {
+export function refRect(
+  tx: Record<string, string>,
+  ref: string,
+): { ok: true; x: number; y: number; width: number; height: number } | { ok: false; error: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const el = (window as unknown as RefWindow).__cibRefs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
-    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, error: f("ps.stale", { ref }) };
   el.scrollIntoView?.({ block: "center" });
   const r = el.getBoundingClientRect();
-  if (r.width === 0 || r.height === 0) return { ok: false, error: `L'elemento ${ref} non è visibile.` };
+  if (r.width === 0 || r.height === 0) return { ok: false, error: f("ps.notVisible", { ref }) };
   return { ok: true, x: r.left + window.scrollX, y: r.top + window.scrollY, width: r.width, height: r.height };
 }
 
 /** Centres of two elements in the same viewport, for a trusted drag. */
 export function dragPoints(
+  tx: Record<string, string>,
   from: string,
   to: string,
 ): { ok: true; from: { x: number; y: number }; to: { x: number; y: number } } | { ok: false; error: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const refs = (window as unknown as RefWindow).__cibRefs;
   /** The element a ref points to, only while it is still in the page and still carries that ref. */
   const find = (ref: string) => {
@@ -251,7 +272,7 @@ export function dragPoints(
   };
   const a = find(from);
   const b = find(to);
-  if (!a || !b) return { ok: false, error: `Ref non valido o scaduto (${a ? to : from}): richiama browser_read_page.` };
+  if (!a || !b) return { ok: false, error: f("ps.stale", { ref: a ? to : from }) };
   a.scrollIntoView?.({ block: "center" });
   b.scrollIntoView?.({ block: "nearest" });
   /** The viewport coordinates of the middle of an element. */
@@ -262,13 +283,15 @@ export function dragPoints(
   const points = { from: centre(a), to: centre(b) };
   /** Whether a point is within the visible viewport. */
   const inside = (p: { x: number; y: number }) => p.x >= 0 && p.y >= 0 && p.x <= window.innerWidth && p.y <= window.innerHeight;
-  if (!inside(points.from) || !inside(points.to))
-    return { ok: false, error: "I due elementi non stanno insieme nella finestra: scorri o ingrandisci il viewport." };
+  if (!inside(points.from) || !inside(points.to)) return { ok: false, error: f("ps.dragApart") };
   return { ok: true, ...points };
 }
 
 /** Runs in the page: finds elements by text, label or CSS selector and gives each a ref. */
-export function findElements(query: string): string {
+export function findElements(tx: Record<string, string>, query: string): string {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -319,7 +342,7 @@ export function findElements(query: string): string {
         !isHidden(el),
     );
   }
-  if (matches.length === 0) return `Nessun elemento trovato per: ${query}`;
+  if (matches.length === 0) return f("ps.noMatch", { query });
   return matches
     .slice(0, 20)
     .map((el) => {
@@ -336,22 +359,27 @@ export function findElements(query: string): string {
 }
 
 /** Runs in the page: scrolls to the element with this ref and clicks it. */
-export function clickRef(ref: string): PageResult {
+export function clickRef(tx: Record<string, string>, ref: string): PageResult {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const refs = (window as unknown as RefWindow).__cibRefs;
   const el = refs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
-    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, error: f("ps.stale", { ref }) };
   el.scrollIntoView?.({ block: "center" });
   (el as HTMLElement).focus?.();
   if (el instanceof HTMLElement) el.click();
   else el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, view: window }));
-  return { ok: true, text: `Click eseguito su ${ref}.` };
+  return { ok: true, text: f("ps.clicked", { ref }) };
 }
 
-export function typeRef(ref: string, value: string): PageResult;
-export function typeRef(ref: string, value: string, animate: boolean): PageResult | Promise<PageResult>;
+export function typeRef(tx: Record<string, string>, ref: string, value: string): PageResult;
+export function typeRef(tx: Record<string, string>, ref: string, value: string, animate: boolean): PageResult | Promise<PageResult>;
 /** With `animate`, text fields fill up like under a keyboard before the final value is checked. */
-export function typeRef(ref: string, value: string, animate = false): PageResult | Promise<PageResult> {
+export function typeRef(tx: Record<string, string>, ref: string, value: string, animate = false): PageResult | Promise<PageResult> {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Passwords, card data and one-time codes: the value is never returned.
   const isSecret = (el: Element): boolean =>
     el instanceof HTMLInputElement &&
@@ -360,8 +388,7 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
       /cvv|cvc|card.?number|iban|otp/i.test(`${el.name} ${el.id}`));
   const refs = (window as unknown as RefWindow).__cibRefs;
   const el = refs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
-    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, error: f("ps.stale", { ref }) };
   /** Collapses spaces, shortens and quotes a value for one output line. */
   const q = (s: unknown) =>
     JSON.stringify(
@@ -383,9 +410,8 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
     else t.value = v;
   };
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-    if (el instanceof HTMLInputElement && NOT_TEXT.includes(el.type))
-      return { ok: false, error: `L'elemento ${ref} è un input di tipo ${el.type}: usa browser_click.` };
-    if (el.disabled || (!(el instanceof HTMLSelectElement) && el.readOnly)) return { ok: false, error: `L'elemento ${ref} è disabilitato o di sola lettura.` };
+    if (el instanceof HTMLInputElement && NOT_TEXT.includes(el.type)) return { ok: false, error: f("ps.notText", { ref, type: el.type }) };
+    if (el.disabled || (!(el instanceof HTMLSelectElement) && el.readOnly)) return { ok: false, error: f("ps.disabled", { ref }) };
     el.scrollIntoView?.({ block: "center" });
     el.focus?.();
     if (el instanceof HTMLSelectElement) {
@@ -396,21 +422,21 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
       if (!opt) {
         const labels = opts.slice(0, 20).map((o) => q(o.label || o.text));
         if (opts.length > 20) labels.push("…");
-        return { ok: false, error: `Opzione non trovata. Opzioni: ${labels.join(", ")}` };
+        return { ok: false, error: f("ps.noOption", { list: labels.join(", ") }) };
       }
       setValue(el, opt.value);
       fire(el);
-      return { ok: true, text: `Opzione ${q(opt.label || opt.text)} selezionata in ${ref}.` };
+      return { ok: true, text: f("ps.selected", { label: q(opt.label || opt.text), ref }) };
     }
     /** Writes the value, notifies the page and reports whether the field kept it. */
     const commit = (): PageResult => {
       setValue(el, value);
       fire(el);
       if (el.value !== value) {
-        const actual = isSecret(el) ? "(nascosto)" : q(el.value);
-        return { ok: false, error: `Il campo ${ref} non ha accettato il valore; valore attuale: ${actual}.` };
+        const actual = isSecret(el) ? f("ps.hidden") : q(el.value);
+        return { ok: false, error: f("ps.rejected", { ref, actual }) };
       }
-      return { ok: true, text: `Testo inserito in ${ref}.` };
+      return { ok: true, text: f("ps.typed", { ref }) };
     };
     // Number, date and similar inputs reject half-written values.
     const typable = el instanceof HTMLTextAreaElement || ["text", "search", "email", "url", "tel", "password"].includes(el.type);
@@ -450,9 +476,9 @@ export function typeRef(ref: string, value: string, animate = false): PageResult
       el.textContent = value;
       el.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    return { ok: true, text: `Testo inserito in ${ref}.` };
+    return { ok: true, text: f("ps.typed", { ref }) };
   }
-  return { ok: false, error: `L'elemento ${ref} non è un campo di testo.` };
+  return { ok: false, error: f("ps.notField", { ref }) };
 }
 
 /** Focuses a contenteditable and selects its content so trusted input (CDP) replaces it; not ok for other elements. */
@@ -493,19 +519,21 @@ export function editableText(ref: string): PageResult {
 }
 
 /** With `smooth` (and a visible page) the page glides, and the result resolves once it stopped. */
-export function scrollPage(direction: string, ref?: string | null): PageResult;
-export function scrollPage(direction: string, ref: string | null, smooth: boolean): PageResult | Promise<PageResult>;
+export function scrollPage(tx: Record<string, string>, direction: string, ref?: string | null): PageResult;
+export function scrollPage(tx: Record<string, string>, direction: string, ref: string | null, smooth: boolean): PageResult | Promise<PageResult>;
 /** Runs in the page: scrolls the page or an element in a direction and reports where it ended up. */
-export function scrollPage(direction: string, ref?: string | null, smooth = false): PageResult | Promise<PageResult> {
+export function scrollPage(tx: Record<string, string>, direction: string, ref?: string | null, smooth = false): PageResult | Promise<PageResult> {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const glide = smooth && document.visibilityState !== "hidden" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const behavior: ScrollBehavior = glide ? "smooth" : "auto";
   if (ref) {
     const refs = (window as unknown as RefWindow).__cibRefs;
     const el = refs?.get(ref);
-    if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
-      return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+    if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, error: f("ps.stale", { ref }) };
     el.scrollIntoView?.({ block: "center", behavior });
-    return { ok: true, text: `Elemento ${ref} visibile.` };
+    return { ok: true, text: f("ps.inView", { ref }) };
   }
   const page = Math.round(window.innerHeight * 0.8);
   const side = Math.round(window.innerWidth * 0.8);
@@ -514,11 +542,11 @@ export function scrollPage(direction: string, ref?: string | null, smooth = fals
   else if (direction === "left") window.scrollBy({ left: -side, behavior });
   else if (direction === "right") window.scrollBy({ left: side, behavior });
   else window.scrollBy({ top: direction === "up" ? -page : page, behavior });
-  const names: Record<string, string> = { up: "su", down: "giù", top: "in cima", bottom: "in fondo", left: "a sinistra", right: "a destra" };
+  const known = ["up", "down", "top", "bottom", "left", "right"];
   /** The result describing the final scroll position. */
   const done = (): PageResult => {
     const where = direction === "left" || direction === "right" ? `x=${Math.round(window.scrollX)}` : `y=${Math.round(window.scrollY)}`;
-    return { ok: true, text: `Scroll ${names[direction] ?? "giù"} (${where}).` };
+    return { ok: true, text: f("ps.scrolled", { direction: f(`ps.dir.${known.includes(direction) ? direction : "down"}`), where }) };
   };
   if (!glide) return done();
   return new Promise((resolve) => {
@@ -562,19 +590,21 @@ export function fullPageMetrics(): { width: number; height: number; extra: numbe
 }
 
 /** Scrolls a ref into view and returns its centre in viewport CSS px, for trusted mouse input. */
-export function refPoint(ref: string): { ok: true; x: number; y: number } | { ok: false; error: string } {
+export function refPoint(tx: Record<string, string>, ref: string): { ok: true; x: number; y: number } | { ok: false; error: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const refs = (window as unknown as RefWindow).__cibRefs;
   const el = refs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref)
-    return { ok: false, error: `Ref non valido o scaduto (${ref}): richiama browser_read_page.` };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, error: f("ps.stale", { ref }) };
   el.scrollIntoView?.({ block: "center" });
   const r = el.getBoundingClientRect();
-  if (r.width === 0 && r.height === 0) return { ok: false, error: `L'elemento ${ref} non è visibile.` };
+  if (r.width === 0 && r.height === 0) return { ok: false, error: f("ps.notVisible", { ref }) };
   return { ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
 }
 
 /** Whether the page shows `text` and/or a visible element matching `selector` (state "gone": shows neither). */
-export function waitCheck(text: string | null, selector: string | null, state: string): { met: boolean; error?: string } {
+export function waitCheck(tx: Record<string, string>, text: string | null, selector: string | null, state: string): { met: boolean; error?: string } {
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -613,7 +643,7 @@ export function waitCheck(text: string | null, selector: string | null, state: s
       root.querySelector(selector);
       els = deepAll(root, selector);
     } catch {
-      return { met: false, error: `Selettore CSS non valido: ${selector}` };
+      return { met: false, error: (tx["ps.badSelector"] ?? "").replace("{selector}", selector) };
     }
     present &&= els.some((el) => !isHidden(el));
   }

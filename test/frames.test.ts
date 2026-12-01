@@ -40,11 +40,11 @@ describe("tools on frame refs", () => {
     frameHref = "about:srcdoc";
     expect((await tools.resolveTarget("browser_click", { ref: "f5e1" })).url).toBe("https://shop.it/");
     frameHref = undefined;
-    await expect(tools.resolveTarget("browser_click", { ref: "f5e1" })).rejects.toThrow("Frame non più disponibile");
+    await expect(tools.resolveTarget("browser_click", { ref: "f5e1" })).rejects.toThrow("Frame no longer available");
   });
 
   it("cannot straddle frames, nor use trusted mouse input", async () => {
-    await expect(tools.resolveTarget("browser_fill_form", { fields: [{ ref: "e1" }, { ref: "f5e1" }] })).rejects.toThrow("stesso frame");
+    await expect(tools.resolveTarget("browser_fill_form", { fields: [{ ref: "e1" }, { ref: "f5e1" }] })).rejects.toThrow("same frame");
     for (const [name, args] of [
       ["browser_hover", { ref: "f5e1" }],
       ["browser_click", { ref: "f5e1", button: "right" }],

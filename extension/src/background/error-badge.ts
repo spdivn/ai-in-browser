@@ -1,5 +1,6 @@
 /** A red count on the toolbar icon for the tabs whose page threw. Off unless the user turns it on. */
 import { t } from "../i18n";
+import { PRODUCT_NAME } from "../../../shared/constants";
 
 const MATCHES = ["http://*/*", "https://*/*"];
 const SCRIPTS: chrome.scripting.RegisteredContentScript[] = [
@@ -47,5 +48,5 @@ export function showErrors(show: boolean): void {
 export function clearErrors(tabId: number): void {
   if (!counts.delete(tabId)) return;
   unpaint(tabId);
-  quietly(chrome.action.setTitle({ tabId, title: "Copilot in Browser" }));
+  quietly(chrome.action.setTitle({ tabId, title: PRODUCT_NAME }));
 }

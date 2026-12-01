@@ -23,7 +23,7 @@ async function join(tabId: number): Promise<void> {
 /** Never fails: some windows (apps, popups) have no groups, and the tool must work anyway. The tab is not activated. */
 export function joinGroup(tabId: number | undefined): Promise<void> {
   if (tabId === undefined) return Promise.resolve();
-  const run = chain.then(() => join(tabId)).catch((e) => console.warn("Tab non raggruppata", e));
+  const run = chain.then(() => join(tabId)).catch((e) => console.warn("Tab not grouped", e));
   chain = run;
   return run;
 }

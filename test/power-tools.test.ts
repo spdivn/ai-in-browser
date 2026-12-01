@@ -4,6 +4,9 @@ import { fakeChrome } from "./chrome-debugger.fake";
 import { getLinks, getPageText, getTables, scrollPage } from "../extension/src/background/page-scripts";
 import { describeAction } from "../extension/src/background/permissions";
 import { overlayView } from "../extension/src/background/overlay-labels";
+import { pageTexts } from "../extension/src/background/page-texts";
+
+const tx = pageTexts();
 
 vi.mock("../extension/src/background/overlay", () => ({ hideOverlay: async () => false, glideCursor: async () => {}, pointAt: async () => {} }));
 
@@ -37,33 +40,33 @@ afterEach(() => {
 describe("new page scripts", () => {
   it("pages through long text", () => {
     document.body.textContent = "a".repeat(25_000);
-    const first = getPageText();
+    const first = getPageText(tx);
     expect(first.text).toHaveLength(20_000);
     expect(first.total).toBe(25_000);
-    const rest = getPageText(first.next);
+    const rest = getPageText(tx, first.next);
     expect(first.next! + rest.text.length).toBe(25_000);
     expect(rest.next).toBeUndefined();
   });
 
   it("lists web links once, filtered", () => {
     document.body.innerHTML = `<a href="https://a.it/x">Uno</a><a href="https://a.it/x">Uno</a><a href="https://b.it/">Due</a><a href="javascript:void 0">no</a>`;
-    expect(getLinks(null)).toBe("Uno -> https://a.it/x\nDue -> https://b.it/");
-    expect(getLinks("b.it")).toBe("Due -> https://b.it/");
-    expect(getLinks("zzz")).toBe("Nessun link trovato.");
+    expect(getLinks(tx, null)).toBe("Uno -> https://a.it/x\nDue -> https://b.it/");
+    expect(getLinks(tx, "b.it")).toBe("Due -> https://b.it/");
+    expect(getLinks(tx, "zzz")).toBe("No links found.");
   });
 
   it("renders tables as markdown, escaping pipes", () => {
     document.body.innerHTML = `<table><caption>T</caption><tr><th>a</th><th>b</th></tr><tr><td>1|2</td></tr></table>`;
-    expect(getTables()).toBe("Tabella 1: T\n| a | b |\n| --- | --- |\n| 1\\|2 |  |");
+    expect(getTables(tx)).toBe("Table 1: T\n| a | b |\n| --- | --- |\n| 1\\|2 |  |");
     document.body.innerHTML = "<p>x</p>";
-    expect(getTables()).toBe("Nessuna tabella trovata.");
+    expect(getTables(tx)).toBe("No tables found.");
   });
 
   it("scrolls to the ends and sideways", () => {
     const to = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     const by = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
-    expect(scrollPage("top")).toMatchObject({ ok: true, text: expect.stringContaining("in cima") });
-    expect(scrollPage("right")).toMatchObject({ ok: true, text: expect.stringContaining("a destra") });
+    expect(scrollPage(tx, "top")).toMatchObject({ ok: true, text: expect.stringContaining("to the top") });
+    expect(scrollPage(tx, "right")).toMatchObject({ ok: true, text: expect.stringContaining("right") });
     expect(to).toHaveBeenCalled();
     expect(by).toHaveBeenCalledWith({ left: expect.any(Number), behavior: "auto" });
   });
@@ -118,8 +121,11 @@ describe("new tool execution", () => {
     fake.chrome.debugger.sendCommand.mockClear();
     await exec("browser_press_key", { key: "7" }, 1);
     expect(calls("Input.dispatchKeyEvent")[0]).toMatchObject({ text: "7", code: "Digit7" });
-    expect(await exec("browser_press_key", { key: "F13" }, 1)).toMatchObject({ ok: false, error: expect.stringContaining("Tasto") });
-    expect(await exec("browser_press_key", { key: "a", modifiers: "Super" }, 1)).toMatchObject({ ok: false, error: expect.stringContaining("Modificatore") });
+    expect(await exec("browser_press_key", { key: "F13" }, 1)).toMatchObject({ ok: false, error: expect.stringContaining("Unsupported key") });
+    expect(await exec("browser_press_key", { key: "a", modifiers: "Super" }, 1)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Unsupported modifier"),
+    });
   });
 
   it("arms the answer for dialogs opened later, and records them", async () => {
@@ -127,22 +133,22 @@ describe("new tool execution", () => {
       if (method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
       return {};
     });
-    expect(textOf(await exec("browser_dialog", { action: "accept", text: "ciao" }, 1))).toContain("accettate");
+    expect(textOf(await exec("browser_dialog", { action: "accept", text: "ciao" }, 1))).toContain("accepted");
     fake.chrome.debugger.sendCommand.mockClear();
     fake.emit(1, "Page.javascriptDialogOpening", { type: "prompt", message: "Nome?" });
     expect(calls("Page.handleJavaScriptDialog")).toEqual([{ accept: true, promptText: "ciao" }]);
-    expect(textOf(await exec("browser_console", {}, 1))).toBe("[dialog] prompt: Nome? → accettata");
+    expect(textOf(await exec("browser_console", {}, 1))).toBe("[dialog] prompt: Nome? → accepted");
   });
 
   it("answers a dialog already open on a held tab", async () => {
-    expect(textOf(await exec("browser_dialog", { action: "dismiss" }, 1))).toBe("Finestra di dialogo annullata.");
+    expect(textOf(await exec("browser_dialog", { action: "dismiss" }, 1))).toBe("Dialog dismissed.");
     expect(calls("Page.handleJavaScriptDialog")).toEqual([{ accept: false }]);
   });
 
   it("passes no undefined argument to page scripts (Chrome cannot serialize it)", async () => {
     page.scrollPage = { ok: true, text: "ok" };
     await exec("browser_scroll", {}, 1);
-    expect(fake.chrome.scripting.executeScript.mock.calls.at(-1)![0].args).toEqual(["down", null, true]);
+    expect(fake.chrome.scripting.executeScript.mock.calls.at(-1)![0].args.slice(1)).toEqual(["down", null, true]);
   });
 
   it("captures one element", async () => {
@@ -163,10 +169,10 @@ describe("new tool execution", () => {
 describe("descriptions of the new actions", () => {
   it("show what the user approves", () => {
     const url = "https://a.it/";
-    expect(describeAction("browser_click", { ref: "e1", button: "right" }, url)).toContain("Click destro");
+    expect(describeAction("browser_click", { ref: "e1", button: "right" }, url)).toContain("Right-click");
     expect(describeAction("browser_drag", { ref: "e1", toRef: "e2" }, url)).toContain("e2");
     expect(describeAction("browser_dialog", { action: "accept", text: "sì" }, url)).toContain('"sì"');
-    expect(describeAction("browser_dialog", { action: "dismiss" }, url)).toContain("Annullare");
+    expect(describeAction("browser_dialog", { action: "dismiss" }, url)).toContain("Dismiss");
     expect(describeAction("browser_press_key", { key: "a", modifiers: "Control" }, url)).toContain("Control+a");
     expect(overlayView("browser_drag", { ref: "e1" })).toMatchObject({ ref: "e1", click: true });
     expect(overlayView("browser_dialog", { action: "accept" })).toBeNull();

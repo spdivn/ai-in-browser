@@ -73,7 +73,10 @@ const pickEl = $<HTMLButtonElement>("pick");
 /** The blocks of the last prompt sent from this panel, for "regenerate". */
 let lastBlocks: PromptBlock[] | undefined;
 const selectionEl = $<HTMLInputElement>("selection-button");
-let cwd = "";
+/** A notice to show once the session restarted by `/folder` is ready. */
+let afterRestart = "";
+/** The folder the user opened with `/folder`, which Copilot may read (storage key `folder`). */
+let folder = "";
 const chatEmptyEl = $("chat-empty");
 const schemeEl = $<HTMLSelectElement>("scheme");
 const themesEl = $<HTMLFieldSetElement>("themes");
@@ -164,7 +167,7 @@ let recall = -1;
 let draft = "";
 
 const settingsReady = chrome.storage.local
-  .get(["perm", "cwd", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "instructions", "selectionButton"])
+  .get(["perm", "folder", "debug", "chats", "theme", "lang", "promptHistory", "savedPrompts", "instructions", "selectionButton"])
   .then((r) => {
     instructions = (r.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
     savedPrompts = (r.savedPrompts as SavedPrompt[] | undefined) ?? [];
@@ -178,7 +181,7 @@ const settingsReady = chrome.storage.local
     renderChats();
     perm = (r.perm as PermissionState | undefined) ?? DEFAULT_PERMISSIONS;
     setMode(perm.mode);
-    cwd = (r.cwd as string | undefined) ?? "";
+    folder = (r.folder as string | undefined) ?? "";
     setDebug(r.debug === true);
   })
   .catch(() => {});
@@ -709,10 +712,10 @@ const slashListEl = $("slash-list");
 function renderSlash(reset = true): void {
   if (reset) {
     const value = inputEl.value;
-    menu = menuDismissed ? [] : menuEntries(value, savedPrompts, copilotCommands);
-    const missing = value.endsWith(" ") ? missingArgument(value, savedPrompts, copilotCommands) : undefined;
+    menu = menuDismissed ? [] : menuEntries(value, savedPrompts, menuCommands());
+    const missing = value.endsWith(" ") ? missingArgument(value, savedPrompts, menuCommands()) : undefined;
     if (!menuDismissed && missing) menu = [{ kind: "hint", name: value.trim(), detail: t(`menu.type.${missing}`) }];
-    else if (!menuDismissed && menu.length === 0) menu = argEntries(value, savedPrompts, copilotCommands, models);
+    else if (!menuDismissed && menu.length === 0) menu = argEntries(value, savedPrompts, menuCommands(), models);
     menuIndex = Math.max(
       0,
       menu.findIndex((e) => e.command === "model" && e.arg === modelEl.value),
@@ -895,9 +898,46 @@ function switchModel(): void {
   void chrome.storage.local.set({ model: modelEl.value });
 }
 
+/** Copilot's commands plus the panel's own `/folder`, as the command menu offers them. */
+function menuCommands(): CommandInfo[] {
+  const own: CommandInfo = { name: "folder", description: t("folder.command"), hint: "<path> | off" };
+  return [...copilotCommands.filter((c) => c.name !== own.name), own];
+}
+
+/** `/folder <path>` opens a local folder Copilot may read, `/folder off` closes it, `/folder` alone says which is open. */
+function folderCommand(typed: string): boolean {
+  const match = /^\/folder(?:\s+(.*))?$/.exec(typed);
+  if (!match || savedPrompts.some((p) => p.name === "folder")) return false;
+  const arg = match[1]?.trim() ?? "";
+  inputEl.value = "";
+  renderSlash();
+  if (!arg) {
+    add("msg notice", openFolder ? t("folder.current", { path: openFolder }) : t("folder.none"));
+    return true;
+  }
+  rememberPrompt(typed);
+  if (arg.toLowerCase() === "off") closeFolder();
+  else {
+    afterRestart = t("folder.opening", { path: arg });
+    folder = arg;
+    void chrome.storage.local.set({ folder }).catch(() => {});
+    restart();
+  }
+  return true;
+}
+
+/** Closes the open folder: Copilot restarts without access to local files. */
+function closeFolder(): void {
+  if (!folder && !openFolder) return;
+  afterRestart = t("folder.closed");
+  folder = "";
+  void chrome.storage.local.remove("folder").catch(() => {});
+  restart();
+}
+
 /** Leaves a command that needs a text in the composer, saying which, instead of sending it to fail. */
 function askForText(typed: string): boolean {
-  if (!missingArgument(typed, savedPrompts, copilotCommands)) return false;
+  if (!missingArgument(typed, savedPrompts, menuCommands())) return false;
   inputEl.value = `${typed} `;
   menuDismissed = false;
   renderSlash();
@@ -940,7 +980,7 @@ function menuKey(e: KeyboardEvent): boolean {
     if (entry.kind === "hint") return false;
     // A complete name sends on Enter; otherwise Enter and Tab complete it.
     const complete = (entry.kind === "saved" || entry.kind === "command") && inputEl.value === `/${entry.name}`;
-    const opens = argChoices(entry.name, copilotCommands, models).length > 0 || missingArgument(inputEl.value, savedPrompts, copilotCommands);
+    const opens = argChoices(entry.name, menuCommands(), models).length > 0 || missingArgument(inputEl.value, savedPrompts, menuCommands());
     if (e.key === "Enter" && complete && !opens) return false;
     completeSlash(entry);
     return true;
@@ -974,11 +1014,13 @@ async function startSession(resumeId?: string, auto = false): Promise<void> {
   const { browserOnly } = await chrome.storage.local.get("browserOnly").catch(() => ({}) as { browserOnly?: unknown });
   const { contextTier, agent } = await chrome.storage.local.get(["contextTier", "agent"]).catch(() => ({}) as { contextTier?: unknown; agent?: unknown });
   const { model, effort } = await chrome.storage.local.get(["model", "effort"]).catch(() => ({}) as { model?: unknown; effort?: unknown });
+  // The hub reports a folder only when one is asked for.
+  if (!folder) renderFolder(undefined);
   post({
     type: "hub",
     msg: {
       type: "session.start",
-      cwd,
+      ...(folder ? { folder } : {}),
       ...(typeof model === "string" && model ? { model } : {}),
       ...(typeof effort === "string" && effort ? { effort } : {}),
       ...(resumeId ? { resumeId } : {}),
@@ -1127,6 +1169,18 @@ function restart(): void {
   void startSession(messagesEl.querySelector(".msg.user") ? currentChat : undefined);
 }
 
+const folderChipEl = $<HTMLButtonElement>("folder-chip");
+/** The folder the running session can read, as the hub reported it. */
+let openFolder: string | undefined;
+
+/** Shows the open folder as a chip in the composer; clicking it closes the folder. */
+function renderFolder(path: string | undefined): void {
+  openFolder = path;
+  folderChipEl.hidden = !path;
+  folderChipEl.textContent = path ? `📁 ${path.split(/[\\/]/).filter(Boolean).pop() ?? path} ✕` : "";
+  folderChipEl.title = path ? t("folder.chip", { path }) : "";
+}
+
 const attachedEl = $<HTMLButtonElement>("attached");
 /** Outside the menu, a chip says the page goes with the next message; clicking it takes that back. */
 function renderAttached(): void {
@@ -1267,6 +1321,9 @@ function recover(state: CopilotState): void {
   if (state === "ready") {
     if (recovering) add("msg notice", t("recovered"));
     recovering = false;
+    // A restart replays the chat: a notice added before it would be lost.
+    if (afterRestart) add("msg notice", afterRestart);
+    afterRestart = "";
   } else if (state === "idle" && !currentChat) {
     void startSession();
   } else if (state === "idle" || state === "exited") {
@@ -1365,6 +1422,14 @@ function onHub(msg: HubToExt): void {
       break;
     case "session.update":
       renderUpdate(describeUpdate(msg.update));
+      break;
+    case "folder":
+      renderFolder(msg.path);
+      // The hub could not open it: forget it, or every restart would fail again.
+      if (!msg.path && folder) {
+        folder = "";
+        void chrome.storage.local.remove("folder").catch(() => {});
+      }
       break;
     case "commands":
       copilotCommands = msg.commands;
@@ -1818,6 +1883,7 @@ async function instructionsToSend(): Promise<{ text: string; keys: string[] } | 
 /** Sends what is in the composer, with its attachments. */
 async function submit(): Promise<void> {
   const typed = inputEl.value.trim();
+  if (ready && !busy && folderCommand(typed)) return;
   if (ready && (modelCommand(typed) || askForText(typed))) return;
   const command = isCopilotCommand(typed, savedPrompts, copilotCommands);
   const expanded = command ? typed : expandSlash(typed, savedPrompts);
@@ -2074,6 +2140,10 @@ $("all-cancel").onclick = () => allDialogEl.close();
 $("all-off").onclick = () => void savePermMode("ask");
 modelEl.onchange = switchModel;
 attachEl.addEventListener("change", renderAttached);
+folderChipEl.onclick = () => {
+  closeFolder();
+  inputEl.focus();
+};
 attachedEl.onclick = () => {
   attachEl.checked = false;
   renderAttached();
@@ -2100,7 +2170,7 @@ void chrome.storage.local
   .catch(() => {});
 // Listed when the quick settings open: agent files can change at any time.
 $("settings").addEventListener("toggle", (e) => {
-  if ((e as ToggleEvent).newState === "open") post({ type: "hub", msg: { type: "agents.list", cwd } });
+  if ((e as ToggleEvent).newState === "open") post({ type: "hub", msg: { type: "agents.list", ...(folder ? { folder } : {}) } });
 });
 /** Closes the history menu. */
 const closeHistory = () => (historyEl as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
@@ -2177,7 +2247,7 @@ chrome.storage.onChanged.addListener((changes) => {
     renderChats();
   }
   if (changes.instructions) instructions = (changes.instructions.newValue as Instructions | undefined) ?? NO_INSTRUCTIONS;
-  if (changes.cwd) cwd = (changes.cwd.newValue as string | undefined) ?? "";
+  if (changes.folder) folder = (changes.folder.newValue as string | undefined) ?? "";
   if (changes.qaSuites) {
     suites = (changes.qaSuites.newValue as QaSuite[] | undefined) ?? [];
     renderSuites();

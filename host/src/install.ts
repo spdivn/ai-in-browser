@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOST_NAME } from "../../shared/constants";
+import { HOST_NAME, LEGACY_HOST_NAMES } from "../../shared/constants";
 import {
   WINDOWS_REGISTRY_KEYS,
   copyHostFiles,
@@ -16,7 +16,9 @@ import {
   nativeManifest,
   pickWindowsExecutable,
   userPath,
+  windowsRegistryKeys,
 } from "./install-lib";
+import { t } from "./i18n";
 import { appDir, configPath, tokenPath } from "./paths";
 
 /** Prints an installation error and exits with status 1. */
@@ -30,7 +32,7 @@ const distDir = path.dirname(fileURLToPath(import.meta.url));
 /** IDs written in allowed_origins: the `--extension-id` arguments, the built manifest's key (when present), the development and Store IDs. */
 function resolveExtensionIds(argv: string[]): string[] {
   const ids = extensionIds(argv);
-  if (!ids) fail("Uso: install [--copy] [--extension-id <ID mostrato in chrome://extensions>]…");
+  if (!ids) fail(t("install.usage"));
   try {
     const { key } = JSON.parse(fs.readFileSync(path.join(distDir, "..", "extension", "manifest.json"), "utf8")) as { key?: string };
     if (key) return [...new Set([...ids, extensionIdFromKey(key)])];
@@ -60,11 +62,7 @@ try {
   copilotPath = undefined;
 }
 if (!copilotPath) {
-  fail(
-    platform === "win32"
-      ? "Copilot CLI (.exe/.cmd/.bat) non trovato nel PATH. Installalo e riprova."
-      : "Copilot CLI non trovato nel PATH. Installalo e riprova.",
-  );
+  fail(platform === "win32" ? t("install.noCopilotWin") : t("install.noCopilot"));
 }
 
 const hostDir = copy ? path.join(dir, "host") : distDir;
@@ -106,7 +104,7 @@ if (platform === "win32") {
     try {
       execFileSync("reg", ["add", key, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"], { stdio: "ignore" });
     } catch (e) {
-      fail(`Impossibile scrivere la chiave di registro ${key}: ${(e as Error).message}`);
+      fail(t("install.registryFailed", { key, error: (e as Error).message }));
     }
     registered.push(key);
   }
@@ -119,7 +117,22 @@ if (platform === "win32") {
     registered.push(d);
   }
   if (registered.length === 0) {
-    fail("Nessun browser Chromium trovato per registrare l'host. Cartelle controllate:\n  " + candidates.map((c) => c.requires).join("\n  "));
+    fail(t("install.noBrowser", { dirs: candidates.map((c) => c.requires).join("\n  ") }));
+  }
+}
+
+// Older versions registered the host under another name: drop it, so only one registration is left.
+for (const name of LEGACY_HOST_NAMES) {
+  if (platform === "win32") {
+    for (const key of windowsRegistryKeys(name)) {
+      try {
+        execFileSync("reg", ["delete", key, "/f"], { stdio: "ignore" });
+      } catch {
+        // Not registered for this browser.
+      }
+    }
+  } else {
+    for (const { dir: d } of manifestDirs(platform, home)) fs.rmSync(path.join(d, `${name}.json`), { force: true });
   }
 }
 
@@ -128,8 +141,8 @@ const tmpMcp = `${mcpFile}.${process.pid}.tmp`;
 fs.writeFileSync(tmpMcp, mcpContent);
 fs.renameSync(tmpMcp, mcpFile);
 
-console.log(`✔ ID estensione ammessi: ${ids.join(", ")}`);
-if (copy) console.log(`✔ Host copiato in ${hostDir}`);
-console.log("✔ Host nativo registrato in:\n  " + registered.join("\n  "));
-console.log(`✔ Server MCP aggiunto a ${mcpFile}`);
-console.log("→ Ricarica l'estensione in chrome://extensions e apri il side panel.");
+console.log(t("install.ids", { ids: ids.join(", ") }));
+if (copy) console.log(t("install.copied", { dir: hostDir }));
+console.log(t("install.registered", { list: registered.join("\n  ") }));
+console.log(t("install.mcpAdded", { file: mcpFile }));
+console.log(t("install.next"));

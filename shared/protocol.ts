@@ -1,4 +1,5 @@
 import type { CommandInfo } from "./commands";
+import type { Lang } from "./lang";
 import type { Question, QuestionAnswer } from "./questions";
 
 export type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -67,7 +68,8 @@ export type ExtToHub =
   /** `browserOnly`: the model sees only this extension's tools (no MCP server of the user's, no web, no files). */
   | {
       type: "session.start";
-      cwd?: string;
+      /** The local folder opened with /folder: Copilot's working directory, which it may read (never write). */
+      folder?: string;
       model?: string;
       effort?: string;
       resumeId?: string;
@@ -75,7 +77,7 @@ export type ExtToHub =
       contextTier?: ContextTier;
       agent?: string;
     }
-  | { type: "agents.list"; cwd?: string }
+  | { type: "agents.list"; folder?: string }
   | { type: "mode.set"; value: AgentMode }
   | { type: "sessions.list" }
   | { type: "effort.set"; value: string }
@@ -84,10 +86,14 @@ export type ExtToHub =
   | { type: "cancel" }
   | { type: "permission.reply"; requestId: number; optionId: string | null }
   | { type: "question.reply"; requestId: number; answer: QuestionAnswer }
-  | { type: "tool.result"; callId: string; result: ToolResult };
+  | { type: "tool.result"; callId: string; result: ToolResult }
+  /** The panel's language: the hub's own messages (errors, statuses) follow it. */
+  | { type: "lang"; value: Lang };
 
 export type HubToExt =
   | { type: "host.info"; version: string }
+  /** The folder the session can read, resolved by the hub; absent when none is open. */
+  | { type: "folder"; path?: string }
   | { type: "status"; copilot: CopilotState; message?: string }
   | ({ type: "models" } & ModelsState)
   | ({ type: "effort" } & EffortState)

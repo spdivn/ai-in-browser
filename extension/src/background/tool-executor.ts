@@ -20,7 +20,9 @@ import { answerDialogs, consoleLines, hold, isHeld, networkLines, rememberViewpo
 import { glideCursor, hideOverlay, pointAt } from "./overlay";
 import { joinGroup } from "./tab-group";
 import { frameLocation, frameUrl, parseRef, prefixRefs, refsOf } from "./frames";
-import { EXCLUDED_REASON, isBlockedUrl } from "./permissions";
+import { excludedReason, isBlockedUrl } from "./permissions";
+import { t } from "../i18n";
+import { pageTexts } from "./page-texts";
 import { redactText } from "./redact";
 import { accentColor } from "./overlay";
 import { pickElement, type PickedElement } from "./picker-page";
@@ -63,7 +65,7 @@ const KEY_CODES: Record<string, number> = {
 };
 
 /** A successful result holding one text. */
-const text = (t: string): ToolResult => ({ ok: true, content: [{ type: "text", text: t }] });
+const text = (s: string): ToolResult => ({ ok: true, content: [{ type: "text", text: s }] });
 /** Turns what a page script returned into a tool result. */
 const fromPage = (r: PageResult): ToolResult => (r.ok ? text(r.text) : { ok: false, error: r.error });
 /** Waits for the given milliseconds. */
@@ -76,9 +78,9 @@ export function webUrl(raw: unknown): string {
   try {
     protocol = new URL(url).protocol;
   } catch {
-    throw new Error(`URL non valido: ${url}`);
+    throw new Error(t("bg.badUrl", { url }));
   }
-  if (protocol !== "http:" && protocol !== "https:" && url !== "about:blank") throw new Error(`Schema URL non consentito: ${protocol} (solo http/https).`);
+  if (protocol !== "http:" && protocol !== "https:" && url !== "about:blank") throw new Error(t("bg.badScheme", { protocol }));
   return url;
 }
 
@@ -92,7 +94,7 @@ export async function targetTab(): Promise<chrome.tabs.Tab> {
     }
   }
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) throw new Error("Nessuna tab attiva.");
+  if (!tab?.id) throw new Error(t("bg.noActiveTab"));
   return tab;
 }
 
@@ -104,9 +106,9 @@ async function runInTab<T>(tabId: number, func: (...args: any[]) => T, args: unk
   const [res] = await within(
     chrome.scripting.executeScript({ target: frameId ? { tabId, frameIds: [frameId] } : { tabId }, func, args } as any),
     PAGE_SCRIPT_TIMEOUT_MS,
-    "La pagina non risponde (forse una finestra di dialogo aperta).",
+    t("bg.pageUnresponsive"),
   );
-  if (!res || res.result === undefined) throw new Error("Script non eseguito nella pagina.");
+  if (!res || res.result === undefined) throw new Error(t("bg.scriptNotRun"));
   return res.result as T;
 }
 
@@ -117,7 +119,7 @@ async function readableFrames(tabId: number, excluded: (url?: string) => boolean
   const results = await within(
     chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: frameUrl }),
     PAGE_SCRIPT_TIMEOUT_MS,
-    "La pagina non risponde (forse una finestra di dialogo aperta).",
+    t("bg.pageUnresponsive"),
   ).catch(() => []);
   return results
     .flatMap((r) => (r.frameId && typeof r.result === "string" ? [{ frameId: r.frameId, url: r.result }] : []))
@@ -145,7 +147,7 @@ async function framesOutput(
 /** Trusted mouse input and element captures use top-page coordinates, which a frame's elements do not have. */
 function topRef(ref: unknown): string {
   const { frameId, local } = parseRef(ref);
-  if (frameId) throw new Error("Non supportato per elementi dentro un iframe: usa browser_click o browser_type.");
+  if (frameId) throw new Error(t("bg.noIframe"));
   return local;
 }
 
@@ -185,7 +187,7 @@ function parseModifiers(raw: unknown): number {
     .filter(Boolean);
   return names.reduce((bits, name) => {
     const bit = MODIFIER_BITS[name];
-    if (bit === undefined) throw new Error(`Modificatore non supportato: ${name} (usa ${MODIFIERS.join(", ")}).`);
+    if (bit === undefined) throw new Error(t("bg.badModifier", { name, list: MODIFIERS.join(", ") }));
     return bits | bit;
   }, 0);
 }
@@ -195,7 +197,7 @@ async function pressKey(tabId: number, key: string, rawModifiers: unknown): Prom
   const modifiers = parseModifiers(rawModifiers);
   const char = /^[a-zA-Z0-9]$/.test(key) ? key : undefined;
   const code = KEYS.includes(key) ? KEY_CODES[key] : char?.toUpperCase().charCodeAt(0);
-  if (code === undefined) throw new Error(`Tasto non supportato: ${key}`);
+  if (code === undefined) throw new Error(t("bg.badKey", { key }));
   await withDebugger(tabId, async (send) => {
     const physical = char ? (/\d/.test(char) ? `Digit${char}` : `Key${char.toUpperCase()}`) : key;
     const base = { key, code: physical, windowsVirtualKeyCode: code, ...(modifiers ? { modifiers } : {}) };
@@ -210,7 +212,7 @@ async function pressKey(tabId: number, key: string, rawModifiers: unknown): Prom
 
 /** Double and right clicks need trusted mouse events: element.click() cannot produce them. */
 async function mouseClick(tabId: number, ref: string, button: "double" | "right"): Promise<ToolResult> {
-  const p = await runInTab(tabId, refPoint, [topRef(ref)]);
+  const p = await runInTab(tabId, refPoint, [pageTexts(), topRef(ref)]);
   if (!p.ok) return { ok: false, error: p.error };
   await withDebugger(tabId, async (send) => {
     const at = { x: p.x, y: p.y, button: button === "right" ? "right" : "left" };
@@ -220,7 +222,7 @@ async function mouseClick(tabId: number, ref: string, button: "double" | "right"
       await send("Input.dispatchMouseEvent", { ...at, type: "mouseReleased", clickCount });
     }
   });
-  return text(button === "double" ? `Doppio click su ${ref}.` : `Click destro su ${ref}.`);
+  return text(t(button === "double" ? "bg.doubleClicked" : "bg.rightClicked", { ref }));
 }
 
 /** One mouse event per display frame while someone is watching. */
@@ -229,7 +231,7 @@ const DRAG_MS = 450;
 
 /** Drags one element onto another with real mouse events. */
 async function drag(tabId: number, from: string, to: string): Promise<ToolResult> {
-  const p = await runInTab(tabId, dragPoints, [topRef(from), topRef(to)]);
+  const p = await runInTab(tabId, dragPoints, [pageTexts(), topRef(from), topRef(to)]);
   if (!p.ok) return { ok: false, error: p.error };
   // A background tab is not watched: fewer events, no pacing.
   const watched = (await chrome.tabs.get(tabId)).active;
@@ -264,7 +266,7 @@ async function drag(tabId: number, from: string, to: string): Promise<ToolResult
     }
   });
   await sleep(300);
-  return text(`Trascinato ${from} su ${to}.`);
+  return text(t("bg.dragged", { from, to }));
 }
 
 /**
@@ -275,26 +277,25 @@ async function setDialogAnswer(tabId: number, args: Record<string, unknown>): Pr
   const answer = { accept: args.action === "accept", ...(args.text === undefined ? {} : { promptText: String(args.text) }) };
   const send = await hold(tabId);
   answerDialogs(tabId, answer);
-  const verb = answer.accept ? "accettata" : "annullata";
   try {
-    await within(send("Page.handleJavaScriptDialog", { ...answer }), SCRIPT_TIMEOUT_MS, "La finestra di dialogo non risponde.");
-    return text(`Finestra di dialogo ${verb}.`);
+    await within(send("Page.handleJavaScriptDialog", { ...answer }), SCRIPT_TIMEOUT_MS, t("bg.dialogTimeout"));
+    return text(t(answer.accept ? "bg.dialogAccepted" : "bg.dialogDismissed"));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (!/no dialog/i.test(msg)) throw e;
   }
-  return text(`Le prossime finestre di dialogo della pagina saranno ${answer.accept ? "accettate" : "annullate"} fino alla fine della risposta.`);
+  return text(t(answer.accept ? "bg.dialogsAccepted" : "bg.dialogsDismissed"));
 }
 
 /** Screenshots a single element. */
 async function captureElement(tabId: number, ref: string): Promise<ToolResult> {
-  const r = await runInTab(tabId, refRect, [topRef(ref)]);
+  const r = await runInTab(tabId, refRect, [pageTexts(), topRef(ref)]);
   if (!r.ok) return { ok: false, error: r.error };
   await sleep(100);
   const clip = { x: r.x, y: r.y, width: Math.min(r.width, MAX_SHOT_PX), height: Math.min(r.height, MAX_SHOT_PX), scale: 1 };
   return withDebugger(tabId, async (send) => {
     const shot = send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 80, captureBeyondViewport: true, clip });
-    const { data } = await within(shot, SCRIPT_TIMEOUT_MS, "Screenshot non riuscito: tempo scaduto.");
+    const { data } = await within(shot, SCRIPT_TIMEOUT_MS, t("bg.shotTimeout"));
     return { ok: true, content: [{ type: "image", mimeType: "image/jpeg", data }] };
   });
 }
@@ -341,8 +342,8 @@ async function typeInto(tabId: number, ref: string, value: string): Promise<Tool
   /** Writes the value with the page script, animated when someone is watching. */
   const write = (id: string, frame = 0) =>
     animate
-      ? runInTab(tabId, typeRef as (r: string, v: string, a: boolean) => PageResult, [id, value, true], frame)
-      : runInTab(tabId, typeRef, [id, value], frame);
+      ? runInTab(tabId, typeRef as (tx: Record<string, string>, r: string, v: string, a: boolean) => PageResult, [pageTexts(), id, value, true], frame)
+      : runInTab(tabId, typeRef, [pageTexts(), id, value], frame);
   // Trusted input goes wherever the keyboard focus is, which may not be the approved frame: DOM editing only there.
   if (frameId) return fromPage(await write(local, frameId));
   const sel = await runInTab(tabId, selectEditable, [ref]);
@@ -354,10 +355,9 @@ async function typeInto(tabId: number, ref: string, value: string): Promise<Tool
     return r.ok && norm(r.text).includes(norm(value).slice(0, 60));
   };
   await sleep(50); // let the editor sync its selection model
-  if ((await insertTrusted(tabId, ref, value, animate)) && (await accepted())) return text(`Testo inserito in ${ref}.`);
-  const r = await runInTab(tabId, typeRef, [ref, value]);
-  if (r.ok && !(await accepted()))
-    return { ok: false, error: `Il campo ${ref} non ha accettato il testo: prova browser_click sul campo e poi di nuovo browser_type.` };
+  if ((await insertTrusted(tabId, ref, value, animate)) && (await accepted())) return text(t("ps.typed", { ref }));
+  const r = await runInTab(tabId, typeRef, [pageTexts(), ref, value]);
+  if (r.ok && !(await accepted())) return { ok: false, error: t("bg.notAccepted", { ref }) };
   return fromPage(r);
 }
 
@@ -371,9 +371,9 @@ async function noteNavigation(tabId: number, before: string | undefined, r: Tool
     tab = await chrome.tabs.get(tabId).catch(() => undefined);
     if (!tab) return r;
   }
-  const where = excluded(tab.url) ? "(sito escluso)" : redactText(`${tab.title} (${tab.url})`);
+  const where = excluded(tab.url) ? t("bg.excludedSite") : redactText(`${tab.title} (${tab.url})`);
   const first = r.content[0]?.type === "text" ? r.content[0].text : "";
-  return text(`${first}\nLa pagina è cambiata: ${where}. I ref precedenti non valgono più.`);
+  return text(`${first}\n${t("bg.pageChanged", { where })}`);
 }
 
 /** Tabs opened by `openerId` while an action runs. */
@@ -401,10 +401,7 @@ async function followAction(tabId: number, excluded: (url?: string) => boolean, 
       await joinGroup(id);
       await waitForLoad(id, true, 5000);
       const tab = await chrome.tabs.get(id).catch(() => undefined);
-      if (tab)
-        lines.push(
-          `Si è aperta la tab ${id}: ${excluded(tab.url) ? "(sito escluso)" : redactText(`${tab.title} (${tab.url})`)}. Usa browser_tab_select per lavorarci.`,
-        );
+      if (tab) lines.push(t("bg.tabOpened", { id, where: excluded(tab.url) ? t("bg.excludedSite") : redactText(`${tab.title} (${tab.url})`) }));
     }
     return text(lines.join("\n"));
   } finally {
@@ -413,51 +410,51 @@ async function followAction(tabId: number, excluded: (url?: string) => boolean, 
 }
 
 /** Runs a ref script in the frame that owns the ref. */
-async function inFrame(tabId: number, ref: unknown, func: (ref: string) => PageResult): Promise<ToolResult> {
+async function inFrame(tabId: number, ref: unknown, func: (tx: Record<string, string>, ref: string) => PageResult): Promise<ToolResult> {
   const { frameId, local } = parseRef(ref);
-  return fromPage(await runInTab(tabId, func, [local], frameId));
+  return fromPage(await runInTab(tabId, func, [pageTexts(), local], frameId));
 }
 
 /** Moves the mouse over an element. */
 async function hover(tabId: number, ref: string): Promise<ToolResult> {
-  const p = await runInTab(tabId, refPoint, [topRef(ref)]);
+  const p = await runInTab(tabId, refPoint, [pageTexts(), topRef(ref)]);
   if (!p.ok) return { ok: false, error: p.error };
   await withDebugger(tabId, (send) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: p.x, y: p.y }));
   await sleep(300); // let hover menus open
-  return text(`Mouse su ${ref}.`);
+  return text(t("bg.hovered", { ref }));
 }
 
 /** Fills several fields in order, stopping at the first that fails. */
 async function fillForm(tabId: number, fields: unknown): Promise<ToolResult> {
-  if (!Array.isArray(fields) || fields.length === 0) return { ok: false, error: "Nessun campo da compilare." };
-  if (fields.length > MAX_FORM_FIELDS) return { ok: false, error: `Troppi campi (${fields.length}): massimo ${MAX_FORM_FIELDS} per chiamata.` };
+  if (!Array.isArray(fields) || fields.length === 0) return { ok: false, error: t("bg.noFields") };
+  if (fields.length > MAX_FORM_FIELDS) return { ok: false, error: t("bg.tooManyFields", { n: fields.length, max: MAX_FORM_FIELDS }) };
   const done: string[] = [];
   for (const f of fields as { ref?: unknown; value?: unknown }[]) {
     const ref = String(f?.ref);
     // The cursor goes to each field in turn (it is already on the first).
     if (done.length) await pointAt(tabId, ref);
     const r = await typeInto(tabId, ref, String(f?.value ?? ""));
-    if (!r.ok) return { ok: false, error: done.length ? `${r.error} Campi già compilati: ${done.join(", ")}.` : r.error };
+    if (!r.ok) return { ok: false, error: done.length ? `${r.error} ${t("bg.alreadyFilled", { list: done.join(", ") })}` : r.error };
     done.push(ref);
   }
-  return text(`Compilati ${done.length} campi: ${done.join(", ")}.`);
+  return text(t("bg.filled", { n: done.length, list: done.join(", ") }));
 }
 
 /** Waits until a text or element appears (or disappears), up to a timeout. */
 async function waitFor(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   const want = args.text ? String(args.text) : null;
   const selector = args.selector ? String(args.selector) : null;
-  if (!want && !selector) return { ok: false, error: "Indica text e/o selector." };
+  if (!want && !selector) return { ok: false, error: t("bg.textOrSelector") };
   const gone = args.state === "gone";
   const seconds = Math.min(Math.max(Number(args.timeout ?? 10) || 10, 0.25), MAX_WAIT_SECONDS);
-  const what = [want && `testo "${want}"`, selector && `selettore ${selector}`].filter(Boolean).join(" e ");
+  const what = [want && t("bg.whatText", { text: want }), selector && t("bg.whatSelector", { selector })].filter(Boolean).join(` ${t("bg.and")} `);
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
     // While the page is navigating the script cannot run: keep polling.
-    const r = await runInTab(tabId, waitCheck, [want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
+    const r = await runInTab(tabId, waitCheck, [pageTexts(), want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
     if (r.error) return { ok: false, error: r.error };
-    if (r.met) return text(gone ? `Scomparso: ${what}.` : `Trovato: ${what}.`);
-    if (Date.now() >= deadline) return { ok: false, error: `Timeout: ${what} ${gone ? "ancora presente" : "non trovato"} dopo ${seconds} s.` };
+    if (r.met) return text(t(gone ? "bg.waitGone" : "bg.waitFound", { what }));
+    if (Date.now() >= deadline) return { ok: false, error: t(gone ? "bg.waitStillThere" : "bg.waitNotFound", { what, seconds }) };
     await sleep(250);
   }
 }
@@ -473,7 +470,7 @@ async function assertPage(tabId: number, args: Record<string, unknown>): Promise
   const gone = args.state === "gone";
   const noErrors = args.noConsoleErrors === "true";
   const noFailures = args.noFailedRequests === "true";
-  if (!want && !selector && !url && !noErrors && !noFailures) return { ok: false, error: "Indica almeno una condizione da verificare." };
+  if (!want && !selector && !url && !noErrors && !noFailures) return { ok: false, error: t("bg.assert.none") };
   const recording = isHeld(tabId);
   if (noErrors || noFailures) await hold(tabId);
   const seconds = Math.min(Math.max(Number(args.timeout ?? 5) || 0, 0), MAX_WAIT_SECONDS);
@@ -481,26 +478,26 @@ async function assertPage(tabId: number, args: Record<string, unknown>): Promise
   for (;;) {
     const checks: [boolean, string][] = [];
     if (want || selector) {
-      const what = [want && `testo "${want}"`, selector && `selettore ${selector}`].filter(Boolean).join(" e ");
-      const r = await runInTab(tabId, waitCheck, [want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
+      const what = [want && t("bg.whatText", { text: want }), selector && t("bg.whatSelector", { selector })].filter(Boolean).join(` ${t("bg.and")} `);
+      const r = await runInTab(tabId, waitCheck, [pageTexts(), want, selector, gone ? "gone" : "visible"]).catch(() => ({ met: false, error: undefined }));
       if (r.error) return { ok: false, error: r.error };
-      checks.push([r.met, `${what} ${gone ? "assente" : "presente"}`]);
+      checks.push([r.met, t(gone ? "bg.assert.absent" : "bg.assert.present", { what })]);
     }
-    if (url) checks.push([!!(await chrome.tabs.get(tabId)).url?.includes(url), `l'URL contiene "${url}"`]);
+    if (url) checks.push([!!(await chrome.tabs.get(tabId)).url?.includes(url), t("bg.assert.url", { url })]);
     if (noErrors) {
       // The browser asks for /favicon.ico on its own: a site without one is not broken.
       const errors = consoleLines(tabId).filter((l) => /^\[(error|exception)\]/.test(l) && !/\/favicon\.ico\)$/.test(l)).length;
-      checks.push([!errors, `nessun errore in console${errors ? ` (${errors}: leggili con browser_console)` : ""}`]);
+      checks.push([!errors, `${t("bg.assert.noErrors")}${errors ? ` (${t("bg.assert.errorsNote", { n: errors })})` : ""}`]);
     }
     if (noFailures) {
       const failed = networkLines(tabId, true).length;
       // Requests made before the recording are unknown: that is not a pass.
-      const note = !recording ? " (la registrazione parte ora: ricarica la pagina e ripeti)" : failed ? ` (${failed}: vedi browser_network)` : "";
-      checks.push([recording && !failed, `nessuna richiesta fallita${note}`]);
+      const note = !recording ? ` (${t("bg.assert.recordingNow")})` : failed ? ` (${t("bg.assert.failuresNote", { n: failed })})` : "";
+      checks.push([recording && !failed, `${t("bg.assert.noFailures")}${note}`]);
     }
     const passed = checks.every(([ok]) => ok);
     if (passed || Date.now() >= deadline || (noFailures && !recording)) {
-      const report = [`VERIFICA ${passed ? "SUPERATA" : "FALLITA"}`, ...checks.map(([ok, label]) => `${ok ? "✔" : "✖"} ${label}`)].join("\n");
+      const report = [t(passed ? "bg.assert.passed" : "bg.assert.failed"), ...checks.map(([ok, label]) => `${ok ? "✔" : "✖"} ${label}`)].join("\n");
       return passed ? text(report) : { ok: false, error: report };
     }
     await sleep(250);
@@ -509,26 +506,26 @@ async function assertPage(tabId: number, args: Record<string, unknown>): Promise
 
 const MAX_BODY = 8000;
 /** Shortens a request body, saying how much was left out. */
-const clipBody = (s: string) => (s.length > MAX_BODY ? `${s.slice(0, MAX_BODY)}\n… (${s.length - MAX_BODY} caratteri omessi)` : s);
+const clipBody = (s: string) => (s.length > MAX_BODY ? `${s.slice(0, MAX_BODY)}\n${t("bg.charsOmitted", { n: s.length - MAX_BODY })}` : s);
 
 /** Headers, bodies and timing of one recorded request, with secrets redacted. */
 async function requestDetail(tabId: number, n: number, excluded: (url?: string) => boolean): Promise<ToolResult> {
   const r = requestOf(tabId, n);
-  if (!r) return { ok: false, error: `Richiesta #${n} non trovata: usa browser_network.` };
-  if (excluded(r.url)) return { ok: false, error: EXCLUDED_REASON };
+  if (!r) return { ok: false, error: t("bg.req.notFound", { n }) };
+  if (excluded(r.url)) return { ok: false, error: excludedReason() };
   const send = await hold(tabId);
   const got = await send<{ body?: string; base64Encoded?: boolean }>("Network.getResponseBody", { requestId: r.id }).catch(() => undefined);
-  const body = got?.body === undefined ? "(non disponibile)" : got.base64Encoded ? `(binario, ${got.body.length} caratteri in base64)` : redactBody(got.body);
+  const body = got?.body === undefined ? t("bg.req.unavailable") : got.base64Encoded ? t("bg.req.binary", { n: got.body.length }) : redactBody(got.body);
   return text(
     [
       `#${r.n} ${r.method} ${redactText(r.url)}`,
-      `Stato: ${r.status}${r.mimeType ? ` · ${r.mimeType}` : ""}${r.ms === undefined ? "" : ` · ${r.ms} ms`}`,
-      "Header della richiesta:",
+      `${t("bg.req.status", { status: r.status })}${r.mimeType ? ` · ${r.mimeType}` : ""}${r.ms === undefined ? "" : ` · ${r.ms} ms`}`,
+      t("bg.req.requestHeaders"),
       ...redactHeaders(r.requestHeaders),
-      ...(r.postData ? ["Corpo inviato:", clipBody(redactBody(r.postData))] : []),
-      "Header della risposta:",
+      ...(r.postData ? [t("bg.req.sentBody"), clipBody(redactBody(r.postData))] : []),
+      t("bg.req.responseHeaders"),
       ...redactHeaders(r.responseHeaders),
-      "Corpo della risposta:",
+      t("bg.req.responseBody"),
       clipBody(body),
     ].join("\n"),
   );
@@ -539,10 +536,10 @@ async function mock(tabId: number, args: Record<string, unknown>): Promise<ToolR
   const pattern = args.pattern ? String(args.pattern) : "";
   if (!pattern) {
     if (isHeld(tabId)) await setMocks(tabId, []);
-    return text("Regole di mock rimosse.");
+    return text(t("bg.mock.removed"));
   }
   const status = Math.round(Number(args.status ?? 200));
-  if (!(status >= 100 && status <= 599)) return { ok: false, error: "status non valido: tra 100 e 599." };
+  if (!(status >= 100 && status <= 599)) return { ok: false, error: t("bg.mock.badStatus") };
   const rule: MockRule = {
     pattern: pattern.includes("*") ? pattern : `*${pattern}*`,
     block: args.block === "true",
@@ -551,7 +548,7 @@ async function mock(tabId: number, args: Record<string, unknown>): Promise<ToolR
     contentType: String(args.contentType ?? "application/json"),
   };
   await setMocks(tabId, [...mocksOf(tabId).filter((m) => m.pattern !== rule.pattern), rule]);
-  return text(`Mock attivo fino alla fine della risposta: ${rule.pattern} → ${rule.block ? "bloccata" : `${rule.status}`}.`);
+  return text(t("bg.mock.active", { pattern: rule.pattern, what: rule.block ? t("bg.mock.blocked") : rule.status }));
 }
 
 /** The page's accessibility tree as indented text. */
@@ -584,7 +581,7 @@ async function accessibilityTree(tabId: number): Promise<ToolResult> {
     }
   };
   if (nodes[0]) walk(nodes[0], 0);
-  return text(redactText(lines.join("\n")) || "Albero di accessibilità vuoto.");
+  return text(redactText(lines.join("\n")) || t("bg.axEmpty"));
 }
 
 /** Lists cookies or web storage entries; cookie values and secret entries stay hidden. */
@@ -594,15 +591,15 @@ async function storage(tabId: number, kind: string): Promise<ToolResult> {
     const { cookies } = await withDebugger(tabId, (send) => send<{ cookies: any[] }>("Network.getCookies", { urls: [tab.url] }));
     const lines = cookies.map((c) => {
       const flags = [c.httpOnly && "HttpOnly", c.secure && "Secure", c.sameSite && `SameSite=${c.sameSite}`].filter(Boolean).join(", ");
-      const until = c.session ? "sessione" : new Date(c.expires * 1000).toISOString().slice(0, 10);
-      return `${c.name} (${String(c.value).length} caratteri, valore nascosto) · ${c.domain}${c.path} · scade: ${until}${flags ? ` · ${flags}` : ""}`;
+      const until = c.session ? t("bg.cookie.session") : new Date(c.expires * 1000).toISOString().slice(0, 10);
+      return `${t("bg.cookie.line", { name: c.name, n: String(c.value).length, where: `${c.domain}${c.path}`, until })}${flags ? ` · ${flags}` : ""}`;
     });
-    return text(lines.join("\n") || "Nessun cookie.");
+    return text(lines.join("\n") || t("bg.noCookies"));
   }
-  if (kind !== "local" && kind !== "session") return { ok: false, error: `Tipo non supportato: ${kind}.` };
+  if (kind !== "local" && kind !== "session") return { ok: false, error: t("bg.badKind", { kind }) };
   const entries = await runInTab(tabId, readStorage, [kind]);
-  const lines = entries.map(([k, v]) => `${k} = ${isSecretName(k) ? `(nascosto, ${v.length} caratteri)` : redactBody(v).slice(0, 200)}`);
-  return text(lines.join("\n") || "Nessuna voce.");
+  const lines = entries.map(([k, v]) => `${k} = ${isSecretName(k) ? t("bg.storageHidden", { n: v.length }) : redactBody(v).slice(0, 200)}`);
+  return text(lines.join("\n") || t("bg.noEntries"));
 }
 
 export interface ToolTarget {
@@ -629,7 +626,7 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
   const frames = [...new Set(refsOf(args).map((r) => parseRef(r).frameId))];
   if (frames.some((f) => f !== 0)) {
     // One approval covers one site: a call cannot straddle frames.
-    if (frames.length > 1) throw new Error("I ref di una chiamata devono stare nello stesso frame: fai una chiamata per frame.");
+    if (frames.length > 1) throw new Error(t("bg.sameFrame"));
     const frameId = frames[0]!;
     return { tabId: tab.id, url: await frameLocation(tab.id!, frameId, tab.url), frameId, pageUrl: tab.url };
   }
@@ -639,8 +636,8 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
 /** Page content the user attaches to a prompt: excluded sites are refused here too. */
 export async function getPageContext(excluded: (url?: string) => boolean, tabId?: number): Promise<PageContext> {
   const tab = tabId === undefined ? await targetTab() : await chrome.tabs.get(tabId);
-  if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
-  const { url, title, text, selection } = await runInTab(tab.id!, getPageText);
+  if (excluded(tab.url)) throw new Error(excludedReason());
+  const { url, title, text, selection } = await runInTab(tab.id!, getPageText, [pageTexts()]);
   await joinGroup(tab.id);
   return { url, title, text, selection };
 }
@@ -665,7 +662,7 @@ async function captureTab(tabId: number): Promise<string> {
   if (!tab.active || isHeld(tabId)) {
     const bg = await captureInBackground(tabId);
     if (bg) return bg;
-    if (isHeld(tabId)) throw new Error("Screenshot non riuscito: riprova.");
+    if (isHeld(tabId)) throw new Error(t("bg.shotRetry"));
   }
   // Fallback: briefly activate the tab, then restore the one the user was on.
   const [previous] = tab.active ? [] : await chrome.tabs.query({ active: true, windowId: tab.windowId });
@@ -677,9 +674,8 @@ async function captureTab(tabId: number): Promise<string> {
     return await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg))
-      throw new Error("Troppi screenshot ravvicinati: attendi un secondo e riprova.", { cause: e });
-    throw new Error(`Screenshot non riuscito: ${msg}`, { cause: e });
+    if (/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg)) throw new Error(t("bg.shotTooMany"), { cause: e });
+    throw new Error(t("bg.shotFailedMsg", { msg }), { cause: e });
   } finally {
     if (previous?.id !== undefined) await chrome.tabs.update(previous.id, { active: true }).catch(() => {});
   }
@@ -692,14 +688,14 @@ const SCRIPT_TIMEOUT_MS = 10_000;
 
 const MAX_TREE = 40_000;
 /** Truncates long text, saying so. */
-const clip = (t: string, max = MAX_TEXT) => (t.length > max ? `${t.slice(0, max)}\n… (troncato)` : t);
+const clip = (s: string, max = MAX_TEXT) => (s.length > max ? `${s.slice(0, max)}\n${t("ps.truncated")}` : s);
 
 /** Keeps the newest lines (they are the interesting ones), whole. */
 function tail(lines: string[]): string {
   let size = 0;
   let from = lines.length;
   while (from > 0 && size + lines[from - 1].length + 1 <= MAX_TEXT) size += lines[--from].length + 1;
-  return (from ? ["… (righe più vecchie omesse)", ...lines.slice(from)] : lines).join("\n");
+  return (from ? [t("bg.olderOmitted"), ...lines.slice(from)] : lines).join("\n");
 }
 
 /** Fails with a message when a promise does not settle in time. */
@@ -742,9 +738,9 @@ async function shootDocument(send: Send, dpr: number, max: number, containerCut:
   const width = Math.ceil(size.width);
   const height = Math.min(Math.ceil(size.height), max);
   const params = { format: "jpeg", quality: 80, captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } };
-  const { data } = await within(send("Page.captureScreenshot", params), SCRIPT_TIMEOUT_MS, "Screenshot non riuscito: tempo scaduto.");
+  const { data } = await within(send("Page.captureScreenshot", params), SCRIPT_TIMEOUT_MS, t("bg.shotTimeout"));
   const cut = containerCut || height < size.height;
-  const note = `Pagina ${width}×${height} px CSS, ${dpr} px immagine per px CSS${cut ? `; troncata a ${height} px di altezza` : ""}.`;
+  const note = t("bg.fullPage", { width, height, dpr, cut: cut ? t("bg.fullPageCut", { height }) : "" });
   return {
     ok: true,
     content: [
@@ -761,7 +757,7 @@ const TO_JSON = "function () { return JSON.stringify(this); }";
 async function evaluate(tabId: number, code: string): Promise<ToolResult> {
   return withDebugger(tabId, async (send) => {
     const params = { expression: code, awaitPromise: true, replMode: true, timeout: SCRIPT_TIMEOUT_MS };
-    const late = "Script non terminato entro 10 secondi.";
+    const late = t("bg.evalLate");
     let res = await within(send("Runtime.evaluate", params), SCRIPT_TIMEOUT_MS, late);
     // replMode awaits `await` in the code, not a promise the code ends with.
     if (!res.exceptionDetails && res.result.subtype === "promise") {
@@ -783,19 +779,19 @@ async function setViewport(tabId: number, args: Record<string, unknown>): Promis
   if (args.width === undefined) {
     if (isHeld(tabId)) await (await hold(tabId))("Emulation.clearDeviceMetricsOverride");
     rememberViewport(tabId, undefined);
-    return text("Viewport ripristinato.");
+    return text(t("bg.vp.reset"));
   }
   const width = Math.round(Number(args.width));
   const height = Math.round(Number(args.height ?? 900));
   /** Whether a size is within the supported range. */
   const valid = (n: number) => n >= 200 && n <= 4000;
-  if (!valid(width) || !valid(height)) return { ok: false, error: "Dimensioni non valide: larghezza e altezza tra 200 e 4000 px." };
+  if (!valid(width) || !valid(height)) return { ok: false, error: t("bg.vp.bad") };
   const send = await hold(tabId);
   const viewport = { width, height, mobile: width < 768 };
   await send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: 1 });
   rememberViewport(tabId, viewport);
   await sleep(300); // let the page react to the resize
-  return text(`Viewport impostato a ${width}×${height} (vale fino alla fine della risposta).`);
+  return text(t("bg.vp.set", { width, height }));
 }
 
 /** The key under which a visual baseline is stored. */
@@ -811,22 +807,22 @@ const imagePart = (dataUrl: string) => ({ type: "image" as const, mimeType: "ima
 /** One screenshot (kept, saved or compared) per width, then back to the viewport there was. */
 async function responsive(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   const action = String(args.action);
-  if (!["capture", "save", "compare"].includes(action)) return { ok: false, error: `Azione non supportata: ${action}.` };
-  if (action !== "capture" && !args.name) return { ok: false, error: "Indica name per salvare o confrontare." };
+  if (!["capture", "save", "compare"].includes(action)) return { ok: false, error: t("bg.badAction", { action }) };
+  if (action !== "capture" && !args.name) return { ok: false, error: t("bg.needName") };
   const widths = args.widths
     ? String(args.widths)
         .split(",")
         .map((w) => Number(w.trim()))
     : RESPONSIVE_WIDTHS;
   if (widths.length > MAX_RESPONSIVE_WIDTHS || !widths.every((w) => Number.isInteger(w) && w >= 200 && w <= 4000))
-    return { ok: false, error: `widths non valido: al massimo ${MAX_RESPONSIVE_WIDTHS} larghezze tra 200 e 4000 px.` };
+    return { ok: false, error: t("bg.badWidths", { max: MAX_RESPONSIVE_WIDTHS }) };
   await hideOverlay(true, tabId);
   const before = viewportOf(tabId);
   const send = await hold(tabId);
   const name = args.name ? await baselineName(tabId, String(args.name)) : "";
   const content: Extract<ToolResult, { ok: true }>["content"] = [];
   /** Adds a line of text to the result. */
-  const say = (t: string) => content.push({ type: "text", text: t });
+  const say = (s: string) => content.push({ type: "text", text: s });
   try {
     for (const width of widths) {
       const viewport = { width, height: 900, mobile: width < 768 };
@@ -839,15 +835,15 @@ async function responsive(tabId: number, args: Record<string, unknown>): Promise
         content.push(imagePart(shot));
       } else if (action === "save") {
         await saveBaseline(`${name}@${width}`, shot);
-        say(`${width} px: riferimento salvato.`);
+        say(t("bg.resp.saved", { width }));
       } else {
         const baseline = await baselineOf(`${name}@${width}`);
         if (!baseline) {
-          say(`${width} px: nessun riferimento salvato.`);
+          say(t("bg.resp.none", { width }));
           continue;
         }
         const d = await compare(baseline, shot);
-        say(`${width} px: ${d.percent}% di pixel diversi (${d.sizes}).`);
+        say(t("bg.resp.diff", { width, percent: d.percent, sizes: d.sizes }));
         if (d.percent > 0) content.push(imagePart(d.image));
       }
     }
@@ -871,9 +867,9 @@ const NETWORKS: Record<string, { offline: boolean; latency: number; downloadThro
 /** Every call states the whole emulation: what it omits goes back to normal. Detaching drops it all. */
 async function emulate(tabId: number, args: Record<string, unknown>): Promise<ToolResult> {
   const rate = Number(args.cpuThrottle ?? 1);
-  if (!(rate >= 1 && rate <= MAX_CPU_THROTTLE)) return { ok: false, error: `cpuThrottle non valido: tra 1 e ${MAX_CPU_THROTTLE}.` };
+  if (!(rate >= 1 && rate <= MAX_CPU_THROTTLE)) return { ok: false, error: t("bg.badCpu", { max: MAX_CPU_THROTTLE }) };
   const network = args.network === undefined ? NETWORKS.none : NETWORKS[String(args.network)];
-  if (!network) return { ok: false, error: `Rete non supportata: ${String(args.network)}.` };
+  if (!network) return { ok: false, error: t("bg.badNetwork", { network: String(args.network) }) };
   const features = [
     ["prefers-color-scheme", args.colorScheme],
     ["prefers-reduced-motion", args.reducedMotion],
@@ -883,7 +879,7 @@ async function emulate(tabId: number, args: Record<string, unknown>): Promise<To
   await send("Network.emulateNetworkConditions", network);
   await send("Emulation.setCPUThrottlingRate", { rate });
   const set = Object.entries(args).map(([k, v]) => `${k}=${String(v)}`);
-  return text(set.length ? `Emulazione attiva (fino alla fine della risposta): ${set.join(", ")}.` : "Emulazione ripristinata.");
+  return text(set.length ? t("bg.emu.on", { list: set.join(", ") }) : t("bg.emu.off"));
 }
 
 /** Runs a tool on tabId (pinned by the caller) or, if omitted, on the current target tab. */
@@ -893,26 +889,26 @@ async function visualDiff(tabId: number, args: Record<string, unknown>, excluded
   const take = () => executeTool("browser_screenshot", args.ref === undefined ? {} : { ref: args.ref }, tabId, excluded);
   let shot = await take();
   // Chrome allows only a couple of captures of the visible tab per second.
-  if (!shot.ok && shot.error.startsWith("Troppi screenshot")) {
+  if (!shot.ok && shot.error === t("bg.shotTooMany")) {
     await sleep(1100);
     shot = await take();
   }
   if (!shot.ok) return shot;
   const image = shot.content.find((c) => c.type === "image");
-  if (image?.type !== "image") return { ok: false, error: "Screenshot non riuscito." };
+  if (image?.type !== "image") return { ok: false, error: t("bg.shotFailed") };
   const current = `data:${image.mimeType};base64,${image.data}`;
   const name = await baselineName(tabId, String(args.name));
   if (args.action === "save") {
     await saveBaseline(name, current);
-    return text(`Riferimento «${String(args.name)}» salvato.`);
+    return text(t("bg.vd.saved", { name: String(args.name) }));
   }
   const baseline = await baselineOf(name);
-  if (!baseline) return { ok: false, error: `Nessun riferimento «${String(args.name)}» per questo sito: salvalo prima con action 'save'.` };
+  if (!baseline) return { ok: false, error: t("bg.vd.none", { name: String(args.name) }) };
   const d = await compare(baseline, current);
   return {
     ok: true,
     content: [
-      { type: "text", text: `${d.percent}% di pixel diversi (${d.sizes}).` },
+      { type: "text", text: t("bg.vd.diff", { percent: d.percent, sizes: d.sizes }) },
       { type: "image", data: d.image.slice(d.image.indexOf(",") + 1), mimeType: "image/jpeg" },
     ],
   };
@@ -933,37 +929,37 @@ export async function executeTool(
         const tabs = await chrome.tabs.query({});
         const current = await targetTab().catch(() => undefined);
         /** One tab as a line of the list, hiding excluded sites. */
-        const line = (t: chrome.tabs.Tab) => (excluded(t.url) ? "(sito escluso)" : redactText(`${t.title}\t${t.url}`));
-        return text(tabs.map((t) => `${t.id === current?.id ? "*" : " "} ${t.id}\t${line(t)}`).join("\n"));
+        const line = (tab: chrome.tabs.Tab) => (excluded(tab.url) ? t("bg.excludedSite") : redactText(`${tab.title}\t${tab.url}`));
+        return text(tabs.map((tab) => `${tab.id === current?.id ? "*" : " "} ${tab.id}\t${line(tab)}`).join("\n"));
       }
       case "browser_tab_select": {
         // Target only: the tab is not brought to the front, so the user keeps their current tab.
         const tab = await chrome.tabs.get(Number(args.tabId));
-        if (!tab?.id) return { ok: false, error: "Tab non trovata." };
+        if (!tab?.id) return { ok: false, error: t("bg.tabNotFound") };
         targetTabId = tab.id;
-        return text(`Tab ${tab.id} selezionata (in background): ${tab.title}`);
+        return text(t("bg.tabSelected", { id: tab.id, title: tab.title ?? "" }));
       }
       case "browser_get_page_text": {
-        const p = await runInTab(await tid(), getPageText, [Number(args.offset ?? 0)]);
-        const more = p.next === undefined ? "" : `\n(${p.total} caratteri in tutto: continua con offset=${p.next})`;
+        const p = await runInTab(await tid(), getPageText, [pageTexts(), Number(args.offset ?? 0)]);
+        const more = p.next === undefined ? "" : `\n${t("bg.textMore", { total: p.total, next: p.next })}`;
         return text(`Title: ${p.title}\nURL: ${redactText(p.url)}\n\n${p.text}${more}`);
       }
       case "browser_get_links":
-        return text(redactText(await runInTab(await tid(), getLinks, [args.filter ? String(args.filter) : null])));
+        return text(redactText(await runInTab(await tid(), getLinks, [pageTexts(), args.filter ? String(args.filter) : null])));
       case "browser_get_tables":
-        return text(await runInTab(await tid(), getTables));
+        return text(await runInTab(await tid(), getTables, [pageTexts()]));
       case "browser_read_page": {
         const id = await tid();
-        const top = (await runInTab(id, readPage)).replace(/^URL: .*$/m, (line) => redactText(line));
+        const top = (await runInTab(id, readPage, [pageTexts()])).replace(/^URL: .*$/m, (line) => redactText(line));
         // Without the three header lines: frames with nothing to show are skipped.
-        const frames = await framesOutput(id, excluded, readPage, [], (o) => o.split("\n").slice(3).join("\n"));
+        const frames = await framesOutput(id, excluded, readPage, [pageTexts()], (o) => o.split("\n").slice(3).join("\n"));
         return text(clip([top, ...frames].join("\n"), MAX_TREE));
       }
       case "browser_find": {
         const id = await tid();
         const query = String(args.query);
-        const top = await runInTab(id, findElements, [query]);
-        const frames = await framesOutput(id, excluded, findElements, [query], (o) => (o.startsWith("[") ? o : ""));
+        const top = await runInTab(id, findElements, [pageTexts(), query]);
+        const frames = await framesOutput(id, excluded, findElements, [pageTexts(), query], (o) => (o.startsWith("[") ? o : ""));
         const parts = frames.length && !top.startsWith("[") ? frames : [top, ...frames];
         return text(clip(parts.join("\n")));
       }
@@ -983,22 +979,27 @@ export async function executeTool(
         return accessibilityTree(await tid());
       case "browser_styles": {
         const { frameId, local } = parseRef(args.ref);
-        const r = await runInTab(await tid(), stylesOf, [local], frameId);
+        const r = await runInTab(await tid(), stylesOf, [pageTexts(), local], frameId);
         return r.ok ? text(r.text) : { ok: false, error: r.text };
       }
       case "browser_storage":
         return storage(await tid(), String(args.kind));
       case "browser_upload": {
         const { frameId, local } = parseRef(args.ref);
-        const r = await runInTab(await tid(), uploadFile, [local, String(args.name), String(args.content), String(args.mimeType ?? "text/plain")], frameId);
+        const r = await runInTab(
+          await tid(),
+          uploadFile,
+          [pageTexts(), local, String(args.name), String(args.content), String(args.mimeType ?? "text/plain")],
+          frameId,
+        );
         return r.ok ? text(r.text) : { ok: false, error: r.text };
       }
       case "browser_request_file": {
         // Put there by the service worker after the user picked it: the model cannot pass one.
         const file = args.file as { name: string; mimeType: string; data: string } | undefined;
-        if (!file) return { ok: false, error: "Nessun file scelto." };
+        if (!file) return { ok: false, error: t("bg.userNoFile") };
         const { frameId, local } = parseRef(args.ref);
-        const r = await runInTab(await tid(), uploadBytes, [local, file.name, file.mimeType, file.data], frameId);
+        const r = await runInTab(await tid(), uploadBytes, [pageTexts(), local, file.name, file.mimeType, file.data], frameId);
         return r.ok ? text(r.text) : { ok: false, error: r.text };
       }
       case "browser_downloads":
@@ -1009,12 +1010,12 @@ export async function executeTool(
         return await responsive(await tid(), args);
       case "browser_audit": {
         const id = await tid();
-        if (args.full !== "true") return text(clip(redactText(await runInTab(id, auditPage))));
+        if (args.full !== "true") return text(clip(redactText(await runInTab(id, auditPage, [pageTexts()]))));
         await chrome.scripting.executeScript({ target: { tabId: id }, files: ["axe.min.js"] });
-        return text(clip(redactText(await runInTab(id, runAxe as unknown as () => string))));
+        return text(clip(redactText(await runInTab(id, runAxe as unknown as () => string, [pageTexts()]))));
       }
       case "browser_performance":
-        return text(clip(redactText(await runInTab(await tid(), pagePerformance as unknown as () => string))));
+        return text(clip(redactText(await runInTab(await tid(), pagePerformance as unknown as () => string, [pageTexts()]))));
       case "browser_emulate":
         return await emulate(await tid(), args);
       case "browser_evaluate":
@@ -1024,15 +1025,12 @@ export async function executeTool(
       case "browser_console": {
         const id = await tid();
         await hold(id);
-        return text(redactText(tail(matching(consoleLines(id), args.filter))) || "Nessun messaggio in console.");
+        return text(redactText(tail(matching(consoleLines(id), args.filter))) || t("bg.noConsole"));
       }
       case "browser_network": {
         const id = await tid();
         await hold(id);
-        return text(
-          redactText(tail(matching(networkLines(id, args.failed === "true"), args.filter))) ||
-            "Nessuna richiesta registrata: la registrazione è partita ora, ricarica la pagina (browser_navigate) e richiama browser_network.",
-        );
+        return text(redactText(tail(matching(networkLines(id, args.failed === "true"), args.filter))) || t("bg.noNetwork"));
       }
       case "browser_navigate": {
         if (!isHistoryStep(args.url)) webUrl(args.url);
@@ -1043,8 +1041,8 @@ export async function executeTool(
         else if (args.url === "reload") await chrome.tabs.reload(id);
         else await chrome.tabs.update(id, { url: String(args.url) });
         await loaded;
-        const t = await chrome.tabs.get(id);
-        return text(excluded(t.url) ? "Pagina caricata (sito escluso)." : redactText(`Pagina caricata: ${t.title} (${t.url})`));
+        const tab = await chrome.tabs.get(id);
+        return text(excluded(tab.url) ? t("bg.loadedExcluded") : redactText(t("bg.loaded", { title: tab.title ?? "", url: tab.url ?? "" })));
       }
       case "browser_click": {
         const id = await tid();
@@ -1070,7 +1068,7 @@ export async function executeTool(
         const id = await tid();
         return await followAction(id, excluded, 300, async () => {
           await pressKey(id, String(args.key), args.modifiers);
-          return text(`Tasto ${args.modifiers ? `${args.modifiers}+${args.key}` : args.key} premuto.`);
+          return text(t("bg.keyPressed", { key: args.modifiers ? `${String(args.modifiers)}+${String(args.key)}` : String(args.key) }));
         });
       }
       case "browser_scroll": {
@@ -1078,7 +1076,12 @@ export async function executeTool(
         const id = await tid();
         const smooth = (await chrome.tabs.get(id)).active;
         return fromPage(
-          await runInTab(id, scrollPage as (d: string, r: string | null, s: boolean) => PageResult, [String(args.direction ?? "down"), local, smooth], frameId),
+          await runInTab(
+            id,
+            scrollPage as (tx: Record<string, string>, d: string, r: string | null, s: boolean) => PageResult,
+            [pageTexts(), String(args.direction ?? "down"), local, smooth],
+            frameId,
+          ),
         );
       }
       case "browser_tab_new": {
@@ -1086,16 +1089,16 @@ export async function executeTool(
         targetTabId = tab.id;
         await joinGroup(tab.id);
         await waitForLoad(tab.id!, true);
-        return text(`Nuova tab ${tab.id} aperta in background e selezionata come target.`);
+        return text(t("bg.tabNew", { id: tab.id ?? "" }));
       }
       case "browser_tab_close": {
         const id = Number(args.tabId);
         await chrome.tabs.remove(id);
         if (targetTabId === id) targetTabId = undefined;
-        return text(`Tab ${id} chiusa.`);
+        return text(t("bg.tabClosed", { id }));
       }
       default:
-        return { ok: false, error: `Tool sconosciuto: ${name}` };
+        return { ok: false, error: t("bg.unknownTool", { name }) };
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -1105,8 +1108,8 @@ export async function executeTool(
 /** The element the user clicks on the active tab, or undefined if they gave up. */
 export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint: string): Promise<PickedElement | undefined> {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) throw new Error("Nessuna tab attiva.");
-  if (excluded(tab.url)) throw new Error(EXCLUDED_REASON);
+  if (!tab?.id) throw new Error(t("bg.noActiveTab"));
+  if (excluded(tab.url)) throw new Error(excludedReason());
   await joinGroup(tab.id);
   // No time limit here: the user takes their time, and the script gives up by itself.
   const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pickElement, args: [hint, await accentColor()] });
@@ -1116,6 +1119,6 @@ export async function pickOnActiveTab(excluded: (url?: string) => boolean, hint:
 
 /** What the user has selected on a tab ("" when nothing, or when the page cannot be scripted). */
 export async function selectedText(tabId: number): Promise<string> {
-  const { selection } = await runInTab(tabId, getPageText);
+  const { selection } = await runInTab(tabId, getPageText, [pageTexts()]);
   return selection.trim();
 }

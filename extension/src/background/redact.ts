@@ -1,9 +1,12 @@
+import { t } from "../i18n";
+
 // Console messages and request URLs often carry credentials (OAuth codes, signed URLs, API keys):
 // they are redacted before reaching the model.
 
 const SECRET_PARAM =
   /^(?:.*[_-])?(?:token|secret|password|passwd|pwd|api[_-]?key|apikey|key|auth|authorization|session|session[_-]?id|sid|sig|signature|credential|jwt|code)$/i;
-const REDACTED = "[redatto]";
+/** The marker that replaces a secret, in the current language. */
+const redacted = (): string => t("bg.redacted");
 
 /** Decodes a query parameter name, keeping it as it is when malformed. */
 function paramName(raw: string): string {
@@ -21,7 +24,7 @@ export function redactUrl(url: string): string {
   const tail = url
     .slice(start)
     .replace(/([?&#;])([^=&#;]+)=([^&#;]*)/g, (m, sep: string, name: string, value: string) =>
-      value && SECRET_PARAM.test(paramName(name)) ? `${sep}${name}=${REDACTED}` : m,
+      value && SECRET_PARAM.test(paramName(name)) ? `${sep}${name}=${redacted()}` : m,
     );
   return url.slice(0, start) + tail;
 }
@@ -33,9 +36,9 @@ const KNOWN_TOKEN = /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{22,}|AKIA[0-9
 export function redactText(text: string): string {
   return text
     .replace(/\bhttps?:\/\/[^\s"'<>`]+/g, redactUrl)
-    .replace(/\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,}/g, "[JWT redatto]")
-    .replace(/\b(Bearer)\s+[\w.~+/-]+=*/gi, `$1 ${REDACTED}`)
-    .replace(KNOWN_TOKEN, REDACTED);
+    .replace(/\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,}/g, t("bg.redactedJwt"))
+    .replace(/\b(Bearer)\s+[\w.~+/-]+=*/gi, `$1 ${redacted()}`)
+    .replace(KNOWN_TOKEN, redacted());
 }
 
 /** Luhn check digit: tells a card number from any other long number. */
@@ -70,9 +73,9 @@ export function redactPersonal(text: string): string {
       .replace(/(?<![\w.+-])[\w.+-]+(?:@|%40)(?:[\w-]+\.)+[A-Za-z]{2,}/g, (m) => (/\.(?:png|jpe?g|gif|svg|webp|avif|css|js)$/i.test(m) ? m : "[email]"))
       .replace(/\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,3})?)\b/g, (m) => (isIban(m.replace(/ /g, "")) ? "[iban]" : m))
       // Cards start with 3 to 6, which keeps millisecond timestamps out.
-      .replace(/\b[3-6](?:[ -]?\d){12,18}\b/g, (m) => (isCard(m.replace(/[ -]/g, "")) ? "[carta]" : m))
-      .replace(/(<input\b[^>]*?\svalue\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, `$1"${REDACTED}"`)
-      .replace(/(<textarea\b[^>]*>)[\s\S]*?(?=<\/textarea>)/gi, `$1${REDACTED}`)
+      .replace(/\b[3-6](?:[ -]?\d){12,18}\b/g, (m) => (isCard(m.replace(/[ -]/g, "")) ? t("bg.redactedCard") : m))
+      .replace(/(<input\b[^>]*?\svalue\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, `$1"${redacted()}"`)
+      .replace(/(<textarea\b[^>]*>)[\s\S]*?(?=<\/textarea>)/gi, `$1${redacted()}`)
   );
 }
 
@@ -85,7 +88,7 @@ export function headerPairs(headers: Record<string, unknown> | undefined): { nam
   return Object.entries(headers ?? {}).map(([name, v]) => {
     // A redirect target may be relative: redactText only sees absolute URLs.
     const value = /^location$/i.test(name) ? redactUrl(String(v)) : String(v);
-    return { name, value: SECRET_HEADER.test(name) ? REDACTED : redactText(value).slice(0, 500) };
+    return { name, value: SECRET_HEADER.test(name) ? redacted() : redactText(value).slice(0, 500) };
   });
 }
 
@@ -98,10 +101,10 @@ const PART = /(Content-Disposition:[^\r\n]*\bname="([^"]*)"[^\r\n]*(?:\r?\n[^\r\
 /** Like redactText, plus secret-named JSON, form and multipart fields. */
 export function redactBody(body: string): string {
   const json = body.replace(/"([^"\\]{1,60})"(\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?)/g, (m, name: string, sep: string) =>
-    isSecretName(name) ? `"${name}"${sep}"${REDACTED}"` : m,
+    isSecretName(name) ? `"${name}"${sep}"${redacted()}"` : m,
   );
   const form = json.replace(/(^|&)([^=&\s{}"]{1,60})=([^&\s]*)/g, (m, sep: string, name: string, value: string) =>
-    value && isSecretName(paramName(name)) ? `${sep}${name}=${REDACTED}` : m,
+    value && isSecretName(paramName(name)) ? `${sep}${name}=${redacted()}` : m,
   );
-  return redactText(form.replace(PART, (m, head: string, name: string) => (isSecretName(name) ? `${head}${REDACTED}` : m)));
+  return redactText(form.replace(PART, (m, head: string, name: string) => (isSecretName(name) ? `${head}${redacted()}` : m)));
 }

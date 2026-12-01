@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
     <meta name="color-scheme" content="light dark" />
-    <title>Copilot in Browser</title>
+    <title>AI Pilot</title>
     <link rel="stylesheet" href="sidepanel.css" />
     <link rel="stylesheet" href="settings.css" />
     <link rel="stylesheet" href="motion.css" />
@@ -39,13 +39,13 @@
           </svg>
         </span>
         <div class="brand-text">
-          <h1 data-i18n="settings">Impostazioni</h1>
-          <span class="subtitle">Copilot in Browser</span>
+          <h1 data-i18n="settings">Settings</h1>
+          <span class="subtitle">AI Pilot</span>
         </div>
       </header>
-      <nav class="tabs" role="tablist" aria-label="Sezioni" data-i18n-aria="tabs">
+      <nav class="tabs" role="tablist" aria-label="Sections" data-i18n-aria="tabs">
         <button type="button" role="tab" id="tabbtn-general" data-tab="general" aria-controls="tab-general" aria-selected="true" data-i18n="tab.general">
-          Generale
+          General
         </button>
         <button
           type="button"
@@ -56,10 +56,10 @@
           aria-selected="false"
           data-i18n="tab.permissions"
         >
-          Permessi
+          Permissions
         </button>
         <button type="button" role="tab" id="tabbtn-prompts" data-tab="prompts" aria-controls="tab-prompts" aria-selected="false" data-i18n="tab.prompts">
-          Prompt
+          Prompts
         </button>
         <button
           type="button"
@@ -70,135 +70,133 @@
           aria-selected="false"
           data-i18n="appearance"
         >
-          Aspetto
+          Appearance
         </button>
-        <button type="button" role="tab" id="tabbtn-log" data-tab="log" aria-controls="tab-log" aria-selected="false" data-i18n="tab.log">Registro</button>
+        <button type="button" role="tab" id="tabbtn-log" data-tab="log" aria-controls="tab-log" aria-selected="false" data-i18n="tab.log">Log</button>
       </nav>
       <section id="tab-general" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-general">
-        <h2 data-i18n="tab.general">Generale</h2>
+        <h2 data-i18n="tab.general">General</h2>
         <label class="field inline"
-          ><span data-i18n="language">Lingua</span>
+          ><span data-i18n="language">Language</span>
           <select id="lang">
             <option value="it">Italiano</option>
             <option value="en">English</option>
           </select>
         </label>
-        <label class="field"
-          ><span data-i18n="cwd">Cartella di lavoro</span>
-          <input id="cwd" placeholder="Home utente" data-i18n-placeholder="cwd.placeholder" spellcheck="false" />
-        </label>
+        <label class="field check"><input id="browser-only" type="checkbox" /> <span data-i18n="browserOnly">Browser tools only (MCP off)</span></label>
+        <p class="hint-text" data-i18n="browserOnly.title">In the chat Copilot only uses the browser tools: no MCP servers, web or files</p>
+        <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Debug mode: show the technical steps</span></label>
         <label class="field check"
-          ><input id="browser-only" type="checkbox" /> <span data-i18n="browserOnly">Solo strumenti del browser (MCP disattivati)</span></label
+          ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Button on text selected in pages</span></label
         >
-        <p class="hint-text" data-i18n="browserOnly.title">Nella chat Copilot usa solo gli strumenti del browser: niente server MCP, web o file</p>
-        <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
-        <label class="field check"
-          ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Bottone sul testo selezionato nelle pagine</span></label
-        >
-        <label class="field check"
-          ><input id="error-badge" type="checkbox" /> <span data-i18n="errorBadge">Segnala sull'icona gli errori delle pagine</span></label
-        >
+        <label class="field check"><input id="error-badge" type="checkbox" /> <span data-i18n="errorBadge">Flag pages' errors on the icon</span></label>
         <p class="hint-text" data-i18n="errorBadge.hint">
-          Mette uno script in ogni pagina aperta da quando lo attivi. Conta gli errori, non li legge; i siti esclusi non contano.
+          Puts a script in every page opened from when you turn it on. It counts JavaScript errors, console.error and files that failed to load, without reading
+          them; excluded sites do not count. DevTools shows error-watch.js as the source of console.error lines.
         </p>
-        <div class="field" data-i18n="profiles">Profili di progetto: cartella, agente, finestra di contesto, strumenti e siti consentiti</div>
+        <div class="field" data-i18n="profiles">Project profiles: folder, agent, context window, tools and allowed sites</div>
         <form id="profile-form" class="allow-form">
           <input
             id="profile-name"
             maxlength="40"
             spellcheck="false"
             autocomplete="off"
-            placeholder="nome"
-            aria-label="Nome del profilo"
+            placeholder="name"
+            aria-label="Profile"
             data-i18n-placeholder="prompts.name"
             data-i18n-aria="profile"
           />
-          <button type="submit" data-i18n="profiles.save">Salva le impostazioni attuali</button>
+          <button type="submit" data-i18n="profiles.save">Save the current settings</button>
         </form>
         <ul id="profile-list" class="allowlist"></ul>
         <div class="field log-head">
-          <span data-i18n="backup">Impostazioni salvate su file</span>
+          <span data-i18n="backup">Settings, suites and profiles to a file</span>
           <span>
-            <button id="settings-export" type="button" data-i18n="backup.export">Esporta</button>
-            <button id="settings-import" type="button" data-i18n="backup.import">Importa</button>
+            <button id="settings-export" type="button" data-i18n="backup.export">Export</button>
+            <button id="settings-import" type="button" data-i18n="backup.import">Import</button>
           </span>
           <input id="settings-file" type="file" accept="application/json,.json" hidden />
         </div>
       </section>
       <section id="tab-permissions" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-permissions" hidden>
-        <h2 data-i18n="tab.permissions">Permessi</h2>
-        <div class="field" data-i18n="allowlist">Siti consentiti in modalità Auto</div>
+        <h2 data-i18n="tab.permissions">Permissions</h2>
+        <label class="field check"><input id="scripts" type="checkbox" /> <span data-i18n="scripts">Let Copilot run scripts in pages</span></label>
+        <p class="hint-text" data-i18n="scripts.hint">
+          Enables browser_evaluate: JavaScript written by Copilot, run in the page after you read and approve each single script (except in All mode). When off,
+          Copilot uses only the other tools.
+        </p>
+        <div class="field" data-i18n="allowlist">Allowed sites in Auto mode</div>
         <form id="allow-form" class="allow-form">
           <input
             id="allow-input"
-            placeholder="es. jira.example.com"
+            placeholder="e.g. jira.example.com"
             spellcheck="false"
             autocomplete="off"
-            aria-label="Sito da consentire"
+            aria-label="Site to allow"
             data-i18n-placeholder="allowlist.placeholder"
             data-i18n-aria="allowlist.aria"
           />
-          <button type="submit" data-i18n="add">Aggiungi</button>
+          <button type="submit" data-i18n="add">Add</button>
         </form>
         <ul id="allowlist" class="allowlist"></ul>
-        <div class="field" data-i18n="blocklist">Siti esclusi: Copilot non li legge e non li usa</div>
+        <div class="field" data-i18n="blocklist">Excluded sites: Copilot neither reads nor uses them</div>
         <form id="block-form" class="allow-form">
           <input
             id="block-input"
-            placeholder="es. banca.example.com"
+            placeholder="e.g. bank.example.com"
             spellcheck="false"
             autocomplete="off"
-            aria-label="Sito da escludere"
+            aria-label="Site to exclude"
             data-i18n-placeholder="blocklist.placeholder"
             data-i18n-aria="blocklist.aria"
           />
-          <button type="submit" data-i18n="add">Aggiungi</button>
+          <button type="submit" data-i18n="add">Add</button>
         </form>
         <ul id="blocklist" class="allowlist"></ul>
       </section>
       <section id="tab-prompts" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-prompts" hidden>
-        <h2 data-i18n="tab.prompts">Prompt</h2>
-        <div class="field" data-i18n="prompts">Prompt salvati: scrivi /nome nel messaggio</div>
+        <h2 data-i18n="tab.prompts">Prompts</h2>
+        <div class="field" data-i18n="prompts">Saved prompts: type /name in the message</div>
         <form id="prompt-form" class="allow-form prompt-form">
           <input
             id="prompt-name"
-            placeholder="nome"
+            placeholder="name"
             spellcheck="false"
             autocomplete="off"
             maxlength="30"
-            aria-label="Nome del prompt"
+            aria-label="Prompt name"
             data-i18n-placeholder="prompts.name"
             data-i18n-aria="prompts.name.aria"
           />
           <textarea
             id="prompt-text"
             rows="2"
-            placeholder="Testo del prompt"
-            aria-label="Testo del prompt"
+            placeholder="Prompt text"
+            aria-label="Prompt text"
             data-i18n-placeholder="prompts.text"
             data-i18n-aria="prompts.text"
           ></textarea>
-          <button type="submit" data-i18n="save">Salva</button>
+          <button type="submit" data-i18n="save">Save</button>
         </form>
         <ul id="prompt-list" class="allowlist"></ul>
         <label class="field"
-          ><span data-i18n="instructions">Istruzioni sempre valide</span>
+          ><span data-i18n="instructions">Instructions that always apply</span>
           <textarea
             id="instructions"
             rows="2"
             maxlength="4000"
-            placeholder="es. Rispondi sempre in italiano"
+            placeholder="e.g. Always answer in English"
             data-i18n-placeholder="instructions.placeholder"
           ></textarea>
         </label>
-        <div class="field" data-i18n="instructions.sites">Istruzioni per sito</div>
+        <div class="field" data-i18n="instructions.sites">Instructions per site</div>
         <form id="site-form" class="allow-form prompt-form">
           <input
             id="site-host"
-            placeholder="es. jira.example.com"
+            placeholder="e.g. jira.example.com"
             spellcheck="false"
             autocomplete="off"
-            aria-label="Sito"
+            aria-label="Site"
             data-i18n-placeholder="allowlist.placeholder"
             data-i18n-aria="instructions.host"
           />
@@ -206,23 +204,23 @@
             id="site-text"
             rows="2"
             maxlength="4000"
-            placeholder="Istruzioni per questo sito"
-            aria-label="Istruzioni per questo sito"
+            placeholder="Instructions for this site"
+            aria-label="Instructions for this site"
             data-i18n-placeholder="instructions.text"
             data-i18n-aria="instructions.text"
           ></textarea>
-          <button type="submit" data-i18n="save">Salva</button>
+          <button type="submit" data-i18n="save">Save</button>
         </form>
         <ul id="site-list" class="allowlist"></ul>
-        <div class="field" data-i18n="suites">Suite QA: un caso per riga, «azione =&gt; risultato atteso»</div>
+        <div class="field" data-i18n="suites">QA suites: one case per line, «action =&gt; expected result»</div>
         <form id="suite-form" class="allow-form prompt-form">
           <input
             id="suite-name"
             maxlength="40"
             spellcheck="false"
             autocomplete="off"
-            placeholder="nome"
-            aria-label="Nome della suite"
+            placeholder="name"
+            aria-label="Suite name"
             data-i18n-placeholder="prompts.name"
             data-i18n-aria="suites.name"
           />
@@ -231,60 +229,60 @@
             inputmode="url"
             spellcheck="false"
             autocomplete="off"
-            placeholder="Pagina di partenza (facoltativa)"
-            aria-label="Pagina di partenza (facoltativa)"
+            placeholder="Starting page (optional)"
+            aria-label="Starting page (optional)"
             data-i18n-placeholder="suites.url"
             data-i18n-aria="suites.url"
           />
           <textarea
             id="suite-cases"
             rows="4"
-            placeholder="Apri il carrello vuoto => compare «Il carrello è vuoto»"
-            aria-label="Casi di test"
+            placeholder="Open the empty cart =&gt; «Your cart is empty» shows"
+            aria-label="Test cases"
             data-i18n-placeholder="suites.placeholder"
             data-i18n-aria="suites.cases"
           ></textarea>
-          <button type="submit" data-i18n="save">Salva</button>
+          <button type="submit" data-i18n="save">Save</button>
         </form>
         <ul id="suite-list" class="allowlist"></ul>
       </section>
       <section id="tab-appearance" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-appearance" hidden>
-        <h2 data-i18n="appearance">Aspetto</h2>
+        <h2 data-i18n="appearance">Appearance</h2>
         <label class="field inline"
-          ><span data-i18n="scheme">Modalità</span>
+          ><span data-i18n="scheme">Mode</span>
           <select id="scheme">
-            <option value="system" data-i18n="scheme.system">Come il sistema</option>
-            <option value="light" data-i18n="scheme.light">Chiaro</option>
-            <option value="dark" data-i18n="scheme.dark">Scuro</option>
+            <option value="system" data-i18n="scheme.system">Same as system</option>
+            <option value="light" data-i18n="scheme.light">Light</option>
+            <option value="dark" data-i18n="scheme.dark">Dark</option>
           </select>
         </label>
-        <fieldset id="themes" class="swatches detailed" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
-        <label class="field check"><input id="contrast" type="checkbox" /> <span data-i18n="contrast">Alto contrasto (WCAG AAA)</span></label>
+        <fieldset id="themes" class="swatches detailed" aria-label="Color theme" data-i18n-aria="themes"></fieldset>
+        <label class="field check"><input id="contrast" type="checkbox" /> <span data-i18n="contrast">High contrast (WCAG AAA)</span></label>
         <div id="custom-colors" class="custom-colors" hidden>
-          <label><span data-i18n="color1">Colore 1</span> <input id="color-from" type="color" /></label>
-          <label><span data-i18n="color2">Colore 2</span> <input id="color-to" type="color" /></label>
+          <label><span data-i18n="color1">Color 1</span> <input id="color-from" type="color" /></label>
+          <label><span data-i18n="color2">Color 2</span> <input id="color-to" type="color" /></label>
         </div>
       </section>
       <section id="tab-log" class="settings-card" role="tabpanel" aria-labelledby="tabbtn-log" hidden>
-        <h2 data-i18n="tab.log">Registro</h2>
+        <h2 data-i18n="tab.log">Log</h2>
         <div class="field log-head">
-          <span data-i18n="activity">Registro attività</span>
-          <button id="activity-clear" type="button" data-i18n="activity.clear">Svuota</button>
+          <span data-i18n="activity">Actions taken by Copilot</span>
+          <button id="activity-clear" type="button" data-i18n="activity.clear">Clear</button>
         </div>
         <div class="log-tools">
-          <label class="field check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Solo errori e rifiuti</span></label>
-          <button id="activity-export" type="button" data-i18n="activity.export">Esporta</button>
+          <label class="field check"><input id="activity-errors" type="checkbox" /> <span data-i18n="activity.errors">Only failures and denials</span></label>
+          <button id="activity-export" type="button" data-i18n="activity.export">Export</button>
         </div>
         <ol id="activity-log" class="activity-log"></ol>
-        <p id="activity-empty" class="chat-empty activity-empty" data-i18n="activity.empty">Nessuna azione ancora.</p>
+        <p id="activity-empty" class="chat-empty activity-empty" data-i18n="activity.empty">No actions yet.</p>
       </section>
     </div>
     <dialog id="import-dialog" class="dialog" aria-labelledby="import-title">
-      <h2 id="import-title" data-i18n="backup.import">Importa</h2>
+      <h2 id="import-title" data-i18n="backup.import">Import</h2>
       <p id="import-summary" class="import-summary"></p>
       <div class="actions">
-        <button id="import-confirm" type="button" data-i18n="backup.import">Importa</button>
-        <button id="import-cancel" type="button" autofocus data-i18n="cancel">Annulla</button>
+        <button id="import-confirm" type="button" data-i18n="backup.import">Import</button>
+        <button id="import-cancel" type="button" autofocus data-i18n="cancel">Cancel</button>
       </div>
     </dialog>
     <p id="import-error" class="banner" role="alert" hidden></p>

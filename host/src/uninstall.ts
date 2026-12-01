@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { HOST_NAME, MCP_SERVER_NAME } from "../../shared/constants";
-import { WINDOWS_REGISTRY_KEYS, manifestDirs, removeMcpServer } from "./install-lib";
+import { HOST_NAME, LEGACY_HOST_NAMES, MCP_SERVER_NAME } from "../../shared/constants";
+import { manifestDirs, removeMcpServer, windowsRegistryKeys } from "./install-lib";
+import { t } from "./i18n";
 import { appDir } from "./paths";
 
 const platform = process.platform;
@@ -12,8 +13,9 @@ const removed: string[] = [];
 const problems: string[] = [];
 
 // Native Messaging registration: without it the browser can no longer start the hub.
+const names = [HOST_NAME, ...LEGACY_HOST_NAMES];
 if (platform === "win32") {
-  for (const key of WINDOWS_REGISTRY_KEYS) {
+  for (const key of names.flatMap(windowsRegistryKeys)) {
     try {
       execFileSync("reg", ["query", key], { stdio: "ignore" });
     } catch {
@@ -23,12 +25,11 @@ if (platform === "win32") {
       execFileSync("reg", ["delete", key, "/f"], { stdio: "ignore" });
       removed.push(key);
     } catch (e) {
-      problems.push(`chiave di registro ${key}: ${(e as Error).message}`);
+      problems.push(t("uninstall.registryKey", { key, error: (e as Error).message }));
     }
   }
 } else {
-  for (const { dir } of manifestDirs(platform, home)) {
-    const file = path.join(dir, `${HOST_NAME}.json`);
+  for (const file of manifestDirs(platform, home).flatMap(({ dir }) => names.map((n) => path.join(dir, `${n}.json`)))) {
     if (!fs.existsSync(file)) continue;
     fs.rmSync(file, { force: true });
     removed.push(file);
@@ -56,7 +57,7 @@ if (fs.existsSync(dir)) {
   removed.push(dir);
 }
 
-console.log(removed.length ? "✔ Rimosso:\n  " + removed.join("\n  ") : "Niente da rimuovere: Copilot in Browser non risulta installato.");
+console.log(removed.length ? t("uninstall.removed", { list: removed.join("\n  ") }) : t("uninstall.nothing"));
 for (const p of problems) console.error(`✖ ${p}`);
-console.log("→ Rimuovi l'estensione da chrome://extensions (o edge://, brave://) e riavvia il browser per chiudere l'host ancora attivo.");
+console.log(t("uninstall.next"));
 process.exit(problems.length ? 1 : 0);

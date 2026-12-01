@@ -9,6 +9,7 @@ import { expandSlash, isValidName, savePrompt } from "../extension/src/sidepanel
 import { argChoices, argEntries, isCopilotCommand, menuEntries, missingArgument } from "../extension/src/sidepanel/command-menu";
 import { blockedCommand, parseCommands } from "../shared/commands";
 import { appendActivity } from "../extension/src/background/activity-log";
+import { setLang } from "../extension/src/i18n";
 import { PAGE_MARKER, TITLE_MARKER, describeUpdate, friendlyToolLabel, splitTitle, stripPage } from "../extension/src/sidepanel/updates";
 
 const html = (src: string) => {
@@ -297,6 +298,7 @@ describe("side panel connection", () => {
             ],
           })),
           set: vi.fn(async () => {}),
+          remove: vi.fn(async () => {}),
         },
         onChanged: { addListener: vi.fn() },
       },
@@ -541,7 +543,10 @@ describe("side panel connection", () => {
     });
     expect(document.body.classList.contains("debug")).toBe(false);
     expect(el("thinking").hidden).toBe(false);
+    // The panel runs in Italian (stored lang), with its own copy of the i18n module.
+    setLang("it");
     expect(el("thinking").textContent).toContain(friendlyToolLabel("t9", "read"));
+    setLang("en");
 
     el<HTMLInputElement>("debug").checked = true;
     el("debug").dispatchEvent(new Event("change"));
@@ -784,12 +789,13 @@ describe("side panel connection", () => {
     });
     type("/");
     const options = () => [...el("slash-list").querySelectorAll("li")];
-    expect(options().map((li) => li.querySelector(".cmd-name")!.textContent)).toEqual(["/usage", "/model"]);
+    expect(options().map((li) => li.querySelector(".cmd-name")!.textContent)).toEqual(["/usage", "/model", "/folder"]);
     expect(options()[1]!.querySelector(".cmd-hint")!.textContent).toBe("model");
     expect(input.getAttribute("aria-expanded")).toBe("true");
     key("ArrowDown");
     expect(options()[1]!.getAttribute("aria-selected")).toBe("true");
     expect(input.getAttribute("aria-activedescendant")).toBe("cmd-1");
+    key("ArrowDown");
     key("ArrowDown");
     expect(options()[0]!.getAttribute("aria-selected")).toBe("true");
     key("Escape");
@@ -826,7 +832,7 @@ describe("side panel connection", () => {
     expect(items[1]!.getAttribute("aria-current")).toBe("true");
 
     items[0]!.querySelector<HTMLButtonElement>(".chat-open")!.click();
-    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "hub", msg: { type: "session.start", cwd: "", resumeId: "old" } }));
+    await vi.waitFor(() => expect(last().sent).toContainEqual({ type: "hub", msg: { type: "session.start", resumeId: "old" } }));
 
     last().emit({ type: "hub", msg: { type: "status", copilot: "starting" } });
     const chunk = (text: string) => ({
@@ -883,7 +889,7 @@ describe("side panel connection", () => {
   it("offers to retry a lost host right away", () => {
     last().emit({ type: "hub.disconnected", message: "Specified native messaging host not found.", retryMs: 1000 });
     expect(el("status").textContent).toContain("nuovo tentativo automatico");
-    expect(el("banner-text").textContent).toContain("npx copilot-in-browser-host doctor");
+    expect(el("banner-text").textContent).toContain("node host/doctor.js");
     el<HTMLButtonElement>("banner-retry").click();
     expect(last().sent).toContainEqual({ type: "hub.retry" });
     last().emit({ type: "hub", msg: { type: "status", copilot: "idle" } });
@@ -1102,6 +1108,29 @@ describe("side panel connection", () => {
     await vi.waitFor(() => expect(sentOfType("session.start").length).toBe(before + 1));
   });
 
+  it("/folder opens a local folder, shows it as a chip and closes it", async () => {
+    const send = (text: string) => {
+      el<HTMLTextAreaElement>("input").value = text;
+      el("composer").dispatchEvent(new Event("submit", { cancelable: true }));
+    };
+    send("/folder ~/sito");
+    await vi.waitFor(() => expect(sentOfType("session.start").at(-1)).toMatchObject({ msg: { folder: "~/sito" } }));
+    expect(chrome.storage.local.set).toHaveBeenCalledWith({ folder: "~/sito" });
+    expect(sentOfType("prompt")).toHaveLength(0);
+    last().emit({ type: "hub", msg: { type: "folder", path: "/home/u/sito" } });
+    expect(el<HTMLButtonElement>("folder-chip").hidden).toBe(false);
+    expect(el("folder-chip").textContent).toContain("sito");
+    send("/folder");
+    expect(el("messages").textContent).toContain("/home/u/sito");
+    const before = sentOfType("session.start").length;
+    el("folder-chip").click();
+    await vi.waitFor(() => expect(sentOfType("session.start")).toHaveLength(before + 1));
+    expect(sentOfType("session.start").at(-1)).toEqual({ type: "hub", msg: { type: "session.start" } });
+    expect(chrome.storage.local.remove).toHaveBeenCalledWith("folder");
+    last().emit({ type: "hub", msg: { type: "folder" } });
+    expect(el<HTMLButtonElement>("folder-chip").hidden).toBe(true);
+  });
+
   describe("automatic recovery", () => {
     const starts = () => last().sent.filter((m: any) => m.msg?.type === "session.start");
     const status = (copilot: string) => last().emit({ type: "hub", msg: { type: "status", copilot } });
@@ -1109,7 +1138,7 @@ describe("side panel connection", () => {
     it("resumes the current chat when copilot exits, then says so once it is ready", async () => {
       last().emit({ type: "hub", msg: { type: "session.info", sessionId: "s1" } });
       status("exited");
-      await vi.waitFor(() => expect(starts()).toContainEqual({ type: "hub", msg: { type: "session.start", cwd: "", resumeId: "s1" } }));
+      await vi.waitFor(() => expect(starts()).toContainEqual({ type: "hub", msg: { type: "session.start", resumeId: "s1" } }));
       status("starting");
       status("ready");
       expect(el("messages").textContent).toContain("Sessione ripristinata");
@@ -1121,7 +1150,7 @@ describe("side panel connection", () => {
       await vi.waitFor(() => expect(starts()).toHaveLength(1));
       status("error");
       await vi.waitFor(() => expect(starts()).toHaveLength(2));
-      expect(starts()[1]).toEqual({ type: "hub", msg: { type: "session.start", cwd: "" } });
+      expect(starts()[1]).toEqual({ type: "hub", msg: { type: "session.start" } });
     });
 
     it("stops after three restarts in two minutes", async () => {

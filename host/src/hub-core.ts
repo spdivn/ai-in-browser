@@ -14,6 +14,8 @@ import type {
 import type { QuestionAnswer } from "../../shared/questions";
 import { parseAgentMode, parseEffort, type AcpEvents, type StartOptions } from "./acp-session";
 import { listAgents } from "./agents";
+import { setHostLang, t } from "./i18n";
+import { resolveFolder } from "./folder";
 
 export interface SessionLike {
   start(cwd: string, model?: string, resumeId?: string, options?: StartOptions): Promise<void>;
@@ -39,8 +41,8 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** Turns a failed Copilot start into a message that tells the user what to do (not installed, not logged in). */
 export function describeStartError(e: unknown): string {
   const m = errMsg(e);
-  if (/ENOENT/.test(m)) return "Copilot CLI non trovato. Reinstalla l'host con `npm run setup`.";
-  if (/auth|login|unauthori/i.test(m)) return "Copilot non autenticato: esegui `copilot login` nel terminale.";
+  if (/ENOENT/.test(m)) return t("start.noCopilot");
+  if (/auth|login|unauthori/i.test(m)) return t("start.noAuth");
   return m;
 }
 
@@ -108,7 +110,7 @@ export class Hub {
           }
         }),
       onExit: (code, stderrTail) =>
-        this.send({ type: "status", copilot: "exited", message: `copilot terminato (codice ${code})${stderrTail ? `: ${stderrTail}` : ""}` }),
+        this.send({ type: "status", copilot: "exited", message: `${t("copilot.exited", { code })}${stderrTail ? `: ${stderrTail}` : ""}` }),
     });
   }
 
@@ -121,18 +123,25 @@ export class Hub {
   /** Carries out one message from the extension: start a session, send a prompt, change a setting or deliver a reply. */
   async handle(msg: ExtToHub): Promise<void> {
     switch (msg.type) {
+      case "lang":
+        setHostLang(msg.value);
+        break;
       case "session.start": {
         // A newer session.start stops the current one: the superseded start must not report anything.
         const gen = ++this.startGen;
         this.send({ type: "status", copilot: "starting" });
         try {
+          const folder = msg.folder?.trim() ? resolveFolder(msg.folder, this.defaultCwd) : undefined;
+          if (msg.folder?.trim() && !folder) this.send({ type: "prompt.error", message: t("folder.notFound", { path: msg.folder.trim() }) });
           const options: StartOptions = {
+            ...(folder ? { readFiles: true } : {}),
             ...(msg.browserOnly ? { browserOnly: true } : {}),
             ...(msg.contextTier ? { contextTier: msg.contextTier } : {}),
             ...(msg.agent ? { agent: msg.agent } : {}),
           };
           const extra: [StartOptions?] = Object.keys(options).length ? [options] : [];
-          await this.session.start(msg.cwd?.trim() || this.defaultCwd, msg.model, msg.resumeId, ...extra);
+          await this.session.start(folder ?? this.defaultCwd, msg.model, msg.resumeId, ...extra);
+          if (msg.folder?.trim() && gen === this.startGen) this.send(folder ? { type: "folder", path: folder } : { type: "folder" });
           // A preference the model refuses must not cost the session.
           if (msg.effort && gen === this.startGen) await this.session.setEffort(msg.effort).catch(() => {});
           if (gen === this.startGen) {
@@ -155,7 +164,7 @@ export class Hub {
         const first = msg.blocks[0];
         const blocked = first?.type === "text" ? blockedCommand(first.text) : undefined;
         if (blocked) {
-          this.send({ type: "prompt.error", message: `Comando non disponibile nel pannello: /${blocked}` });
+          this.send({ type: "prompt.error", message: t("prompt.blocked", { name: blocked }) });
           break;
         }
         // A session.start while this prompt runs ends it: the new chat must hear nothing of it.
@@ -174,7 +183,7 @@ export class Hub {
           const models = this.session.models();
           if (models) this.send({ type: "models", ...models });
         } catch (e) {
-          this.send({ type: "prompt.error", message: `Cambio modello non riuscito: ${errMsg(e)}` });
+          this.send({ type: "prompt.error", message: t("model.failed", { error: errMsg(e) }) });
         }
         break;
       case "effort.set":
@@ -183,7 +192,7 @@ export class Hub {
           const effort = this.session.effort();
           if (effort) this.send({ type: "effort", ...effort });
         } catch (e) {
-          this.send({ type: "prompt.error", message: `Cambio del ragionamento non riuscito: ${errMsg(e)}` });
+          this.send({ type: "prompt.error", message: t("effort.failed", { error: errMsg(e) }) });
         }
         break;
       case "mode.set":
@@ -192,11 +201,11 @@ export class Hub {
           const mode = this.session.agentMode?.();
           if (mode) this.send({ type: "agentMode", ...mode });
         } catch (e) {
-          this.send({ type: "prompt.error", message: `Cambio di modalità non riuscito: ${errMsg(e)}` });
+          this.send({ type: "prompt.error", message: t("mode.failed", { error: errMsg(e) }) });
         }
         break;
       case "agents.list":
-        this.send({ type: "agents", list: listAgents(msg.cwd?.trim() || this.defaultCwd) });
+        this.send({ type: "agents", list: listAgents((msg.folder?.trim() && resolveFolder(msg.folder, this.defaultCwd)) || this.defaultCwd) });
         break;
       case "sessions.list":
         this.send({ type: "sessions", list: (await this.session.listSessions?.().catch(() => [])) ?? [] });
@@ -224,7 +233,7 @@ export class Hub {
     const callId = `t${++this.seq}`;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        if (this.pendingTools.delete(callId)) resolve({ ok: false, error: "Timeout: l'estensione non ha risposto." });
+        if (this.pendingTools.delete(callId)) resolve({ ok: false, error: t("tool.timeout") });
       }, TOOL_CALL_TIMEOUT_MS);
       this.pendingTools.set(callId, (r) => {
         clearTimeout(timer);
@@ -233,7 +242,7 @@ export class Hub {
       if (!this.send({ type: "tool.call", callId, name, args, ...(client === undefined ? {} : { client }), ...(panel ? { panel } : {}) })) {
         clearTimeout(timer);
         this.pendingTools.delete(callId);
-        resolve({ ok: false, error: "Argomenti del tool troppo grandi" });
+        resolve({ ok: false, error: t("tool.argsTooLarge") });
       }
     });
   }
@@ -246,7 +255,7 @@ export class Hub {
   /** Stops Copilot and settles everything still waiting, so that no caller hangs. */
   shutdown(): void {
     this.session.stop();
-    for (const r of this.pendingTools.values()) r({ ok: false, error: "Hub terminato" });
+    for (const r of this.pendingTools.values()) r({ ok: false, error: t("hub.stopped") });
     for (const r of this.pendingPerms.values()) r(null);
     for (const r of this.pendingQuestions.values()) r({ action: "cancel" });
     this.pendingQuestions.clear();

@@ -2,9 +2,12 @@
 // no imports or module-scope references; all helpers live inside each function body.
 
 /** Box model and the computed styles that usually explain a layout or readability problem. */
-export function stylesOf(ref: string): { ok: boolean; text: string } {
+export function stylesOf(tx: Record<string, string>, ref: string): { ok: boolean; text: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const el = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: "Ref non più valido: ripeti browser_read_page." };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: f("ps.refGone") };
   const s = getComputedStyle(el);
   const r = el.getBoundingClientRect();
   const props = [
@@ -38,7 +41,7 @@ export function stylesOf(ref: string): { ok: boolean; text: string } {
     "transform",
   ];
   const lines = [
-    `<${el.tagName.toLowerCase()}> x=${Math.round(r.x)} y=${Math.round(r.y)} larghezza=${Math.round(r.width)} altezza=${Math.round(r.height)}`,
+    `<${el.tagName.toLowerCase()}> ${f("ps.box", { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) })}`,
     ...props.flatMap((p) => {
       const v = s.getPropertyValue(p);
       return v && v !== "none" && v !== "auto" && v !== "normal" ? [`${p}: ${v}`] : [];
@@ -59,16 +62,19 @@ export function readStorage(kind: "local" | "session"): [string, string][] {
 }
 
 /** Puts a file made from `content` into a file input: nothing is read from the user's disk. */
-export function uploadFile(ref: string, name: string, content: string, mimeType: string): { ok: boolean; text: string } {
+export function uploadFile(tx: Record<string, string>, ref: string, name: string, content: string, mimeType: string): { ok: boolean; text: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const el = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: "Ref non più valido: ripeti browser_read_page." };
-  if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, text: "L'elemento non è un campo file." };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: f("ps.refGone") };
+  if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, text: f("ps.notFile") };
   const data = new DataTransfer();
   data.items.add(new File([content], name, { type: mimeType }));
   el.files = data.files;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true, text: `File "${name}" (${content.length} caratteri) assegnato a ${ref}.` };
+  return { ok: true, text: f("ps.fileSet", { name, n: content.length, ref }) };
 }
 
 /** A Playwright locator for the element, most readable first; and whether it holds a password. */
@@ -129,17 +135,20 @@ export function pageShape(): { form: boolean; table: boolean } {
 }
 
 /** Puts the file the user picked (as base64) into a file input. */
-export function uploadBytes(ref: string, name: string, mimeType: string, data: string): { ok: boolean; text: string } {
+export function uploadBytes(tx: Record<string, string>, ref: string, name: string, mimeType: string, data: string): { ok: boolean; text: string } {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const el = (window as unknown as { __cibRefs?: Map<string, Element> }).__cibRefs?.get(ref);
-  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: "Ref non più valido: ripeti browser_read_page." };
-  if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, text: "L'elemento non è un campo file." };
+  if (!el || !el.isConnected || el.getAttribute("data-cib-ref") !== ref) return { ok: false, text: f("ps.refGone") };
+  if (!(el instanceof HTMLInputElement) || el.type !== "file") return { ok: false, text: f("ps.notFile") };
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
   const transfer = new DataTransfer();
   transfer.items.add(new File([bytes], name, { type: mimeType }));
   el.files = transfer.files;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true, text: `File scelto dall'utente assegnato a ${ref} (${bytes.length} byte).` };
+  return { ok: true, text: f("ps.userFile", { ref, n: bytes.length }) };
 }
 
 /** The Playwright expression that reaches this frame: its iframe elements, from the page or from a frame found by address. */

@@ -130,15 +130,15 @@ describe("browser_console and browser_network", () => {
     await textOf("browser_console");
     for (let i = 0; i < 100; i++) fake.emit(1, "Log.entryAdded", { entry: { level: "error", text: `${i} ${"x".repeat(500)}` } });
     const lines = (await textOf("browser_console")).split("\n");
-    expect(lines[0]).toMatch(/omesse/);
+    expect(lines[0]).toMatch(/omitted/);
     expect(lines[1]).toMatch(/^\[error\] \d+ x{500}$/);
     expect(lines.at(-1)).toMatch(/^\[error\] 99 /);
   });
 
   it("lists what was recorded", async () => {
-    await expect(textOf("browser_console")).resolves.toMatch(/Nessun messaggio/);
+    await expect(textOf("browser_console")).resolves.toMatch(/No messages/);
     fake.emit(1, "Log.entryAdded", { entry: { level: "error", text: "bad" } });
     await expect(textOf("browser_console")).resolves.toBe("[error] bad");
-    await expect(textOf("browser_network")).resolves.toMatch(/ricarica la pagina/);
+    await expect(textOf("browser_network")).resolves.toMatch(/reload the page/);
   });
 });

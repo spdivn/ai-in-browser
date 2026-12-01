@@ -30,14 +30,14 @@ describe("HAR export", () => {
       time: 12,
       request: {
         method: "POST",
-        url: "https://a.it/api?q=1&token=[redatto]",
+        url: "https://a.it/api?q=1&token=[redacted]",
         queryString: [
           { name: "q", value: "1" },
-          { name: "token", value: "[redatto]" },
+          { name: "token", value: "[redacted]" },
         ],
-        postData: { mimeType: "application/json", text: '{"password":"[redatto]","name":"x"}' },
+        postData: { mimeType: "application/json", text: '{"password":"[redacted]","name":"x"}' },
       },
-      response: { status: 302, redirectURL: "/next?code=[redatto]", content: { mimeType: "application/json" } },
+      response: { status: 302, redirectURL: "/next?code=[redacted]", content: { mimeType: "application/json" } },
       timings: { send: 0, wait: 12, receive: 0 },
     });
   });

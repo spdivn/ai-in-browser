@@ -14,6 +14,17 @@ test("browser_evaluate asks even in Auto on an allowed site, without 'Consenti s
   expect(results[1]).toMatchObject({ ok: true, text: expect.stringContaining("2") });
 });
 
+test("with scripts turned off in the settings, browser_evaluate is refused without a card, even in Tutto", async ({ panel, openSite, ext }) => {
+  const { tabId } = await openSite("form.html");
+  await ext.sw.evaluate(() => chrome.storage.local.set({ perm: { mode: "all", allowlist: [] }, scripts: false }));
+  const results = await panel.run([
+    { tool: "browser_tab_select", args: { tabId } },
+    { tool: "browser_evaluate", args: { code: "1 + 1" } },
+  ]);
+  expect(results[1]).toMatchObject({ ok: false, text: expect.stringContaining("Esecuzione di script disattivata") });
+  await expect(panel.cards).toHaveCount(0);
+});
+
 test("page content comes back marked as untrusted", async ({ panel, openSite }) => {
   const { tabId } = await openSite("form.html");
   await panel.allowFixtureSite();
