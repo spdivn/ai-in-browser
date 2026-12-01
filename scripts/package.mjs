@@ -3,7 +3,7 @@
 //   copilot-in-browser-vX.Y.Z-extension.zip  the extension folder only
 //   copilot-in-browser-vX.Y.Z-store.zip      the extension for the Chrome Web Store (no "key": the Store assigns the ID)
 //   copilot-in-browser-vX.Y.Z-host.zip       host/ only, for users who installed the extension from the Store
-//   copilot-in-browser-host-X.Y.Z.tgz        npm package (`npx copilot-in-browser-host`); publish with `npm publish release/npm`
+//   ai-pilot-host-X.Y.Z.tgz        npm package (`npx ai-pilot-host`); publish with `npm publish release/npm`
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,7 +15,7 @@ const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), 
 const name = `copilot-in-browser-v${version}`;
 
 if (!fs.existsSync(path.join(dist, "host", "cli.js"))) {
-  console.error("package.mjs: esegui prima `npm run build`.");
+  console.error("package.mjs: run `npm run build` first.");
   process.exit(1);
 }
 try {
@@ -57,21 +57,21 @@ delete manifest.key;
 fs.writeFileSync(path.join(store, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 zip(`${name}-store.zip`, store, ["."]);
 
-// npm package: `npx copilot-in-browser-host` runs cli.js, which installs a copy in ~/.copilot-in-browser/host.
+// npm package: `npx ai-pilot-host` runs cli.js, which installs a copy in ~/.copilot-in-browser/host.
 const npmDir = path.join(out, "npm");
 writeHost(npmDir, {
-  name: "copilot-in-browser-host",
+  name: "ai-pilot-host",
   version,
-  description: "Native host and MCP server of the Copilot in Browser extension",
+  description: "Native host and MCP server of AI Pilot, the browser extension for GitHub Copilot CLI (not affiliated with GitHub)",
   type: "module",
-  bin: { "copilot-in-browser-host": "cli.js" },
+  bin: { "ai-pilot-host": "cli.js" },
   engines: { node: ">=20" },
   repository: { type: "git", url: "git+https://github.com/spdivn/copilot-in-browser.git" },
 });
 fs.writeFileSync(
   path.join(npmDir, "README.md"),
-  "# copilot-in-browser-host\n\nNative host of the [Copilot in Browser](https://github.com/spdivn/copilot-in-browser) extension.\n\n" +
-    "```bash\nnpx copilot-in-browser-host            # install (or update)\nnpx copilot-in-browser-host doctor     # check the installation\nnpx copilot-in-browser-host uninstall  # remove it\n```\n\n" +
+  "# ai-pilot-host\n\nNative host of [AI Pilot](https://github.com/spdivn/copilot-in-browser), the browser extension for GitHub Copilot CLI. Not affiliated with, or endorsed by, GitHub or Microsoft.\n\n" +
+    "```bash\nnpx ai-pilot-host            # install (or update)\nnpx ai-pilot-host doctor     # check the installation\nnpx ai-pilot-host uninstall  # remove it\n```\n\n" +
     "Requires Node 20+ and GitHub Copilot CLI in the PATH.\n",
 );
 execFileSync("npm", ["pack", "--silent", "--pack-destination", out], { cwd: npmDir, stdio: ["ignore", "ignore", "inherit"] });

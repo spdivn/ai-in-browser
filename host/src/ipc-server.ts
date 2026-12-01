@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type { IpcClientMsg, IpcServerMsg, ToolResult } from "../../shared/protocol";
+import { t } from "./i18n";
 import { LineDecoder, encodeLine } from "./ndjson";
 
 /** `client` numbers the connection the call came from; `panel`: it belongs to the panel's copilot. */
@@ -123,7 +124,7 @@ export async function startIpcServer(opts: {
             continue;
           }
           rejected = true;
-          send({ type: "auth.error", message: "invalid token" });
+          send({ type: "auth.error", message: t("ipc.invalidToken") });
           sock.end();
           return;
         }

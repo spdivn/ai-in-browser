@@ -4,7 +4,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseBackup } from "../../extension/src/sidepanel/settings-io";
-import { junitReport, suiteReport } from "../../extension/src/sidepanel/qa-suite";
+import { setLang, t } from "../../extension/src/i18n";
+import { byLabel, junitReport, suiteReport } from "../../extension/src/sidepanel/qa-suite";
+import { envLang } from "../../shared/lang";
 import { mergePath } from "./install-lib";
 import { HubClient } from "./ipc-client";
 import { configPath, socketPath, tokenPath } from "./paths";
@@ -25,11 +27,12 @@ function configured(): { copilotPath: string; path?: string } {
 
 /** Runs the chosen suites, writes one report per suite and returns the exit status. */
 async function main(): Promise<number> {
+  setLang(envLang());
   const options = parseArgs(process.argv.slice(2));
   // The one argument typed by the user that reaches the command line (a shell one on Windows).
-  if (options.model && !/^[\w.-]+$/.test(options.model)) throw new Error("Nome del modello non valido.");
+  if (options.model && !/^[\w.-]+$/.test(options.model)) throw new Error(t("qa.cli.badModel"));
   const backup = parseBackup(fs.readFileSync(options.file, "utf8"));
-  if (!backup) throw new Error("Il file non è un'esportazione di Copilot in Browser.");
+  if (!backup) throw new Error(t("qa.cli.badFile"));
   const suites = selectSuites(backup.qaSuites, options.names);
   const cfg = configured();
   process.env.PATH = mergePath(path.delimiter, [process.env.PATH, cfg.path]);
@@ -49,14 +52,14 @@ async function main(): Promise<number> {
   fs.mkdirSync(options.out, { recursive: true });
   let failed = 0;
   for (const suite of suites) {
-    console.log(`Suite «${suite.name}»: ${suite.cases.length} casi…`);
+    console.log(t("qa.cli.running", { name: suite.name, total: suite.cases.length }));
     const results = await runSuite(suite, copilot, {
       session: crypto.randomUUID(),
       model: options.model,
       verify: (n, a) => hub.call(n, a),
       screenshot: options.screenshot,
     });
-    for (const r of results) console.log(`  ${r.passed ? "PASS" : "FAIL"} [${r.by}] ${r.action}`);
+    for (const r of results) console.log(`  ${r.passed ? "PASS" : "FAIL"} [${byLabel(r.by)}] ${r.action}`);
     failed += results.filter((r) => !r.passed).length;
     const base = path.join(options.out, suite.name.replace(/[^\p{L}\p{N}_-]+/gu, "-"));
     fs.writeFileSync(`${base}.md`, suiteReport(suite, results, new Date()));

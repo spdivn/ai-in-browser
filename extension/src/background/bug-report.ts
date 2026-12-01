@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { redactPersonal } from "./redact";
 
 /** The markdown of "Segnala bug": what a developer needs to reproduce what is on screen. */
@@ -30,26 +31,26 @@ export function bugReport(data: BugData): string {
   return [
     `# Bug: ${d.title.replace(/\s+/g, " ") || d.url}`,
     "",
-    "## Cosa succede",
-    "_Descrivi qui il comportamento osservato e quello atteso._",
+    `## ${t("bg.bug.what")}`,
+    `_${t("bg.bug.describe")}_`,
     "",
-    "## Ambiente",
+    `## ${t("bg.bug.environment")}`,
     `- URL: ${d.url}`,
-    `- Data: ${d.at.toISOString()}`,
-    ...(d.viewport ? [`- Finestra: ${d.viewport}`] : []),
+    `- ${t("bg.bug.date")}: ${d.at.toISOString()}`,
+    ...(d.viewport ? [`- ${t("bg.bug.window")}: ${d.viewport}`] : []),
     `- Browser: ${d.userAgent}`,
     "",
-    "## Passi registrati",
-    ...(d.steps ? ["```ts", d.steps.trimEnd(), "```"] : ["Nessun passo nel browser in questa chat."]),
+    `## ${t("bg.bug.steps")}`,
+    ...(d.steps ? ["```ts", d.steps.trimEnd(), "```"] : [t("bg.bug.noSteps")]),
     "",
     "## Console",
-    ...block(d.console.slice(-100), "Nessun messaggio."),
+    ...block(d.console.slice(-100), t("bg.bug.noConsole")),
     "",
-    "## Rete",
-    ...block(d.network.slice(-100), "Nessuna richiesta registrata (la registrazione parte con la prima lettura di console o rete)."),
+    `## ${t("bg.bug.network")}`,
+    ...block(d.network.slice(-100), t("bg.bug.noNetwork")),
     "",
-    "## Schermata",
-    d.screenshot ? `![schermata](${d.screenshot})` : "Non disponibile.",
+    `## ${t("bg.bug.screenshot")}`,
+    d.screenshot ? `![${t("bg.bug.screenshotAlt")}](${d.screenshot})` : t("bg.bug.noScreenshot"),
     "",
   ].join("\n");
 }

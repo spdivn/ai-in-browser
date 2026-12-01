@@ -1,7 +1,8 @@
 /** A project's way of working: what changes together when switching project. */
 export interface Profile {
   name: string;
-  cwd: string;
+  /** The folder Copilot may read (see `/folder`), empty for none. */
+  folder: string;
   agent: string;
   contextTier: string;
   browserOnly: boolean;
@@ -17,7 +18,7 @@ export function saveProfile(list: Profile[], profile: Profile): Profile[] {
 export function profileValues<P extends { allowlist: string[]; blocklist?: string[] }>(profile: Profile, perm: P) {
   const blocked = perm.blocklist ?? [];
   return {
-    cwd: profile.cwd,
+    folder: profile.folder,
     agent: profile.agent,
     contextTier: profile.contextTier,
     browserOnly: profile.browserOnly,

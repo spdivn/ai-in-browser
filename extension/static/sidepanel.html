@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="color-scheme" content="light dark" />
@@ -129,7 +129,7 @@
         </span>
         <div class="brand-text">
           <strong id="chat-title" class="chat-title">Copilot</strong>
-          <span id="status" class="status" role="status" data-i18n="status.connecting">Connessione…</span>
+          <span id="status" class="status" role="status" data-i18n="status.connecting">Connecting…</span>
         </div>
       </div>
       <div class="actions">
@@ -137,8 +137,8 @@
           class="icon-btn"
           type="button"
           popovertarget="history"
-          title="Chat recenti"
-          aria-label="Chat recenti"
+          title="Recent chats"
+          aria-label="Recent chats"
           data-i18n-title="history"
           data-i18n-aria="history"
         >
@@ -148,8 +148,8 @@
           id="new-session"
           class="icon-btn"
           type="button"
-          title="Nuova sessione"
-          aria-label="Nuova sessione"
+          title="New session"
+          aria-label="New session"
           data-i18n-title="newSession"
           data-i18n-aria="newSession"
         >
@@ -159,8 +159,8 @@
           class="icon-btn"
           type="button"
           popovertarget="settings"
-          title="Impostazioni"
-          aria-label="Impostazioni"
+          title="Settings"
+          aria-label="Settings"
           data-i18n-title="settings"
           data-i18n-aria="settings"
         >
@@ -169,49 +169,49 @@
       </div>
     </header>
 
-    <fieldset id="mode" class="segmented" aria-label="Permessi sulle pagine" data-i18n-aria="mode.aria">
-      <label title="Copilot può solo leggere le pagine" data-i18n-title="mode.readonly.title"
+    <fieldset id="mode" class="segmented" aria-label="Page permissions" data-i18n-aria="mode.aria">
+      <label title="Copilot can only read pages" data-i18n-title="mode.readonly.title"
         ><input type="radio" name="mode" value="readonly" /><span
-          ><svg aria-hidden="true"><use href="#i-lock" /></svg><b data-i18n="mode.readonly">Lettura</b></span
+          ><svg aria-hidden="true"><use href="#i-lock" /></svg><b data-i18n="mode.readonly">Read</b></span
         ></label
       >
-      <label title="Ogni azione chiede conferma" data-i18n-title="mode.ask.title"
+      <label title="Every action asks for confirmation" data-i18n-title="mode.ask.title"
         ><input type="radio" name="mode" value="ask" /><span
-          ><svg aria-hidden="true"><use href="#i-hand" /></svg><b data-i18n="mode.ask">Chiedi</b></span
+          ><svg aria-hidden="true"><use href="#i-hand" /></svg><b data-i18n="mode.ask">Ask</b></span
         ></label
       >
-      <label title="Nessuna conferma sui siti consentiti" data-i18n-title="mode.auto.title"
+      <label title="No confirmation on allowed sites" data-i18n-title="mode.auto.title"
         ><input type="radio" name="mode" value="auto" /><span
-          ><svg aria-hidden="true"><use href="#i-bolt" /></svg><b>Auto</b></span
+          ><svg aria-hidden="true"><use href="#i-bolt" /></svg><b data-i18n="mode.auto">Auto</b></span
         ></label
       >
-      <label title="Nessuna conferma, su qualsiasi sito" data-i18n-title="mode.all.title"
+      <label title="No confirmation, on any site" data-i18n-title="mode.all.title"
         ><input type="radio" name="mode" value="all" /><span
-          ><svg aria-hidden="true"><use href="#i-warn" /></svg><b data-i18n="mode.all">Tutto</b></span
+          ><svg aria-hidden="true"><use href="#i-warn" /></svg><b data-i18n="mode.all">All</b></span
         ></label
       >
     </fieldset>
 
     <div id="history" popover>
-      <h2 data-i18n="history">Chat recenti</h2>
+      <h2 data-i18n="history">Recent chats</h2>
       <div class="history-tools">
         <input
           id="chat-search"
           type="search"
-          placeholder="Cerca nelle chat"
+          placeholder="Search chats"
           spellcheck="false"
           autocomplete="off"
-          aria-label="Cerca nelle chat"
+          aria-label="Search chats"
           data-i18n-placeholder="history.search"
           data-i18n-aria="history.search"
         />
-        <button id="chat-export" type="button" data-i18n="history.export">Esporta chat</button>
-        <button id="chat-test" type="button" data-i18n="history.exportTest">Esporta test Playwright</button>
-        <button id="bug-report" type="button" data-i18n="bug.report">Segnala bug</button>
-        <label class="field check"><input id="bug-shot" type="checkbox" checked /> <span data-i18n="bug.shot">Schermata nei report</span></label>
-        <button id="har-export" type="button" data-i18n="har.export">Ricarica la pagina ed esporta HAR</button>
-        <button id="record-user" type="button" data-i18n="record.start">Registra le mie azioni</button>
-        <button id="chat-prompt" type="button" data-i18n="history.savePrompt">Salva come prompt</button>
+        <button id="chat-export" type="button" data-i18n="history.export">Export chat</button>
+        <button id="chat-test" type="button" data-i18n="history.exportTest">Export Playwright test</button>
+        <button id="bug-report" type="button" data-i18n="bug.report">Report a bug</button>
+        <label class="field check"><input id="bug-shot" type="checkbox" checked /> <span data-i18n="bug.shot">Screenshots in reports</span></label>
+        <button id="har-export" type="button" data-i18n="har.export">Reload the page and export HAR</button>
+        <button id="record-user" type="button" data-i18n="record.start">Record my actions</button>
+        <button id="chat-prompt" type="button" data-i18n="history.savePrompt">Save as prompt</button>
       </div>
       <form id="chat-prompt-form" class="history-tools" hidden>
         <input
@@ -219,85 +219,85 @@
           maxlength="30"
           spellcheck="false"
           autocomplete="off"
-          placeholder="nome"
-          aria-label="Nome del prompt"
+          placeholder="name"
+          aria-label="Prompt name"
           data-i18n-placeholder="prompts.name"
           data-i18n-aria="prompts.name.aria"
         />
-        <button type="submit" data-i18n="save">Salva</button>
+        <button type="submit" data-i18n="save">Save</button>
       </form>
       <ul id="chat-list" class="chat-list"></ul>
-      <p id="chat-empty" class="chat-empty" data-i18n="history.empty">Nessuna chat ancora.</p>
+      <p id="chat-empty" class="chat-empty" data-i18n="history.empty">No chats yet.</p>
       <ul id="suite-list" class="chat-list"></ul>
       <details id="sessions">
-        <summary data-i18n="sessions.title">Sessioni di Copilot (anche dal terminale)</summary>
+        <summary data-i18n="sessions.title">Copilot sessions (terminal ones too)</summary>
         <ul id="session-list" class="chat-list"></ul>
       </details>
     </div>
 
     <div id="settings" popover>
-      <h2 data-i18n="settings.quick">Impostazioni rapide</h2>
+      <h2 data-i18n="settings.quick">Quick settings</h2>
       <label class="field inline"
-        ><span data-i18n="scheme">Modalità</span>
+        ><span data-i18n="scheme">Mode</span>
         <select id="scheme">
-          <option value="system" data-i18n="scheme.system">Come il sistema</option>
-          <option value="light" data-i18n="scheme.light">Chiaro</option>
-          <option value="dark" data-i18n="scheme.dark">Scuro</option>
+          <option value="system" data-i18n="scheme.system">Same as system</option>
+          <option value="light" data-i18n="scheme.light">Light</option>
+          <option value="dark" data-i18n="scheme.dark">Dark</option>
         </select>
       </label>
-      <fieldset id="themes" class="swatches" aria-label="Tema colori" data-i18n-aria="themes"></fieldset>
+      <fieldset id="themes" class="swatches" aria-label="Color theme" data-i18n-aria="themes"></fieldset>
       <label class="field check"
-        ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Bottone sul testo selezionato nelle pagine</span></label
+        ><input id="selection-button" type="checkbox" /> <span data-i18n="selectionButton">Button on text selected in pages</span></label
       >
       <label class="field inline"
-        ><span data-i18n="profile">Profilo</span>
+        ><span data-i18n="profile">Profile</span>
         <select id="profile">
-          <option value="" data-i18n="agent.none">Nessuno</option>
+          <option value="" data-i18n="agent.none">None</option>
         </select>
       </label>
       <label class="field inline"
-        ><span data-i18n="contextTier">Finestra di contesto</span>
+        ><span data-i18n="contextTier">Context window</span>
         <select id="context-tier">
-          <option value="" data-i18n="contextTier.saved">Come nella CLI</option>
+          <option value="" data-i18n="contextTier.saved">As in the CLI</option>
           <option value="default" data-i18n="contextTier.default">Standard</option>
-          <option value="long_context" data-i18n="contextTier.long_context">Estesa</option>
+          <option value="long_context" data-i18n="contextTier.long_context">Long</option>
         </select>
       </label>
       <label class="field inline"
-        ><span data-i18n="agent">Agente</span>
+        ><span data-i18n="agent">Agent</span>
         <select id="agent">
-          <option value="" data-i18n="agent.none">Nessuno</option>
+          <option value="" data-i18n="agent.none">None</option>
         </select>
       </label>
-      <label
-        class="field check"
-        title="Nella chat Copilot usa solo gli strumenti del browser: niente server MCP, web o file"
-        data-i18n-title="browserOnly.title"
-        ><input id="browser-only" type="checkbox" /> <span data-i18n="browserOnly">Solo strumenti del browser (MCP disattivati)</span></label
+      <label class="field check" title="In the chat Copilot only uses the browser tools: no MCP servers, web or files" data-i18n-title="browserOnly.title"
+        ><input id="browser-only" type="checkbox" /> <span data-i18n="browserOnly">Browser tools only (MCP off)</span></label
       >
-      <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Modalità debug: mostra i passaggi tecnici</span></label>
-      <button id="open-settings" type="button" class="wide-button" data-i18n="settings.all">Tutte le impostazioni</button>
+      <label class="field check"><input id="debug" type="checkbox" /> <span data-i18n="debug">Debug mode: show the technical steps</span></label>
+      <button id="open-settings" type="button" class="wide-button" data-i18n="settings.all">All settings</button>
     </div>
 
     <div id="banner" class="banner" hidden>
       <span id="banner-text"></span>
-      <button id="banner-retry" type="button" hidden data-i18n="retryNow">Riprova ora</button>
+      <button id="banner-retry" type="button" hidden data-i18n="retryNow">Retry now</button>
     </div>
     <div id="record-banner" class="banner danger" role="status" hidden>
-      <span data-i18n="record.active">Sto registrando le tue azioni in questa scheda.</span>
-      <button id="record-stop" type="button" data-i18n="record.stop">Ferma e scarica il test</button>
+      <span data-i18n="record.active">Recording your actions in this tab.</span>
+      <button id="record-stop" type="button" data-i18n="record.stop">Stop and download the test</button>
     </div>
     <div id="host-warning" class="banner" role="alert" hidden></div>
     <div id="all-warning" class="banner danger" role="status" hidden>
-      <span data-i18n="allMode.active">⚠️ Approva tutto attivo: Copilot agisce senza chiedere conferma.</span>
-      <button id="all-off" type="button" data-i18n="allMode.off">Disattiva</button>
+      <span data-i18n="allMode.active">⚠️ Approve everything is on: Copilot acts without asking.</span>
+      <button id="all-off" type="button" data-i18n="allMode.off">Turn off</button>
     </div>
     <dialog id="all-dialog" class="dialog" aria-labelledby="all-dialog-title">
-      <h2 id="all-dialog-title" data-i18n="allMode.title">Approvare tutto?</h2>
-      <p data-i18n="allMode.warning"></p>
+      <h2 id="all-dialog-title" data-i18n="allMode.title">Approve everything?</h2>
+      <p data-i18n="allMode.warning">
+        With All, Copilot runs every action on any site without asking you: it can submit forms, make purchases, delete data or run scripts. A malicious page
+        can exploit this. Turn it on only while you watch what it does.
+      </p>
       <div class="actions">
-        <button id="all-confirm" type="button" class="danger" data-i18n="allMode.confirm">Attiva</button>
-        <button id="all-cancel" type="button" autofocus data-i18n="cancel">Annulla</button>
+        <button id="all-confirm" type="button" class="danger" data-i18n="allMode.confirm">Turn on</button>
+        <button id="all-cancel" type="button" autofocus data-i18n="cancel">Cancel</button>
       </div>
     </dialog>
 
@@ -329,17 +329,17 @@
             </g>
           </svg>
         </span>
-        <h1 data-i18n="welcome.title">Ciao! Come posso aiutarti?</h1>
-        <p data-i18n="welcome.text">Posso leggere questa pagina, cliccare, compilare moduli e navigare per te.</p>
+        <h1 data-i18n="welcome.title">Hi! How can I help?</h1>
+        <p data-i18n="welcome.text">I can read this page, click, fill in forms and browse for you.</p>
         <div class="chips">
-          <button type="button" class="chip" data-prompt="Riassumi questa pagina" data-attach data-i18n-prompt="chip.summary.prompt">
-            <svg aria-hidden="true"><use href="#i-summary" /></svg><span data-i18n="chip.summary">Riassumi questa pagina</span>
+          <button type="button" class="chip" data-prompt="Summarize this page" data-attach data-i18n-prompt="chip.summary.prompt">
+            <svg aria-hidden="true"><use href="#i-summary" /></svg><span data-i18n="chip.summary">Summarize this page</span>
           </button>
-          <button type="button" class="chip" data-prompt="Quali sono i link più importanti di questa pagina?" data-attach data-i18n-prompt="chip.links.prompt">
-            <svg aria-hidden="true"><use href="#i-link" /></svg><span data-i18n="chip.links">Link principali</span>
+          <button type="button" class="chip" data-prompt="What are the most important links on this page?" data-attach data-i18n-prompt="chip.links.prompt">
+            <svg aria-hidden="true"><use href="#i-link" /></svg><span data-i18n="chip.links">Main links</span>
           </button>
-          <button type="button" class="chip" data-prompt="Leggi la pagina e dimmi quali azioni posso fare qui" data-i18n-prompt="chip.actions.prompt">
-            <svg aria-hidden="true"><use href="#i-compass" /></svg><span data-i18n="chip.actions">Cosa posso fare qui?</span>
+          <button type="button" class="chip" data-prompt="Read the page and tell me which actions I can take here" data-i18n-prompt="chip.actions.prompt">
+            <svg aria-hidden="true"><use href="#i-compass" /></svg><span data-i18n="chip.actions">What can I do here?</span>
           </button>
         </div>
         <div id="page-hints" class="chips mine"></div>
@@ -348,13 +348,13 @@
       </section>
       <div id="messages" class="messages"></div>
       <p id="announce" class="visually-hidden" aria-live="polite"></p>
-      <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> <small id="thinking-text">Copilot sta pensando…</small></div>
-      <button id="to-end" type="button" class="to-end" hidden data-i18n="newMessages">↓ Nuovi messaggi</button>
+      <div id="thinking" class="thinking" hidden><span></span><span></span><span></span> <small id="thinking-text">Copilot is thinking…</small></div>
+      <button id="to-end" type="button" class="to-end" hidden data-i18n="newMessages">↓ New messages</button>
     </main>
 
-    <div id="requests" class="requests" role="region" aria-live="assertive" aria-label="Richieste di Copilot" data-i18n-aria="confirm.group"></div>
+    <div id="requests" class="requests" role="region" aria-live="assertive" aria-label="Copilot requests" data-i18n-aria="confirm.group"></div>
 
-    <ul id="mentions" class="mentions" hidden aria-label="Schede allegate" data-i18n-aria="mention.attached"></ul>
+    <ul id="mentions" class="mentions" hidden aria-label="Attached tabs" data-i18n-aria="mention.attached"></ul>
     <form id="composer" class="composer">
       <button type="button" id="compact-hint" class="compact-hint" hidden></button>
       <div class="meta">
@@ -366,52 +366,56 @@
       <div id="usage-menu" popover>
         <p id="usage-detail"></p>
         <p id="usage-tokens"></p>
-        <button type="button" data-command="/usage" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.cost">Costo (/usage)</button>
-        <button type="button" data-command="/context" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.context">Dettaglio</button>
-        <button type="button" data-command="/compact" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.compact">Compatta</button>
+        <button type="button" data-command="/usage" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.cost">Cost (/usage)</button>
+        <button type="button" data-command="/context" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.context">
+          Breakdown (/context)
+        </button>
+        <button type="button" data-command="/compact" popovertarget="usage-menu" popovertargetaction="hide" data-i18n="usage.compact">
+          Compact the conversation (/compact)
+        </button>
       </div>
-      <label for="input" class="visually-hidden" data-i18n="message">Messaggio</label>
-      <ul id="thumbs" class="thumbs" hidden aria-label="Immagini allegate" data-i18n-aria="image.attached"></ul>
-      <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Comandi e prompt salvati" data-i18n-aria="menu.aria"></ul>
+      <label for="input" class="visually-hidden" data-i18n="message">Message</label>
+      <ul id="thumbs" class="thumbs" hidden aria-label="Attached images" data-i18n-aria="image.attached"></ul>
+      <ul id="slash-list" class="slash-list" role="listbox" hidden aria-label="Commands and saved prompts" data-i18n-aria="menu.aria"></ul>
       <textarea
         id="input"
         rows="1"
         aria-controls="slash-list"
         aria-expanded="false"
         aria-autocomplete="list"
-        placeholder="Chiedi a Copilot…"
+        placeholder="Ask Copilot…"
         data-i18n-placeholder="input.placeholder"
       ></textarea>
       <div id="attach-menu" popover>
-        <label class="toggle" title="Allega URL, titolo e testo della pagina corrente" data-i18n-title="attach.title">
+        <label class="toggle" title="Attach the URL, title and text of the current page" data-i18n-title="attach.title">
           <input type="checkbox" id="attach" /><svg><use href="#i-page" /></svg><img id="attach-icon" alt="" hidden /><span id="attach-label"
-            >Pagina corrente</span
+            >Current page</span
           >
         </label>
         <button
           type="button"
           id="add-image"
           class="toggle"
-          title="Allega immagini (puoi anche incollarle con Ctrl+V o trascinarle qui)"
-          aria-label="Allega immagini"
+          title="Attach images (you can also paste them with Ctrl+V or drop them here)"
+          aria-label="Attach images"
           data-i18n-title="image.add.title"
           data-i18n-aria="image.add"
         >
-          <svg><use href="#i-image" /></svg><span data-i18n="image.add">Allega immagini</span>
+          <svg><use href="#i-image" /></svg><span data-i18n="image.add">Attach images</span>
         </button>
         <button
           type="button"
           id="pick"
           class="toggle"
           aria-pressed="false"
-          title="Seleziona un elemento della pagina"
-          aria-label="Seleziona un elemento della pagina"
+          title="Pick an element on the page"
+          aria-label="Pick an element on the page"
           data-i18n-title="pick"
           data-i18n-aria="pick"
           popovertarget="attach-menu"
           popovertargetaction="hide"
         >
-          <svg><use href="#i-pick" /></svg><span data-i18n="pick">Seleziona un elemento della pagina</span>
+          <svg><use href="#i-pick" /></svg><span data-i18n="pick">Pick an element on the page</span>
         </button>
       </div>
       <div class="composer-bar">
@@ -420,22 +424,23 @@
           class="toggle"
           id="more"
           popovertarget="attach-menu"
-          title="Allega"
-          aria-label="Allega"
+          title="Attach"
+          aria-label="Attach"
           data-i18n-title="attach.menu"
           data-i18n-aria="attach.menu"
         >
           <svg><use href="#i-plus" /></svg>
         </button>
         <button type="button" class="toggle" id="attached" hidden></button>
+        <button type="button" class="toggle" id="folder-chip" hidden></button>
         <div class="selects">
-          <select id="model" class="model-select" hidden aria-label="Modello" title="Modello AI" data-i18n-aria="model" data-i18n-title="model.title"></select>
+          <select id="model" class="model-select" hidden aria-label="Model" title="AI model" data-i18n-aria="model" data-i18n-title="model.title"></select>
           <select
             id="effort"
             class="model-select"
             hidden
-            aria-label="Livello di ragionamento"
-            title="Livello di ragionamento"
+            aria-label="Reasoning effort"
+            title="Reasoning effort"
             data-i18n-aria="effort"
             data-i18n-title="effort"
           ></select>
@@ -443,18 +448,27 @@
             id="agent-mode"
             class="model-select"
             hidden
-            aria-label="Come lavora Copilot"
-            title="Come lavora Copilot"
+            aria-label="How Copilot works"
+            title="How Copilot works"
             data-i18n-aria="agentMode"
             data-i18n-title="agentMode"
           ></select>
         </div>
         <input type="file" id="image-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden />
-        <span class="hint" data-i18n="hint">Invio per inviare · Shift+Invio a capo</span>
-        <button type="button" id="stop" class="round-btn stop" hidden title="Interrompi" aria-label="Interrompi" data-i18n-title="stop" data-i18n-aria="stop">
+        <span class="hint" data-i18n="hint">Enter to send · Shift+Enter for a new line</span>
+        <button type="button" id="stop" class="round-btn stop" hidden title="Stop" aria-label="Stop" data-i18n-title="stop" data-i18n-aria="stop">
           <svg><use href="#i-stop" /></svg>
         </button>
-        <button type="submit" id="send" class="round-btn" disabled title="Invia" aria-label="Invia" data-i18n-title="send" data-i18n-aria="send">
+        <button
+          type="submit"
+          id="send"
+          class="round-btn"
+          disabled
+          title="Send (Enter) · Shift+Enter new line"
+          aria-label="Send (Enter) · Shift+Enter new line"
+          data-i18n-title="send"
+          data-i18n-aria="send"
+        >
           <svg><use href="#i-send" /></svg>
         </button>
       </div>

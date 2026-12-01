@@ -1,6 +1,7 @@
 /** A QA suite: cases run one after the other in the chat, judged by Copilot and by its assertions. */
 import type { ToolResult } from "../../../shared/protocol";
 import { redactPersonal } from "../background/redact";
+import { t } from "../i18n";
 
 export interface QaCase {
   action: string;
@@ -20,7 +21,7 @@ export interface QaResult extends QaCase {
   passed: boolean;
   reason: string;
   /** What the outcome rests on: the user's checks, the model's assertions, or its judgment alone. */
-  by: "controlli" | "verifica" | "giudizio";
+  by: "checks" | "assert" | "judgement";
   /** The failed checks and what they found. */
   detail?: string[];
   /** Data URL of the page when a case failed. */
@@ -117,20 +118,12 @@ export function screenshotOf(result: ToolResult | undefined): string | undefined
 }
 
 /** The prompt that asks Copilot to perform and judge one test case. */
-export const casePrompt = (c: QaCase, n: number, total: number): string =>
-  [
-    `Caso di test ${n} di ${total}.`,
-    `Azione: ${c.action}`,
-    `Risultato atteso: ${c.expected}`,
-    "Esegui l'azione con gli strumenti del browser, poi controlla sulla pagina se il risultato atteso si verifica.",
-    "Per tutto ciò che si può controllare (testo, elemento, URL, errori) usa browser_assert: una verifica fallita fa fallire il caso.",
-    "Chiudi la risposta con una sola riga: ESITO: PASS oppure ESITO: FAIL, seguita da « - » e il motivo in breve.",
-  ].join("\n");
+export const casePrompt = (c: QaCase, n: number, total: number): string => t("qa.casePrompt", { n, total, action: c.action, expected: c.expected });
 
 /** The verdict line of an answer. No verdict is a failure: a test never passes by silence. */
 export function verdictOf(answer: string): { passed: boolean; reason: string } {
-  const found = [...answer.matchAll(/ESITO:\s*\**\s*(PASS|FAIL)\**\s*(?:[-–—:]\s*(.*))?/gi)].at(-1);
-  if (!found) return { passed: false, reason: "Nessun esito nella risposta." };
+  const found = [...answer.matchAll(/(?:ESITO|RESULT):\s*\**\s*(PASS|FAIL)\**\s*(?:[-–—:]\s*(.*))?/gi)].at(-1);
+  if (!found) return { passed: false, reason: t("qa.noVerdict") };
   return { passed: found[1]!.toUpperCase() === "PASS", reason: found[2]?.trim() ?? "" };
 }
 
@@ -149,11 +142,14 @@ function verdict(c: QaCase, answer: string, asserts: boolean[], checks: CheckRes
   if (c.checks?.length) {
     // One that ran and failed explains more than one that never ran.
     const failed = checks.find((r) => !r.ok)?.check ?? c.checks.find((check) => !checks.some((r) => r.check === check));
-    if (failed) return { ...c, passed: false, reason: `Controllo fallito: ${failed}`, by: "controlli" };
+    if (failed) return { ...c, passed: false, reason: t("qa.checkFailed", { check: failed }), by: "checks" };
   }
-  if (asserts.includes(false)) return { ...c, passed: false, reason: "Verifica fallita sulla pagina.", by: "verifica" };
-  return { ...c, ...verdictOf(answer), by: c.checks?.length ? "controlli" : asserts.length ? "verifica" : "giudizio" };
+  if (asserts.includes(false)) return { ...c, passed: false, reason: t("qa.assertFailed"), by: "assert" };
+  return { ...c, ...verdictOf(answer), by: c.checks?.length ? "checks" : asserts.length ? "assert" : "judgement" };
 }
+
+/** How a verdict was reached, in the user's words. */
+export const byLabel = (by: QaResult["by"]): string => t(`qa.by.${by}`);
 
 /** Makes a value safe inside a markdown table cell. */
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ");
@@ -162,11 +158,11 @@ const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ");
 function failure(r: QaResult, n: number): string[] {
   if (r.passed || (!r.detail && !r.screenshot)) return [];
   return [
-    `## Caso ${n}: ${r.action.replace(/\s+/g, " ")}`,
+    `## ${t("qa.report.case", { n, action: r.action.replace(/\s+/g, " ") })}`,
     "",
     // Page text: it must not be able to close the block.
     ...(r.detail ? ["```", ...r.detail.map((l) => l.replace(/```/g, "ˋˋˋ")), "```", ""] : []),
-    ...(r.screenshot ? [`![caso ${n}](${r.screenshot})`, ""] : []),
+    ...(r.screenshot ? [`![${t("qa.report.shot", { n })}](${r.screenshot})`, ""] : []),
   ];
 }
 
@@ -174,16 +170,16 @@ function failure(r: QaResult, n: number): string[] {
 export function suiteReport(suite: QaSuite, results: QaResult[], at: Date): string {
   const passed = results.filter((r) => r.passed).length;
   return [
-    `# Suite «${suite.name}»`,
+    `# ${t("qa.report.title", { name: suite.name })}`,
     "",
-    `${at.toISOString()} · ${passed} superati su ${suite.cases.length}${results.length < suite.cases.length ? ` (interrotta dopo ${results.length})` : ""}`,
+    `${at.toISOString()} · ${t("qa.report.summary", { passed, total: suite.cases.length })}${results.length < suite.cases.length ? t("qa.report.stopped", { n: results.length }) : ""}`,
     "",
-    ...(suite.url ? [`Pagina di partenza: ${redactPersonal(suite.url)}`, ""] : []),
-    "«controlli»: i controlli scritti nel caso, eseguiti dal sistema. «verifica»: controllato sulla pagina con browser_assert. «giudizio»: è la valutazione di Copilot, controllala prima di fidarti.",
+    ...(suite.url ? [t("qa.report.start", { url: redactPersonal(suite.url) }), ""] : []),
+    t("qa.report.legend"),
     "",
-    "| # | Azione | Atteso | Esito | Come | Motivo |",
+    t("qa.report.header"),
     "|---|---|---|---|---|---|",
-    ...results.map((r, i) => `| ${i + 1} | ${cell(r.action)} | ${cell(r.expected)} | ${r.passed ? "PASS" : "FAIL"} | ${r.by} | ${cell(r.reason)} |`),
+    ...results.map((r, i) => `| ${i + 1} | ${cell(r.action)} | ${cell(r.expected)} | ${r.passed ? "PASS" : "FAIL"} | ${byLabel(r.by)} | ${cell(r.reason)} |`),
     "",
     ...results.flatMap((r, i) => failure(r, i + 1)),
   ].join("\n");

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addToAllowlist, addToBlocklist, decide, describeAction, hostOf, isBlockedUrl, isExcluded } from "../extension/src/background/permissions";
+import {
+  scriptsOffReason,
+  addToAllowlist,
+  addToBlocklist,
+  decide,
+  describeAction,
+  hostOf,
+  isBlockedUrl,
+  isExcluded,
+} from "../extension/src/background/permissions";
 
 describe("permissions", () => {
   it("blocks internal pages and the web store for every tool", () => {
@@ -46,6 +55,9 @@ describe("permissions", () => {
     expect(decide(s, "action", "https://a.com", "browser_evaluate")).toEqual({ decision: "ask", canAlwaysAllow: false });
     expect(decide({ ...s, mode: "readonly" }, "action", "https://a.com", "browser_evaluate").decision).toBe("deny");
     expect(decide(s, "action", "https://a.com", "browser_click")).toEqual({ decision: "allow" });
+    // Turned off in the settings, scripts are refused in every mode, also "all"; other tools are unaffected.
+    expect(decide({ ...s, mode: "all" }, "action", "https://a.com", "browser_evaluate", false)).toEqual({ decision: "deny", reason: scriptsOffReason() });
+    expect(decide(s, "action", "https://a.com", "browser_click", false)).toEqual({ decision: "allow" });
   });
 
   it("denies everything, reads included, on excluded sites and their subdomains", () => {
@@ -69,12 +81,12 @@ describe("permissions", () => {
 
   it("describes actions for confirmation cards", () => {
     expect(hostOf("https://www.x.it/p")).toBe("www.x.it");
-    expect(describeAction("browser_click", { ref: "e3" }, "https://x.it")).toBe("Click su e3 in x.it");
-    expect(describeAction("browser_navigate", { url: "https://y.it" }, "https://y.it")).toBe("Navigare a https://y.it");
+    expect(describeAction("browser_click", { ref: "e3" }, "https://x.it")).toBe("Click e3 on x.it");
+    expect(describeAction("browser_navigate", { url: "https://y.it" }, "https://y.it")).toBe("Go to https://y.it");
     const code = `const a = 1;\n${"x".repeat(500)}`;
-    expect(describeAction("browser_evaluate", { code }, "https://x.it")).toBe(`Eseguire JavaScript su x.it:\n${code}`);
-    expect(describeAction("browser_set_viewport", { width: 402 }, "https://x.it")).toBe("Impostare il viewport a 402×900 su x.it");
-    expect(describeAction("browser_set_viewport", {}, "https://x.it")).toBe("Ripristinare il viewport su x.it");
+    expect(describeAction("browser_evaluate", { code }, "https://x.it")).toBe(`Run JavaScript on x.it:\n${code}`);
+    expect(describeAction("browser_set_viewport", { width: 402 }, "https://x.it")).toBe("Set the viewport to 402×900 on x.it");
+    expect(describeAction("browser_set_viewport", {}, "https://x.it")).toBe("Reset the viewport on x.it");
   });
   it("Tutto allows every action on any site, evaluate included, but not protected or excluded pages", () => {
     const all = { mode: "all" as const, allowlist: [], blocklist: ["bank.it"] };
@@ -84,13 +96,13 @@ describe("permissions", () => {
     expect(decide(all, "action", "https://www.bank.it/", "browser_click").decision).toBe("deny");
   });
   it("describes history steps, hover and every field of a form", () => {
-    expect(describeAction("browser_navigate", { url: "reload" }, "https://a.it/x")).toBe("Ricaricare a.it");
-    expect(describeAction("browser_navigate", { url: "back" }, "https://a.it/x")).toBe("Tornare indietro su a.it");
-    expect(describeAction("browser_hover", { ref: "e3" }, "https://a.it/x")).toBe("Passare il mouse su e3 in a.it");
+    expect(describeAction("browser_navigate", { url: "reload" }, "https://a.it/x")).toBe("Reload a.it");
+    expect(describeAction("browser_navigate", { url: "back" }, "https://a.it/x")).toBe("Go back on a.it");
+    expect(describeAction("browser_hover", { ref: "e3" }, "https://a.it/x")).toBe("Hover e3 on a.it");
     const fields = [
       { ref: "e1", value: "Ivan" },
       { ref: "e2", value: "ciao" },
     ];
-    expect(describeAction("browser_fill_form", { fields }, "https://a.it/x")).toBe('Compilare 2 campi su a.it:\ne1 = "Ivan"\ne2 = "ciao"');
+    expect(describeAction("browser_fill_form", { fields }, "https://a.it/x")).toBe('Fill in 2 fields on a.it:\ne1 = "Ivan"\ne2 = "ciao"');
   });
 });

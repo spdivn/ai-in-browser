@@ -30,7 +30,7 @@ describe("Playwright export", () => {
     expect(file).toContain('await page.getByLabel("Password").fill(process.env.TEST_PASSWORD!);');
     expect(file).not.toContain("hunter2");
     expect(file).toContain('selectOption("b")');
-    expect(file).toContain("// TODO: browser_click sull'elemento e9");
+    expect(file).toContain("// TODO: browser_click on element e9");
     expect(file).toContain("toBeHidden");
   });
 

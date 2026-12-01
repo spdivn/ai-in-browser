@@ -82,7 +82,8 @@ const profilesOf = (v: unknown): Profile[] =>
     return [
       {
         name,
-        cwd: line(p.cwd, 500),
+        // `cwd` is what older exports called it.
+        folder: line(p.folder ?? p.cwd, 500),
         agent: AGENT.test(agent) ? agent : "",
         contextTier: tier === "default" || tier === "long_context" ? tier : "",
         browserOnly: p.browserOnly === true,

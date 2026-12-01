@@ -27,7 +27,7 @@ const entry = (n: number, over: Record<string, unknown> = {}) => ({
 
 describe("tokens recognised by their shape", () => {
   it("are redacted anywhere, without eating look-alike words", () => {
-    for (const token of TOKENS) expect(redactText(`x ${token} y`), token).toBe("x [redatto] y");
+    for (const token of TOKENS) expect(redactText(`x ${token} y`), token).toBe("x [redacted] y");
     const innocent = "task-list-with-a-very-long-class-name-here sk-skeleton-loading-placeholder";
     expect(redactText(innocent)).toBe(innocent);
   });
@@ -36,7 +36,7 @@ describe("tokens recognised by their shape", () => {
 describe("personal data in exported files", () => {
   it("hides emails, card numbers, IBANs and what inputs hold", () => {
     const out = redactPersonal('mario.rossi@example.it q=a%40b.com 4111 1111 1111 1111 IT60X0542811101000000123456 <input name="n" value="Mario">');
-    expect(out).toBe('[email] q=[email] [carta] [iban] <input name="n" value="[redatto]">');
+    expect(out).toBe('[email] q=[email] [card] [iban] <input name="n" value="[redacted]">');
   });
 
   it("leaves what only looks like them", () => {
@@ -69,7 +69,7 @@ describe("response bodies in the HAR", () => {
     const text = toHar([entry(1)], "1", bodies);
     expect(text).not.toContain("SEGRETO");
     expect(text).not.toContain("a@b.it");
-    expect(JSON.parse(text).log.entries[0].response.content.text).toBe('{"token":"[redatto]","mail":"[email]"}');
+    expect(JSON.parse(text).log.entries[0].response.content.text).toBe('{"token":"[redacted]","mail":"[email]"}');
   });
 
   it("caps each body and all of them together, and survives one that is gone", async () => {

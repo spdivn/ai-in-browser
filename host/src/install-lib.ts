@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEV_EXTENSION_ID, HOST_NAME, MCP_SERVER_NAME, STORE_EXTENSION_ID } from "../../shared/constants";
+import { t } from "./i18n";
 
 /** Joins PATH lists keeping first occurrences; empty entries are dropped. */
 export function mergePath(delimiter: string, lists: (string | undefined)[]): string {
@@ -20,7 +21,7 @@ export function userPath(envPath: string | undefined, delimiter: string): string
 export function nativeManifest(launcherPath: string, extensionIds: string[]) {
   return {
     name: HOST_NAME,
-    description: "Copilot in Browser native host",
+    description: "AI Pilot native host (for GitHub Copilot CLI)",
     path: launcherPath,
     type: "stdio",
     allowed_origins: extensionIds.map((id) => `chrome-extension://${id}/`),
@@ -65,9 +66,10 @@ export function manifestDirs(platform: NodeJS.Platform, home: string): { dir: st
   return [];
 }
 
-export const WINDOWS_REGISTRY_KEYS = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"].map(
-  (b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${HOST_NAME}`,
-);
+const WINDOWS_BROWSERS = ["Google\\Chrome", "Chromium", "Microsoft\\Edge", "BraveSoftware\\Brave-Browser"];
+/** The per-browser registry keys that register a host under `name`. */
+export const windowsRegistryKeys = (name: string) => WINDOWS_BROWSERS.map((b) => `HKCU\\Software\\${b}\\NativeMessagingHosts\\${name}`);
+export const WINDOWS_REGISTRY_KEYS = windowsRegistryKeys(HOST_NAME);
 
 /** Quotes a string for a POSIX shell script. */
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -101,12 +103,12 @@ export function mergeMcpConfig(existing: string | undefined, entry: { command: s
     try {
       cfg = JSON.parse(text);
     } catch (e) {
-      throw new Error(`${fileName} non è JSON valido (${(e as Error).message}). Correggilo o rimuovilo e riprova.`, { cause: e });
+      throw new Error(t("config.invalidJson", { file: fileName, error: (e as Error).message }), { cause: e });
     }
   }
-  if (!isPlainObject(cfg)) throw new Error(`${fileName}: la radice deve essere un oggetto JSON.`);
+  if (!isPlainObject(cfg)) throw new Error(t("config.rootNotObject", { file: fileName }));
   if (cfg.mcpServers === undefined) cfg.mcpServers = {};
-  if (!isPlainObject(cfg.mcpServers)) throw new Error(`${fileName}: "mcpServers" deve essere un oggetto JSON.`);
+  if (!isPlainObject(cfg.mcpServers)) throw new Error(t("config.serversNotObject", { file: fileName }));
   cfg.mcpServers[MCP_SERVER_NAME] = { type: "local", command: entry.command, args: entry.args, tools: ["*"] };
   return JSON.stringify(cfg, null, 2) + "\n";
 }
@@ -118,7 +120,7 @@ export function removeMcpServer(existing: string | undefined, fileName = "mcp-co
   try {
     cfg = JSON.parse(existing);
   } catch (e) {
-    throw new Error(`${fileName} non è JSON valido (${(e as Error).message}): rimuovi a mano la voce "${MCP_SERVER_NAME}".`, { cause: e });
+    throw new Error(t("config.removeInvalidJson", { file: fileName, error: (e as Error).message, server: MCP_SERVER_NAME }), { cause: e });
   }
   if (!isPlainObject(cfg) || !isPlainObject(cfg.mcpServers) || !(MCP_SERVER_NAME in cfg.mcpServers)) return undefined;
   delete cfg.mcpServers[MCP_SERVER_NAME];

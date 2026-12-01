@@ -2665,7 +2665,8 @@ button.step-row:hover {
 #more {
   padding: 4px 8px;
 }
-#attached {
+#attached,
+#folder-chip {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 130px;
@@ -2674,7 +2675,8 @@ button.step-row:hover {
   text-overflow: ellipsis;
   color: var(--ink);
 }
-#attached[hidden] {
+#attached[hidden],
+#folder-chip[hidden] {
   display: none;
 }
 .card input[type="file"] {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DEV_EXTENSION_ID } from "../shared/constants";
+import { setHostLang } from "../host/src/i18n";
 import {
   WINDOWS_REGISTRY_KEYS,
   copyHostFiles,
@@ -19,6 +20,8 @@ import {
   userPath,
   pickWindowsExecutable,
 } from "../host/src/install-lib";
+
+setHostLang("en");
 
 const entry = { command: "/n/node", args: ["/d/browser-mcp.js"] };
 
@@ -44,8 +47,8 @@ describe("install-lib", () => {
 
   it("builds the native messaging manifest", () => {
     expect(nativeManifest("/x/hub.sh", ["abcdefghijklmnopabcdefghijklmnop", DEV_EXTENSION_ID])).toEqual({
-      name: "com.github.copilot_in_browser",
-      description: "Copilot in Browser native host",
+      name: "dev.spdivn.ai_pilot",
+      description: "AI Pilot native host (for GitHub Copilot CLI)",
       path: "/x/hub.sh",
       type: "stdio",
       allowed_origins: ["chrome-extension://abcdefghijklmnopabcdefghijklmnop/", `chrome-extension://${DEV_EXTENSION_ID}/`],
@@ -88,7 +91,7 @@ describe("install-lib", () => {
       requires: "/Users/u/Library/Application Support/Google/Chrome",
     });
     expect(manifestDirs("win32", "C:\\Users\\u")).toEqual([]);
-    expect(WINDOWS_REGISTRY_KEYS[0]).toBe("HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.github.copilot_in_browser");
+    expect(WINDOWS_REGISTRY_KEYS[0]).toBe("HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\dev.spdivn.ai_pilot");
   });
 
   it("creates launchers that pin the absolute node path and put its dir on PATH", () => {
@@ -148,8 +151,8 @@ describe("install-lib", () => {
 
   it("refuses to overwrite malformed MCP configs", () => {
     expect(() => mergeMcpConfig("{oops", entry, "/h/mcp-config.json")).toThrow(/\/h\/mcp-config\.json.*JSON/);
-    expect(() => mergeMcpConfig("null", entry)).toThrow(/radice/);
-    expect(() => mergeMcpConfig("[]", entry)).toThrow(/radice/);
+    expect(() => mergeMcpConfig("null", entry)).toThrow(/root/);
+    expect(() => mergeMcpConfig("[]", entry)).toThrow(/root/);
     expect(() => mergeMcpConfig('{"mcpServers":[]}', entry)).toThrow(/mcpServers/);
     expect(() => mergeMcpConfig('{"mcpServers":null}', entry)).toThrow(/mcpServers/);
   });

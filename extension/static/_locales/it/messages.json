@@ -1,9 +1,9 @@
 {
   "description": {
-    "message": "GitHub Copilot CLI nel side panel, con lettura e controllo delle pagine."
+    "message": "Side panel e strumenti del browser per GitHub Copilot CLI: legge, testa e controlla le pagine. Non affiliato a GitHub."
   },
   "openPanel": {
-    "message": "Apri Copilot in Browser"
+    "message": "Apri AI Pilot"
   },
   "addSelection": {
     "message": "Aggiungi il testo selezionato al prompt"

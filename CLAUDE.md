@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Chromium extension (MV3) that puts GitHub Copilot CLI in a side panel and exposes `browser_*` tools over MCP, both to that panel and to `copilot` run from a terminal. See `README.md` for installation, user-facing behaviour, the tool list and the manual end-to-end checklist.
+Chromium extension (MV3), published as "AI Pilot for GitHub Copilot CLI" (`PRODUCT_NAME`; not affiliated with GitHub, say so wherever the name appears in Store texts), that puts GitHub Copilot CLI in a side panel and exposes `browser_*` tools over MCP, both to that panel and to `copilot` run from a terminal. See `README.md` for installation, user-facing behaviour, the tool list and the manual end-to-end checklist.
 
 ## Commands
 
@@ -18,6 +18,7 @@ npm run build                                   # esbuild bundles into dist/host
 npm run smoke                                   # build + host integration test in a throwaway HOME (.smoke/)
 npm run doctor                                  # build + check the host installed in the real profile (read-only)
 npm run package                                 # build + release/ artifacts: zips, Store zip (no "key"), npm package of the host
+npm run store-assets                            # build + Store screenshots and promo tiles into store/assets (fake Copilot in demo mode)
 npm run setup                                   # build + register the native host and MCP server in the real profile
 npm run uninstall-host                          # undo setup
 npm run suite -- export.json [name…]            # QA suites headless (real Copilot and browser)
@@ -38,7 +39,7 @@ side panel <--port--> service worker <--Native Messaging--> hub (Node) <--ACP/st
 - **Hub** (`host/src/hub.ts`, logic in `hub-core.ts`): started by Chrome. Runs the panel's Copilot session (`acp-session.ts`) and an IPC server (`ipc-server.ts`) for tool calls.
 - **browser-mcp** (`host/src/browser-mcp.ts`): thin proxy that registers `TOOLS` and forwards each call to the hub. Executes nothing itself.
 - **Service worker** (`extension/src/background/service-worker.ts`): the only place tools are authorized and executed, so panel and terminal calls follow the same rules. Flow: validate, resolve target tab, `permissions.decide()`, optional confirmation card, serialized execution with a re-check that the tab's host has not changed. Report every tool outcome through `activity()`: it updates the panels and appends to the activity log (never the arguments).
-- The panel session is launched with Copilot's local tools disabled (`EXCLUDED_TOOLS` in `acp-session.ts`): it only has the browser tools.
+- The panel session is launched with Copilot's local tools disabled (`EXCLUDED_TOOLS` in `acp-session.ts`): it only has the browser tools. `/folder <path>` (handled by the panel, never sent to Copilot) stores `folder` and restarts the session: the hub resolves it (`host/src/folder.ts`), starts copilot with that cwd and turns on only `READ_TOOLS`, then reports it with a `folder` message (no path = refused). There is no other working-folder setting.
 
 The service worker's death closes the native port, which ends the hub and copilot. The service worker reconnects to the host with `Backoff` (`background/backoff.ts`), and the panel resumes `currentChat` through `session/load`, limited by `RecoveryBudget` (`sidepanel/recovery.ts`). The hub sends `host.info` with its version before the first `status idle`.
 
@@ -51,7 +52,7 @@ Chrome caps host-to-extension messages at 1 MB (`native-send.ts` refuses larger 
 - a `case` in `executeTool` (`tool-executor.ts`);
 - `describeAction` in `permissions.ts` if it is an action (the user approves what that text shows);
 - `overlayView` in `overlay-labels.ts`;
-- strings in both the Italian and English dictionaries of `extension/src/i18n.ts`;
+- strings in both the English (base) and Italian dictionaries (`extension/src/i18n.ts` or the module dictionaries in `extension/src/locales/`);
 - the tool count in `scripts/smoke.mjs` and `e2e/terminal.spec.ts`, and the table in `README.md`.
 
 If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` (wraps it in `<page_content>`) and pass logs/URLs through `redactText` (`redact.ts`). Permission decisions also honour the user's excluded sites (`perm.blocklist`, `isExcluded`), which deny reads too.
@@ -77,6 +78,8 @@ If the tool returns page-derived text, add it to `PAGE_TOOLS` in `untrusted.ts` 
 - Functions in `picker-page.ts`, `audit-page.ts`, `qa-page.ts` and `record-page.ts` are serialized like the ones in `page-scripts.ts`. `executeScript` args cannot be `undefined` (pass `null`).
 - `extension/src/background/debugger.ts` is the only user of `chrome.debugger`. A second attach to a tab fails, so go through `withDebugger` (one-off) or `hold` (viewport, console, network; released by `releaseAll`).
 - Tools work on background tabs. Do not activate or focus a tab (the screenshot fallback is the one exception, and it restores the previous tab).
-- User-facing text is Italian by default with English translations; tool errors returned to the model are hardcoded in Italian.
+- English is the base language, Italian a translation: every text shown to the user or returned to the model (tool errors included) goes through `t()` with both languages, never hardcoded. The extension uses `extension/src/i18n.ts` (`BASE_*` plus `locales/*.ts`; serialized page functions receive their texts as an argument); the host uses `host/src/i18n.ts`, whose language comes from the environment (`shared/lang.ts`) and, in the hub, from the panel's `lang` message. The UI follows the saved `lang`, else the browser's language (Italian only for Italian browsers).
 - The extension ID is pinned by `key` in `extension/static/manifest.json` (`DEV_EXTENSION_ID`); the Store build has no key and its ID goes in `STORE_EXTENSION_ID` (`shared/constants.ts`). `allowed_origins` lists both plus any `--extension-id`.
+- The host is registered as `HOST_NAME` (`dev.spdivn.ai_pilot`); install and uninstall also remove `LEGACY_HOST_NAMES`. Internal identifiers (`~/.copilot-in-browser`, MCP server `copilot-in-browser`, the backup `APP` id) keep the old name for compatibility.
+- `browser_evaluate` is refused by `decide()` unless the user turned on the `scripts` setting (off by default, not exported by `settings-io.ts`); the e2e `panel` fixture turns it on. Store texts (`store/listing.md`, `store/PRIVACY.md`) describe this: keep them in step with permissions and data handling.
 - Each hub listens on the shared `hub.sock` (terminal copilot, newest hub wins) and on its own `hub-<pid>.sock`, passed to its panel's copilot through `SOCKET_ENV`, so with several browsers each panel drives its own.

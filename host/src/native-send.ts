@@ -1,4 +1,5 @@
 import type { HubToExt } from "../../shared/protocol";
+import { t } from "./i18n";
 import { encodeNative } from "./native-codec";
 
 // Chrome rejects host→browser messages larger than 1 MB.
@@ -12,7 +13,7 @@ export function makeNativeSender(write: (frame: Buffer) => void, log: (...parts:
       log("oversized message", msg.type, frame.length);
       // Request/reply messages must not be replaced: the caller has to fail its pending entry instead.
       if (msg.type !== "session.update") return false;
-      frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: "Aggiornamento troppo grande per il browser: omesso." } });
+      frame = encodeNative({ type: "session.update", update: { sessionUpdate: "notice", text: t("update.tooLarge") } });
     }
     write(frame);
     return true;

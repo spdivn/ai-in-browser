@@ -1,10 +1,9 @@
 import net from "node:net";
 import type { IpcServerMsg, ToolResult } from "../../shared/protocol";
+import { t } from "./i18n";
 import { LineDecoder, encodeLine } from "./ndjson";
 
-export const NOT_CONNECTED = "Browser non connesso: apri Chrome con l'estensione Copilot in Browser attiva.";
 const CALL_TIMEOUT_MS = 120_000;
-const CONNECTION_LOST = "Connessione al browser persa.";
 
 export class HubClient {
   private sock?: net.Socket;
@@ -27,14 +26,14 @@ export class HubClient {
     try {
       sock = await this.connect();
     } catch (e) {
-      return { ok: false, error: `${NOT_CONNECTED} (${e instanceof Error ? e.message : String(e)})` };
+      return { ok: false, error: `${t("ipc.notConnected")} (${e instanceof Error ? e.message : String(e)})` };
     }
-    if (sock.destroyed || !sock.writable) return { ok: false, error: CONNECTION_LOST };
+    if (sock.destroyed || !sock.writable) return { ok: false, error: t("ipc.connectionLost") };
     const id = this.nextId++;
     return new Promise<ToolResult>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        resolve({ ok: false, error: "Timeout: il browser non ha risposto." });
+        resolve({ ok: false, error: t("ipc.timeout") });
       }, CALL_TIMEOUT_MS);
       this.pending.set(id, (r) => {
         clearTimeout(timer);
@@ -105,7 +104,7 @@ export class HubClient {
         if (this.connectingSock === sock) this.connectingSock = undefined;
         if (!authed) return reject(new Error("connection closed"));
         if (this.sock === sock) this.sock = undefined;
-        for (const r of this.pending.values()) r({ ok: false, error: CONNECTION_LOST });
+        for (const r of this.pending.values()) r({ ok: false, error: t("ipc.connectionLost") });
         this.pending.clear();
       });
     });

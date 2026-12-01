@@ -3,6 +3,9 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { AcpSession, BROWSER_ONLY_TOOLS, EXCLUDED_TOOLS, parseAgentMode, parseSessions } from "../host/src/acp-session";
 import { LineDecoder } from "../host/src/ndjson";
+import { setHostLang } from "../host/src/i18n";
+
+setHostLang("en");
 
 function fakeAgent(opts: { permId?: number; newError?: boolean; holdPrompt?: boolean; rawInput?: unknown } = {}) {
   const permId = opts.permId ?? 99;
@@ -176,11 +179,12 @@ describe("AcpSession", () => {
     void s.prompt([{ type: "text", text: "hi" }]).catch(() => {});
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     expect(spawnFn.mock.calls[0]![2].env.CIB_PANEL).toBe("1");
+    expect(spawnFn.mock.calls[0]![2].env.CIB_LANG).toBe("en");
     const { detail } = asked[0]!;
     expect(detail).toContain('"project": "DEMO"');
     expect(detail).toContain('"a\\u202eb"');
     expect(detail!.length).toBeLessThan(21_000);
-    expect(detail).toMatch(/\d+ caratteri omessi\)$/);
+    expect(detail).toMatch(/\d+ characters omitted\)$/);
   });
 
   it("returns cancelled outcome when permission is refused", async () => {
@@ -213,7 +217,7 @@ describe("AcpSession", () => {
     proc.stderr.write("x".repeat(5000) + "fatal: boom\n");
     await new Promise((r) => setTimeout(r, 10));
     proc.emit("exit", 2);
-    await expect(p).rejects.toThrow(/copilot terminato \(codice 2\): x+fatal: boom$/);
+    await expect(p).rejects.toThrow(/copilot exited \(code 2\): x+fatal: boom$/);
     expect(onExit).toHaveBeenCalledWith(2, expect.stringMatching(/fatal: boom$/));
     expect(onExit.mock.calls[0][1].length).toBeLessThanOrEqual(4096);
   });
@@ -227,7 +231,7 @@ describe("AcpSession", () => {
     expect(proc.kill).toHaveBeenCalled();
     proc.emit("exit", null);
     expect(onExit).not.toHaveBeenCalled();
-    await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
+    await expect(s.prompt([])).rejects.toThrow("No active session");
   });
 
   it("kills the process and rejects start when session/new fails", async () => {
@@ -300,7 +304,7 @@ describe("AcpSession", () => {
 
   it("rejects prompt without a session", async () => {
     const s = new AcpSession("c", { onUpdate: () => {}, onPermission: async () => null, onQuestion: cancelQuestion, onExit: () => {} });
-    await expect(s.prompt([])).rejects.toThrow("Nessuna sessione attiva");
+    await expect(s.prompt([])).rejects.toThrow("No active session");
   });
 
   it("reads the reasoning effort and sets it, selecting the model first when a fresh session refuses", async () => {
@@ -380,5 +384,24 @@ describe("start options", () => {
     const args = (spawnFn.mock.calls as unknown as [string, string[]][]).map((c) => c[1]);
     expect(args[0]!.slice(0, 7)).toEqual(["--acp", "--allow-tool", "copilot-in-browser", "--context", "default", "--agent", "qa:review"]);
     expect(args[1]![3]).toBe("--excluded-tools");
+  });
+
+  it("an opened folder turns on only the read-only file tools", async () => {
+    const spawnFn = vi.fn(() => {
+      throw new Error("stop here");
+    });
+    const s = new AcpSession(
+      "/bin/copilot",
+      { onUpdate: vi.fn(), onPermission: vi.fn(), onQuestion: vi.fn(), onExit: vi.fn() } as any,
+      spawnFn as any,
+      "linux",
+    );
+    await s.start("/tmp", undefined, undefined, { readFiles: true }).catch(() => {});
+    await s.start("/tmp", undefined, undefined, { readFiles: true, browserOnly: true }).catch(() => {});
+    const [excluded, available] = (spawnFn.mock.calls as unknown as [string, string[]][]).map((c) => c[1]);
+    for (const name of ["view", "grep", "glob", "rg"]) expect(excluded).not.toContain(name);
+    for (const name of ["bash", "create", "edit", "apply_patch", "write_bash"]) expect(excluded).toContain(name);
+    expect(available!.slice(available!.indexOf("--available-tools"))).toEqual(expect.arrayContaining(["view", "grep", "glob"]));
+    expect(available).not.toContain("edit");
   });
 });

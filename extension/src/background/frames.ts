@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** Elements inside iframes have refs prefixed with the frame: f3e12. Plain e12 is the top page. */
 const REF = /^(?:f(\d+))?(e\d+)$/;
 
@@ -16,13 +18,11 @@ export function refsOf(args: Record<string, unknown>): string[] {
 /** Adds the frame to the refs of a page script's output (labels are quoted, so only real refs start a line). */
 export const prefixRefs = (output: string, frameId: number): string => output.replace(/^\[(e\d+)\]/gm, `[f${frameId}$1]`);
 
-export const FRAME_GONE = "Frame non più disponibile: richiama browser_read_page.";
-
 /** The address a frame answers for: about:blank and srcdoc frames belong to their page. */
 export async function frameLocation(tabId: number, frameId: number, pageUrl: string | undefined): Promise<string | undefined> {
   const results = await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: frameUrl }).catch(() => []);
   const url = results[0]?.result;
-  if (!url) throw new Error(FRAME_GONE);
+  if (!url) throw new Error(t("bg.frameGone"));
   return url.startsWith("about:") ? pageUrl : url;
 }
 

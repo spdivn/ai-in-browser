@@ -2,9 +2,11 @@
 import { MCP_SERVER_NAME } from "../../shared/constants";
 import { TOOLS } from "../../shared/tools";
 import type { ToolResult } from "../../shared/protocol";
+import { t } from "../../extension/src/i18n";
 import { casePrompt, caseResult, needsRecording, runChecks, screenshotOf, type QaResult, type QaSuite } from "../../extension/src/sidepanel/qa-suite";
 
-export const USAGE = "Uso: run-suite <file esportato.json> [nome suite…] [--out cartella] [--model nome] [--no-screenshot]";
+/** The command line help, in the current language. */
+export const usage = (): string => t("qa.cli.usage");
 
 export interface RunOptions {
   file: string;
@@ -27,19 +29,19 @@ export function parseArgs(argv: string[]): RunOptions {
     if (arg === "--out" && rest.length) out = rest.shift()!;
     else if (arg === "--model" && rest.length) model = rest.shift();
     else if (arg === "--no-screenshot") screenshot = false;
-    else if (arg.startsWith("--")) throw new Error(USAGE);
+    else if (arg.startsWith("--")) throw new Error(usage());
     else positional.push(arg);
   }
   const [file, ...names] = positional;
-  if (!file) throw new Error(USAGE);
+  if (!file) throw new Error(usage());
   return { file, names, out, ...(model ? { model } : {}), ...(screenshot ? {} : { screenshot: false as const }) };
 }
 
 /** The suites to run: those named, or all of them; throws when a name is unknown. */
 export function selectSuites(all: QaSuite[], names: string[]): QaSuite[] {
-  if (!all.length) throw new Error("Nessuna suite nel file: creale nelle impostazioni ed esportale.");
+  if (!all.length) throw new Error(t("qa.cli.noSuites"));
   const missing = names.filter((n) => !all.some((s) => s.name === n));
-  if (missing.length) throw new Error(`Suite non trovata: ${missing.join(", ")}. Ci sono: ${all.map((s) => s.name).join(", ")}.`);
+  if (missing.length) throw new Error(t("qa.cli.unknownSuite", { missing: missing.join(", "), names: all.map((s) => s.name).join(", ") }));
   return names.length ? all.filter((s) => names.includes(s.name)) : all;
 }
 
@@ -84,7 +86,7 @@ export async function runSuite(
   if (suite.url) {
     const opened = await options.verify?.("browser_navigate", { url: suite.url });
     // Running the cases somewhere else would only produce failures that mean nothing.
-    if (!opened?.ok) throw new Error(`Pagina di partenza non raggiunta: ${opened ? opened.error : "browser non collegato"}`);
+    if (!opened?.ok) throw new Error(t("qa.cli.startFailed", { error: opened ? opened.error : t("qa.cli.noBrowser") }));
   }
   for (const [i, c] of suite.cases.entries()) {
     // Starts the recording, so that what the case does is seen by its checks.
@@ -105,8 +107,9 @@ export async function runSuite(
     const { stdout, stderr, code } = await copilot(args, casePrompt(c, i + 1, suite.cases.length));
     const run = parseOutput(stdout);
     // A run that never ended says nothing about the page.
-    if (code !== 0 || !run.finished) throw new Error(`Copilot si è fermato (codice ${code}): ${stderr.trim().slice(-500) || "nessun messaggio"}`);
-    const call = options.verify ?? (async () => ({ ok: false as const, error: "browser non collegato" }));
+    if (code !== 0 || !run.finished)
+      throw new Error(t("qa.cli.copilotStopped", { code: String(code), message: stderr.trim().slice(-500) || t("qa.cli.noMessage") }));
+    const call = options.verify ?? (async () => ({ ok: false as const, error: t("qa.cli.noBrowser") }));
     const result = caseResult(c, run.answer, run.asserts, await runChecks(c.checks ?? [], call));
     const picture = result.passed || options.screenshot === false ? undefined : screenshotOf(await options.verify?.("browser_screenshot", {}));
     results.push(picture ? { ...result, screenshot: picture } : result);

@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { redactText } from "./redact";
 
 /** Only downloads of the current chat are visible: the older history is the user's business. */
@@ -26,11 +27,11 @@ export async function downloadsOf(tabId: number, seconds: number, excluded: (url
     );
     if (own.some((d) => d.state !== "in_progress") || Date.now() >= deadline) {
       const lines = own.map((d) => {
-        const name = d.filename.split(/[\\/]/).at(-1) || "(senza nome)";
+        const name = d.filename.split(/[\\/]/).at(-1) || t("bg.dl.noName");
         const size = d.fileSize >= 0 ? d.fileSize : d.bytesReceived;
-        return `${name} · ${d.state}${d.error ? ` (${d.error})` : ""} · ${size} byte · ${d.mime || "tipo sconosciuto"} · ${redactText(d.finalUrl).slice(0, 300)}`;
+        return `${name} · ${d.state}${d.error ? ` (${d.error})` : ""} · ${t("bg.dl.bytes", { n: size })} · ${d.mime || t("bg.dl.unknownType")} · ${redactText(d.finalUrl).slice(0, 300)}`;
       });
-      return lines.join("\n") || "Nessun download da questo sito in questa chat.";
+      return lines.join("\n") || t("bg.dl.none");
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }

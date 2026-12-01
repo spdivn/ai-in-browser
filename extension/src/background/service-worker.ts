@@ -1,6 +1,6 @@
 import type { QuestionAnswer } from "../../../shared/questions";
-import { HOST_NAME } from "../../../shared/constants";
-import type { HubToExt, ToolResult } from "../../../shared/protocol";
+import { HOST_NAME, PRODUCT_NAME } from "../../../shared/constants";
+import type { ExtToHub, HubToExt, ToolResult } from "../../../shared/protocol";
 import { isHistoryStep, toolByName, type ToolKind } from "../../../shared/tools";
 import type {
   ConfirmChoice,
@@ -17,7 +17,7 @@ import type {
 } from "../messages";
 import { recordChat, renameChat, type ChatEntry } from "../chats";
 import { IconAnimator, actionIconPainter, applyActionIcon } from "../icon";
-import { resolveLang, setLang, t, type Key } from "../i18n";
+import { getLang, resolveLang, setLang, t, type Key } from "../i18n";
 import type { ThemeSettings } from "../sidepanel/theme";
 import { appendActivity, type ActivityEntry } from "./activity-log";
 import { Backoff } from "./backoff";
@@ -38,8 +38,8 @@ import { armIdle, hideOverlay, showOverlay, waitingOverlay } from "./overlay";
 import { overlayView } from "./overlay-labels";
 import {
   DEFAULT_PERMISSIONS,
-  EXCLUDED_REASON,
-  PROTECTED_REASON,
+  excludedReason,
+  protectedReason,
   addToAllowlist,
   decide,
   describeAction,
@@ -69,7 +69,7 @@ let lastSession: Extract<HubToExt, { type: "session.info" }> | undefined;
 let hostVersion: string | undefined;
 let hostMismatch: Extract<SwToPanel, { type: "host.mismatch" }> | undefined;
 let chatsChain: Promise<unknown> = Promise.resolve();
-let lastDisconnect = "Host non ancora connesso.";
+let lastDisconnect: string | undefined;
 let history: SwToPanel[] = [];
 /** The browser steps of the current chat, as Playwright lines. Kept in memory only: they hold typed text. */
 let recorded: string[] = [];
@@ -100,10 +100,13 @@ const MENUS = [
   { id: "ask-link", title: "menu.askLink", contexts: ["link"] },
 ] as const;
 
+/** The user allowed browser_evaluate (setting "scripts", off by default). */
+let scriptsOn = false;
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 const permReady = chrome.storage.local
-  .get(["perm", "lang", "errorBadge"])
+  .get(["perm", "lang", "errorBadge", "scripts"])
   .then((r) => {
+    scriptsOn = r.scripts === true;
     void syncErrorWatch(r.errorBadge === true).catch((e) => console.warn("errorBadge", e));
     setLang(resolveLang(r.lang));
     if (r.perm) permState = r.perm as PermissionState;
@@ -112,6 +115,7 @@ const permReady = chrome.storage.local
 chrome.storage.onChanged.addListener((changes) => {
   if (changes.lang) {
     setLang(resolveLang(changes.lang.newValue));
+    hub?.postMessage({ type: "lang", value: getLang() } satisfies ExtToHub);
     for (const m of MENUS) chrome.contextMenus?.update(m.id, { title: t(m.title) }, () => void chrome.runtime.lastError);
   }
   if (changes.perm?.newValue) {
@@ -120,6 +124,7 @@ chrome.storage.onChanged.addListener((changes) => {
     if (next.mode !== permState.mode) turnHosts.clear();
     permState = next;
   }
+  if (changes.scripts) scriptsOn = changes.scripts.newValue === true;
   if (changes.errorBadge) void syncErrorWatch(changes.errorBadge.newValue === true).catch((e) => console.warn("errorBadge", e));
   if (changes.theme) paintActionIcon(changes.theme.newValue as Partial<ThemeSettings> | undefined);
 });
@@ -127,7 +132,7 @@ chrome.storage.onChanged.addListener((changes) => {
 /** Draws the toolbar icon with the theme's colors. */
 function paintActionIcon(theme: Partial<ThemeSettings> | undefined): void {
   iconPainter.theme(theme);
-  applyActionIcon(theme).catch((e) => console.warn("setIcon non riuscito", e));
+  applyActionIcon(theme).catch((e) => console.warn("setIcon failed", e));
 }
 
 // While the panel's Copilot works, the toolbar robot looks around (unless a panel asked for reduced motion).
@@ -198,7 +203,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
     // The pill on the page must not keep naming the previous action while Copilot waits.
     void waitingOverlay();
     if (panels.size === 0) {
-      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message: t("notification") }).catch(() => {});
+      chrome.notifications.create(id, { type: "basic", iconUrl: "icon128.png", title: PRODUCT_NAME, message: t("notification") }).catch(() => {});
     }
   });
 }
@@ -209,17 +214,15 @@ function endAnswer(): void {
   turnHosts.clear();
 }
 
-const STOPPED = "L'utente ha premuto Ferma sulla pagina.";
-const CANCELLED = "L'utente ha interrotto la risposta.";
 /** Calls from the terminal cannot be cancelled: they are refused for a while instead. */
 const STOP_MS = 10_000;
 let stoppedUntil = 0;
 /** Bumped by every stop: calls already waiting to run are dropped. */
 let stopCount = 0;
-let stopReason = STOPPED;
+let stopReason: Key = "bg.stopped";
 
 /** Denies pending confirmations and drops the calls waiting to run: nothing asked before a stop may still happen. */
-function dropWaiting(reason: string): void {
+function dropWaiting(reason: Key): void {
   stopCount++;
   stopReason = reason;
   turnHosts.clear();
@@ -229,7 +232,7 @@ function dropWaiting(reason: string): void {
 /** The "Stop" button of the in-page overlay. */
 function stopAll(): void {
   stoppedUntil = Date.now() + STOP_MS;
-  dropWaiting(STOPPED);
+  dropWaiting("bg.stopped");
   if (answering) hub?.postMessage({ type: "cancel" });
   for (const entry of [...pending.values()]) entry.resolve(null);
   void hideOverlay();
@@ -261,8 +264,8 @@ async function offLimits(kind: ToolKind, tabId: number | undefined): Promise<str
   if (tabId === undefined) return undefined;
   const tab = await chrome.tabs.get(tabId).catch(() => undefined);
   for (const url of [tab?.url, tab?.pendingUrl]) {
-    if (isExcluded(permState, url)) return EXCLUDED_REASON;
-    if (kind === "read" && isBlockedUrl(url)) return PROTECTED_REASON;
+    if (isExcluded(permState, url)) return excludedReason();
+    if (kind === "read" && isBlockedUrl(url)) return protectedReason();
   }
   return undefined;
 }
@@ -294,11 +297,11 @@ function activity(name: string, status: "running" | ActivityEntry["status"], det
 /** The single path of every tool call: validate, check permissions, ask the user if needed, run it and log the outcome. */
 async function handleToolCall(name: string, args: Record<string, unknown>, fromPanel = false): Promise<ToolResult> {
   const spec = toolByName(name);
-  if (!spec) return { ok: false, error: `Tool sconosciuto: ${name}` };
+  if (!spec) return { ok: false, error: t("bg.unknownTool", { name }) };
   const stopsBefore = stopCount;
   if (Date.now() < stoppedUntil) {
-    activity(name, "denied", STOPPED);
-    return { ok: false, error: STOPPED };
+    activity(name, "denied", t("bg.stopped"));
+    return { ok: false, error: t("bg.stopped") };
   }
   if (name === "browser_tab_new" || (name === "browser_navigate" && !isHistoryStep(args.url))) {
     try {
@@ -322,9 +325,9 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
   const onPage = target.frameId
     ? decide(permState, "read", target.pageUrl)
     : isExcluded(permState, target.pageUrl)
-      ? ({ decision: "deny", reason: EXCLUDED_REASON } as const)
+      ? ({ decision: "deny", reason: excludedReason() } as const)
       : undefined;
-  const d = onPage?.decision === "deny" ? onPage : decide(permState, spec.kind, url, name);
+  const d = onPage?.decision === "deny" ? onPage : decide(permState, spec.kind, url, name, scriptsOn);
   if (d.decision === "deny") {
     activity(name, "denied", d.reason, url);
     return { ok: false, error: d.reason };
@@ -346,8 +349,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     );
     await targets.clear();
     if (!answer || answer === "deny" || stopCount !== stopsBefore) {
-      activity(name, "denied", "Nessun file scelto", url);
-      return { ok: false, error: "L'utente non ha scelto alcun file." };
+      activity(name, "denied", t("bg.noFileChosen"), url);
+      return { ok: false, error: t("bg.userNoFile") };
     }
     args = { ...args, file: answer };
     confirmed = true;
@@ -359,15 +362,15 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     const targets = await lookUpTargets(target.tabId, args, true);
     if (stopCount !== stopsBefore) {
       await targets.clear();
-      activity(name, "denied", stopReason, url);
-      return { ok: false, error: stopReason };
+      activity(name, "denied", t(stopReason), url);
+      return { ok: false, error: t(stopReason) };
     }
     const first = Array.isArray(args.fields) ? (args.fields[0] as { ref?: unknown } | undefined)?.ref : undefined;
     const preview = await previewOf(target.tabId, args.ref ?? first);
     if (stopCount !== stopsBefore) {
       await targets.clear();
-      activity(name, "denied", stopReason, url);
-      return { ok: false, error: stopReason };
+      activity(name, "denied", t(stopReason), url);
+      return { ok: false, error: t(stopReason) };
     }
     const choice = await ask<ConfirmChoice>(
       id,
@@ -385,8 +388,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     );
     await targets.clear();
     if (choice === "deny") {
-      activity(name, "denied", "Negato dall'utente", url);
-      return { ok: false, error: "L'utente ha negato l'azione." };
+      activity(name, "denied", t("bg.deniedByUser"), url);
+      return { ok: false, error: t("bg.userDenied") };
     }
     if (choice === "turn" && canAllowTurn && answering) turnHosts.add(host);
     if (choice === "always" && host) {
@@ -397,8 +400,8 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
   }
   return serialized(async () => {
     if (stopCount !== stopsBefore) {
-      activity(name, "denied", stopReason, url);
-      return { ok: false, error: stopReason };
+      activity(name, "denied", t(stopReason), url);
+      return { ok: false, error: t(stopReason) };
     }
     // The tab may have moved while this call waited: reads are not re-checked below.
     const refused = await offLimits(spec.kind, target.tabId);
@@ -408,9 +411,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     }
     // Re-check every action: an earlier queued call may have navigated the tab off the approved host.
     if (spec.kind !== "read" && (await pageChanged(name, target))) {
-      const error = confirmed
-        ? "La pagina è cambiata dopo la conferma; ripeti browser_read_page."
-        : "La pagina è cambiata prima dell'esecuzione; ripeti browser_read_page.";
+      const error = confirmed ? t("bg.changedAfterConfirm") : t("bg.changedBeforeRun");
       activity(name, "error", error, url);
       return { ok: false, error };
     }
@@ -432,7 +433,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     const ref = typeof args.ref === "string" ? args.ref : undefined;
     const shown = ref && target.tabId !== undefined ? { tabId: target.tabId, ref } : undefined;
     // Assertion and wait errors quote the arguments: they stay out of the activity log.
-    const quoting = name === "browser_assert" ? "Verifica fallita" : name === "browser_wait_for" ? "Condizione non soddisfatta" : undefined;
+    const quoting = name === "browser_assert" ? t("bg.assertFailed") : name === "browser_wait_for" ? t("bg.conditionUnmet") : undefined;
     const detail = result.ok ? undefined : (quoting ?? result.error);
     activity(name, result.ok ? "done" : "error", detail, url, stepText(name, args, element, url), shown);
     return result;
@@ -442,17 +443,17 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
 /** Reads the active tab for a bug report the user asked for: same exclusions and redaction as the tools. */
 async function collectBug(withScreenshot: boolean): Promise<string> {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) throw new Error("Nessuna tab attiva.");
-  if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
-  if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
+  if (!tab?.id) throw new Error(t("bg.noActiveTab"));
+  if (isExcluded(permState, tab.url)) throw new Error(excludedReason());
+  if (isBlockedUrl(tab.url)) throw new Error(protectedReason());
   const id = tab.id;
   /** Whether the user excluded the site of an address. */
   const excluded = (u?: string) => isExcluded(permState, u);
   /** The lines a console or network tool returns, or none when it has nothing. */
-  const lines = async (name: string, empty: RegExp): Promise<string[]> => {
+  const lines = async (name: string, empty: string): Promise<string[]> => {
     const r = await executeTool(name, {}, id, excluded);
     const first = r.ok && r.content[0]?.type === "text" ? r.content[0].text : "";
-    return first && !empty.test(first) ? first.split("\n") : [];
+    return first && !first.startsWith(empty) ? first.split("\n") : [];
   };
   const shot = withScreenshot ? await executeTool("browser_screenshot", {}, id, excluded) : undefined;
   const image = shot?.ok ? shot.content.find((c) => c.type === "image") : undefined;
@@ -462,8 +463,8 @@ async function collectBug(withScreenshot: boolean): Promise<string> {
     at: new Date(),
     userAgent: navigator.userAgent,
     ...(tab.width ? { viewport: `${tab.width}×${tab.height}` } : {}),
-    console: await lines("browser_console", /^Nessun messaggio/),
-    network: await lines("browser_network", /^Nessuna richiesta/),
+    console: await lines("browser_console", t("bg.noConsole")),
+    network: await lines("browser_network", t("bg.noNetwork")),
     steps: recorded.length ? testFile(recorded, recordedStart) : "",
     ...(image?.type === "image" ? { screenshot: `data:${image.mimeType};base64,${image.data}` } : {}),
   });
@@ -477,9 +478,9 @@ async function collectHar(): Promise<string> {
   // A reload would pull the page from under the answer.
   if (answering) throw new Error(t("har.busy"));
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!tab?.id) throw new Error("Nessuna tab attiva.");
-  if (isExcluded(permState, tab.url)) throw new Error(EXCLUDED_REASON);
-  if (isBlockedUrl(tab.url)) throw new Error(PROTECTED_REASON);
+  if (!tab?.id) throw new Error(t("bg.noActiveTab"));
+  if (isExcluded(permState, tab.url)) throw new Error(excludedReason());
+  if (isBlockedUrl(tab.url)) throw new Error(protectedReason());
   /** Whether the user excluded the site of an address. */
   const excluded = (u?: string) => isExcluded(permState, u);
   await hold(tab.id);
@@ -624,7 +625,7 @@ const ANSWER_NOTIFICATION = "answer-ready";
 function notifyAnswer(ok: boolean): void {
   if (panels.size > 0) return;
   const message = t(ok ? "notification.done" : "notification.failed");
-  chrome.notifications.create(ANSWER_NOTIFICATION, { type: "basic", iconUrl: "icon128.png", title: "Copilot in Browser", message }).catch(() => {});
+  chrome.notifications.create(ANSWER_NOTIFICATION, { type: "basic", iconUrl: "icon128.png", title: PRODUCT_NAME, message }).catch(() => {});
 }
 
 /** A new hub said hello: warn when it was installed from another version of the extension. */
@@ -643,11 +644,15 @@ function connectHub(): void {
   hub = port;
   hubBackoff.connected(Date.now());
   port.onMessage.addListener((msg: HubToExt) => void onHubMessage(msg, port));
+  // The hub's own messages (errors, terminal replies) follow the panel's language.
+  void permReady.then(() => {
+    if (hub === port) port.postMessage({ type: "lang", value: getLang() } satisfies ExtToHub);
+  });
   port.onDisconnect.addListener(() => {
-    lastDisconnect = chrome.runtime.lastError?.message ?? "Host terminato.";
+    lastDisconnect = chrome.runtime.lastError?.message ?? t("bg.hostEnded");
     hub = undefined;
     // Queued calls belong to an answer that is gone.
-    dropWaiting(CANCELLED);
+    dropWaiting("bg.cancelled");
     clients.clear();
     caseEnd = undefined;
     endAnswer();
@@ -670,7 +675,7 @@ function connectHub(): void {
     hubBackoff.disconnected(Date.now());
     const retryMs = hubBackoff.next();
     hubRetryTimer = setTimeout(connectHub, retryMs);
-    broadcast({ type: "hub.disconnected", message: lastDisconnect, retryMs });
+    broadcast({ type: "hub.disconnected", message: lastDisconnect ?? t("bg.hostNotConnected"), retryMs });
   });
 }
 
@@ -711,7 +716,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
   switch (m.type) {
     case "hub":
       if (!hub) {
-        port.postMessage({ type: "hub.disconnected", message: lastDisconnect } satisfies SwToPanel);
+        port.postMessage({ type: "hub.disconnected", message: lastDisconnect ?? t("bg.hostNotConnected") } satisfies SwToPanel);
         return;
       }
       if (m.msg.type === "session.start") {
@@ -727,14 +732,14 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         lastAgentMode = undefined;
         // The hub reports nothing for the answer a new session replaces: wind it up here.
         if (answering) {
-          dropWaiting(CANCELLED);
+          dropWaiting("bg.cancelled");
           void serialized(releaseAll);
         }
         endAnswer();
       }
       if (m.msg.type === "cancel") {
         // Without a panel answer the waiting cards are the terminal's: Stop is not about them.
-        if (answering) dropWaiting(CANCELLED);
+        if (answering) dropWaiting("bg.cancelled");
         else turnHosts.clear();
       }
       if (m.msg.type === "prompt") {
@@ -778,7 +783,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         await permReady;
         if (m.on) {
           const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-          if (!tab?.id || isExcluded(permState, tab.url) || isBlockedUrl(tab.url)) throw new Error(EXCLUDED_REASON);
+          if (!tab?.id || isExcluded(permState, tab.url) || isBlockedUrl(tab.url)) throw new Error(excludedReason());
           await startRecording(tab.id, tab.url, unrecordable);
         } else port.postMessage({ type: "recording", code: await stopRecording() } satisfies SwToPanel);
       } catch (e) {

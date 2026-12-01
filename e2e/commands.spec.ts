@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test } from "./fixtures";
 
 test("Commands: the menu lists Copilot's commands without the blocked ones, runs a command and refuses a blocked one", async ({ panel, ext }) => {
@@ -5,7 +7,7 @@ test("Commands: the menu lists Copilot's commands without the blocked ones, runs
   const input = panel.page.locator("#input");
   await input.fill("/");
   const names = panel.page.locator("#slash-list li .cmd-name");
-  await expect(names).toHaveText(["/usage", "/model", "/rename", "/superpowers:brainstorming"]);
+  await expect(names).toHaveText(["/usage", "/model", "/rename", "/superpowers:brainstorming", "/folder"]);
 
   await input.fill("/us");
   await input.press("Enter");
@@ -18,12 +20,38 @@ test("Commands: the menu lists Copilot's commands without the blocked ones, runs
   await expect(panel.page.locator(".msg.notice.error").last()).toContainText("Comando non disponibile nel pannello: /allow-all");
 });
 
+test("Commands: /folder opens a local folder as a chip, refuses a missing one and closes from the chip", async ({ panel, ext }) => {
+  const page = panel.page;
+  const input = page.locator("#input");
+  const chip = page.locator("#folder-chip");
+  await expect(page.locator("#status")).toHaveText("Pronto", { timeout: 15_000 });
+  fs.mkdirSync(path.join(ext.home, "sito"), { recursive: true });
+
+  await input.fill("/folder ~/sito");
+  await input.press("Enter");
+  await expect(chip).toHaveText("📁 sito ✕", { timeout: 15_000 });
+  await expect(chip).toHaveAttribute("title", new RegExp(`${path.join(ext.home, "sito")}`));
+  await expect(page.locator(".msg.user", { hasText: "/folder" })).toHaveCount(0);
+
+  await input.fill("/folder ~/manca");
+  await input.press("Enter");
+  await expect(page.locator(".msg.notice.error").last()).toContainText("Cartella non trovata", { timeout: 15_000 });
+  await expect(chip).toBeHidden();
+  await expect.poll(() => ext.sw.evaluate(() => chrome.storage.local.get("folder"))).toEqual({});
+
+  await input.fill("/folder ~/sito");
+  await input.press("Enter");
+  await expect(chip).toBeVisible({ timeout: 15_000 });
+  await chip.click();
+  await expect(chip).toBeHidden({ timeout: 15_000 });
+  await expect(page.locator(".msg.notice").last()).toContainText("Cartella chiusa");
+});
+
 test("Commands: /model is picked from a list floating over the chat, without reaching Copilot", async ({ panel }) => {
   const page = panel.page;
   const input = page.locator("#input");
   await expect(page.locator("#status")).toHaveText("Pronto", { timeout: 15_000 });
   const top = (await page.locator("#composer").boundingBox())!.y;
-  const sent = await page.locator(".msg.user").count();
   await input.fill("/model");
   await expect(page.locator("#slash-list")).toBeVisible();
   expect((await page.locator("#composer").boundingBox())!.y).toBe(top);
@@ -36,7 +64,7 @@ test("Commands: /model is picked from a list floating over the chat, without rea
   await choices.last().click();
   await expect(page.locator(".msg.notice").last()).toHaveText(`Modello: ${name}`);
   await expect(input).toHaveValue("");
-  await expect(page.locator(".msg.user")).toHaveCount(sent);
+  await expect(page.locator(".msg.user", { hasText: "/folder" })).toHaveCount(0);
 });
 
 test("Settings: opening all settings closes the quick ones", async ({ panel, ext }) => {

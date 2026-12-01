@@ -43,8 +43,8 @@ describe("suite runner", () => {
     const answers = [output("ESITO: PASS", false), output("ESITO: PASS")];
     const results = await runSuite(suite, async (args) => (calls.push(args), { stdout: answers.shift()!, code: 0, stderr: "" }), { session: "ID" });
     expect(results.map((r) => [r.passed, r.by])).toEqual([
-      [false, "verifica"],
-      [true, "giudizio"],
+      [false, "assert"],
+      [true, "judgement"],
     ]);
     for (const args of calls) {
       expect(args).toContain("--session-id=ID");
@@ -61,10 +61,10 @@ describe("suite runner", () => {
 
   it("reads its arguments and picks the suites", () => {
     expect(parseArgs(["f.json", "s", "--out", "o", "--model", "m"])).toEqual({ file: "f.json", names: ["s"], out: "o", model: "m" });
-    expect(() => parseArgs([])).toThrow(/Uso/);
-    expect(() => parseArgs(["f", "--boh"])).toThrow(/Uso/);
+    expect(() => parseArgs([])).toThrow(/Usage/);
+    expect(() => parseArgs(["f", "--boh"])).toThrow(/Usage/);
     expect(selectSuites([suite], [])).toEqual([suite]);
     expect(() => selectSuites([suite], ["x"])).toThrow(/x/);
-    expect(() => selectSuites([], [])).toThrow(/Nessuna suite/);
+    expect(() => selectSuites([], [])).toThrow(/No suites/);
   });
 });

@@ -56,15 +56,15 @@ showTab(location.hash.slice(1));
 
 // General.
 const langEl = $<HTMLSelectElement>("lang");
-const cwdEl = $<HTMLInputElement>("cwd");
 const debugEl = $<HTMLInputElement>("debug");
 const selectionEl = $<HTMLInputElement>("selection-button");
 const browserOnlyEl = $<HTMLInputElement>("browser-only");
 const errorBadgeEl = $<HTMLInputElement>("error-badge");
+const scriptsEl = $<HTMLInputElement>("scripts");
+scriptsEl.onchange = () => store({ scripts: scriptsEl.checked });
 errorBadgeEl.onchange = () => store({ errorBadge: errorBadgeEl.checked });
 browserOnlyEl.onchange = () => store({ browserOnly: browserOnlyEl.checked });
 langEl.onchange = () => store({ lang: langEl.value });
-cwdEl.onchange = () => store({ cwd: cwdEl.value });
 debugEl.onchange = () => store({ debug: debugEl.checked });
 selectionEl.onchange = () => store({ selectionButton: selectionEl.checked });
 
@@ -293,7 +293,7 @@ function storeProfiles(list: Profile[]): void {
 function renderProfiles(): void {
   $("profile-list").replaceChildren(
     ...profiles.map((p) =>
-      entry(p.name, [p.cwd, p.agent, p.allowlist.join(", ")].filter(Boolean).join(" · "), () =>
+      entry(p.name, [p.folder, p.agent, p.allowlist.join(", ")].filter(Boolean).join(" · "), () =>
         removeWithUndo(
           p.name,
           () => storeProfiles(profiles.filter((q) => q.name !== p.name)),
@@ -309,11 +309,11 @@ $<HTMLFormElement>("profile-form").addEventListener("submit", (e) => {
   const name = profileNameEl.value.trim();
   fieldError(profileNameEl, name ? "" : t("prompts.noText"));
   if (!name) return;
-  void chrome.storage.local.get(["cwd", "agent", "contextTier", "browserOnly"]).then((r) => {
+  void chrome.storage.local.get(["folder", "agent", "contextTier", "browserOnly"]).then((r) => {
     storeProfiles(
       saveProfile(profiles, {
         name,
-        cwd: String(r.cwd ?? ""),
+        folder: String(r.folder ?? ""),
         agent: String(r.agent ?? ""),
         contextTier: String(r.contextTier ?? ""),
         browserOnly: r.browserOnly === true,
@@ -361,7 +361,7 @@ async function importSettings(file: File): Promise<void> {
     profiles: lines(
       pendingImport.profiles.map(
         (p) =>
-          `${p.name}: ${[p.cwd, p.agent, p.allowlist.join(", "), t(p.browserOnly ? "backup.browserOnly" : "backup.allTools")].filter(Boolean).join(" · ")}`,
+          `${p.name}: ${[p.folder, p.agent, p.allowlist.join(", "), t(p.browserOnly ? "backup.browserOnly" : "backup.allTools")].filter(Boolean).join(" · ")}`,
       ),
     ),
   });
@@ -485,10 +485,10 @@ function apply(values: Record<string, unknown>): void {
   if ("instructions" in values) instructions = (values.instructions as Instructions | undefined) ?? NO_INSTRUCTIONS;
   if ("activityLog" in values) activityLog = (values.activityLog as ActivityEntry[] | undefined) ?? [];
   if ("theme" in values) setTheme({ ...DEFAULT_THEME, ...(values.theme as Partial<ThemeSettings> | undefined) });
-  if ("cwd" in values) cwdEl.value = (values.cwd as string | undefined) ?? "";
   if ("debug" in values) debugEl.checked = values.debug === true;
   if ("browserOnly" in values) browserOnlyEl.checked = values.browserOnly === true;
   if ("errorBadge" in values) errorBadgeEl.checked = values.errorBadge === true;
+  if ("scripts" in values) scriptsEl.checked = values.scripts === true;
   if ("selectionButton" in values) selectionEl.checked = values.selectionButton !== false;
   if ("lang" in values) applyLang(resolveLang(values.lang));
   else {
@@ -505,12 +505,12 @@ const KEYS = [
   "instructions",
   "activityLog",
   "theme",
-  "cwd",
   "debug",
   "selectionButton",
   "lang",
   "browserOnly",
   "errorBadge",
+  "scripts",
   "qaSuites",
   "profiles",
 ];

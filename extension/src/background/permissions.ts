@@ -45,15 +45,21 @@ export function isExcluded(state: PermissionState, url: string | undefined): boo
   return !!host && matches(host, state.blocklist ?? []);
 }
 
-export const EXCLUDED_REASON = "Sito escluso dall'utente: Copilot non può leggerlo né agire su di esso.";
-export const PROTECTED_REASON = "Pagina protetta: Copilot non può operare su pagine interne del browser o sul Web Store.";
+/** Why a call on a site the user excluded is refused, in the current language. */
+export const excludedReason = (): string => t("bg.excluded");
+/** Why a call on a browser-internal page is refused, in the current language. */
+export const protectedReason = (): string => t("bg.protected");
+/** Why browser_evaluate is refused while the user keeps scripts off, in the current language. */
+export const scriptsOffReason = (): string => t("bg.scriptsOff");
 
-/** `url` is the page the tool works on, or the destination for browser_navigate/browser_tab_new. */
-export function decide(state: PermissionState, kind: ToolKind, url: string | undefined, tool?: string): Decision {
-  if (isBlockedUrl(url)) return { decision: "deny", reason: PROTECTED_REASON };
-  if (isExcluded(state, url)) return { decision: "deny", reason: EXCLUDED_REASON };
+/** `url` is the page the tool works on, or the destination for browser_navigate/browser_tab_new; `scripts`: the user allowed browser_evaluate. */
+export function decide(state: PermissionState, kind: ToolKind, url: string | undefined, tool?: string, scripts = true): Decision {
+  if (isBlockedUrl(url)) return { decision: "deny", reason: protectedReason() };
+  if (isExcluded(state, url)) return { decision: "deny", reason: excludedReason() };
+  // Off by default: model-written code runs only once the user opts in, and even then never unseen (see below).
+  if (tool === "browser_evaluate" && !scripts) return { decision: "deny", reason: scriptsOffReason() };
   if (kind === "read") return { decision: "allow" };
-  if (state.mode === "readonly") return { decision: "deny", reason: "Modalità sola lettura: le azioni sono disattivate dall'utente." };
+  if (state.mode === "readonly") return { decision: "deny", reason: t("bg.readonly") };
   if (state.mode === "all") return { decision: "allow" };
   // A script can read storage and cookies and send them anywhere: the allowlist never covers it.
   if (tool === "browser_evaluate") return { decision: "ask", canAlwaysAllow: false };

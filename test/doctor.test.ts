@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type DoctorEnv, type HubProbe, parseLauncher, probeHub, recentErrors, runChecks } from "../host/src/doctor-lib";
 import { launcherScript, nativeManifest } from "../host/src/install-lib";
 import { encodeLine } from "../host/src/ndjson";
+import { setHostLang } from "../host/src/i18n";
+
+setHostLang("en");
 
 const EXT_ID = "abcdefghijklmnopabcdefghijklmnop";
-const HOST = "com.github.copilot_in_browser";
+const HOST = "dev.spdivn.ai_pilot";
 
 describe("doctor", () => {
   let tmp: string;
@@ -73,25 +76,25 @@ describe("doctor", () => {
 
   it("fails when no browser has a valid manifest", async () => {
     fs.rmSync(manifestFile());
-    expect((await failing()).join()).toContain("Nessun browser");
+    expect((await failing()).join()).toContain("No browser");
   });
 
   it("fails on a manifest for another extension ID", async () => {
     const other = { extensionIds: [EXT_ID, "pppppppppppppppppppppppppppppppp"] };
-    expect((await run(other)).some((c) => c.text.includes("allowed_origins non contiene l'ID pppp"))).toBe(true);
-    expect((await failing(other)).join()).toContain("Nessun browser");
+    expect((await run(other)).some((c) => c.text.includes("allowed_origins does not contain the ID pppp"))).toBe(true);
+    expect((await failing(other)).join()).toContain("No browser");
   });
 
   it("fails when copilot is missing or does not answer", async () => {
     expect((await failing({ exec: async () => ({ ok: false, out: "" }) })).join()).toContain("--version");
     fs.writeFileSync(path.join(app(), "config.json"), JSON.stringify({ copilotPath: path.join(tmp, "nope") }));
-    expect((await failing()).join()).toContain("Copilot CLI non trovato");
+    expect((await failing()).join()).toContain("Copilot CLI not found");
   });
 
   it("warns when the host is registered from another folder, fails when the folder is gone", async () => {
     const other = path.join(tmp, "other");
     fs.mkdirSync(other);
-    expect((await run({ distDir: other })).find((c) => c.level === "warn")?.text).toContain("un'altra cartella");
+    expect((await run({ distDir: other })).find((c) => c.level === "warn")?.text).toContain("another folder");
     fs.rmSync(path.join(dist, "hub.js"));
     expect((await failing()).join()).toContain("hub.js");
   });

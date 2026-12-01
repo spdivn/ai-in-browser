@@ -147,7 +147,7 @@ describe("debugger session", () => {
     navigate("https://a.it/one", "L1");
     navigate("https://a.it/two", "L2");
     expect(dbg.networkLines(1)).toHaveLength(2);
-    expect(dbg.consoleLines(1).at(-1)).toContain("navigazione: https://a.it/two");
+    expect(dbg.consoleLines(1).at(-1)).toContain("navigation: https://a.it/two");
     navigate("https://bank.it/", "L3");
     expect(dbg.networkLines(1)).toEqual(["#3 GET pending Document https://bank.it/"]);
     expect(dbg.consoleLines(1)).toEqual([]);

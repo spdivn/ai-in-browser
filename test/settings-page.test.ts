@@ -197,7 +197,7 @@ describe("settings page", () => {
     el("profile-form").dispatchEvent(new Event("submit", { cancelable: true }));
     await vi.waitFor(() =>
       expect(chrome.storage.local.set).toHaveBeenLastCalledWith({
-        profiles: [{ name: "shop", cwd: "", agent: "", contextTier: "", browserOnly: false, allowlist: [] }],
+        profiles: [{ name: "shop", folder: "", agent: "", contextTier: "", browserOnly: false, allowlist: [] }],
       }),
     );
   });

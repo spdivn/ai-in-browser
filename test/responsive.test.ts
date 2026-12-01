@@ -49,7 +49,7 @@ describe("browser_responsive", () => {
     await exec("browser_responsive", { action: "save", name: "home", widths: "375" }, 1);
     expect([...baselines.keys()]).toEqual(["https://a.it|home@375"]);
     const result = await exec("browser_responsive", { action: "compare", name: "home", widths: "375,768" }, 1);
-    expect(texts(result)).toEqual(["375 px: 1.5% di pixel diversi (375×900).", "768 px: nessun riferimento salvato."]);
+    expect(texts(result)).toEqual(["375 px: 1.5% of pixels differ (375×900).", "768 px: no reference saved."]);
   });
 
   it("refuses bad widths and a comparison without a name", async () => {

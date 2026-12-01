@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /** The only user of chrome.debugger: one-off sessions, plus held ones for viewport emulation, console and network. */
 
 const IDLE_MS = 5 * 60_000;
@@ -84,7 +85,7 @@ async function attach(tabId: number): Promise<void> {
     await chrome.debugger.attach({ tabId }, "1.3");
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    throw new Error(`Impossibile collegare il debugger alla tab (DevTools aperto?): ${msg}`, { cause: e });
+    throw new Error(t("bg.debuggerAttach", { msg }), { cause: e });
   }
 }
 
@@ -160,7 +161,7 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
   switch (method) {
     case "Page.javascriptDialogOpening": {
       const answer = s.dialog;
-      const outcome = !answer ? "senza risposta" : answer.accept ? "accettata" : "annullata";
+      const outcome = t(!answer ? "bg.log.noAnswer" : answer.accept ? "bg.log.accepted" : "bg.log.dismissed");
       log(`[dialog] ${params.type}: ${params.message} → ${outcome}`);
       if (answer) void sender(source.tabId!)("Page.handleJavaScriptDialog", { ...answer }).catch(() => {});
       break;
@@ -174,7 +175,7 @@ function onEvent(source: chrome.debugger.Debuggee, method: string, params: any):
           s.console.length = 0;
           s.network = s.network.filter((r) => r.loader === params.frame.loaderId);
         } else {
-          log(`--- navigazione: ${params.frame.url}`);
+          log(t("bg.log.navigation", { url: params.frame.url }));
         }
         s.origin = origin;
       }

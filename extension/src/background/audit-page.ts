@@ -2,7 +2,10 @@
 // no imports or module-scope references; all helpers live inside each function body.
 
 /** Common accessibility and markup defects of the page, one section per kind. */
-export function auditPage(): string {
+export function auditPage(tx: Record<string, string>): string {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   // Elements of the page and of its open shadow roots, in document order.
   const deepAll = (from: ParentNode, selector: string): Element[] => {
     const out: Element[] = [];
@@ -73,29 +76,29 @@ export function auditPage(): string {
   const report = (title: string, found: string[]) => {
     if (!found.length) return;
     total += found.length;
-    const more = found.length > MAX_EXAMPLES ? [`- … altri ${found.length - MAX_EXAMPLES}`] : [];
+    const more = found.length > MAX_EXAMPLES ? [`- ${f("audit.more", { n: found.length - MAX_EXAMPLES })}`] : [];
     sections.push([`${title} (${found.length})`, ...found.slice(0, MAX_EXAMPLES).map((f) => `- ${f}`), ...more].join("\n"));
   };
 
-  if (!text(document.documentElement.getAttribute("lang"))) report("Manca l'attributo lang su <html>", ["html"]);
-  if (!text(document.title)) report("Manca il titolo della pagina", ["head > title"]);
-  if (!document.querySelector('meta[name="viewport"]')) report("Manca il meta viewport", ["head"]);
-  report("Immagini senza alt", visible("img:not([alt])").map(where));
-  report("Immagini non caricate", (visible("img[src]") as HTMLImageElement[]).filter((i) => i.complete && i.naturalWidth === 0).map(where));
+  if (!text(document.documentElement.getAttribute("lang"))) report(f("audit.lang"), ["html"]);
+  if (!text(document.title)) report(f("audit.title"), ["head > title"]);
+  if (!document.querySelector('meta[name="viewport"]')) report(f("audit.viewport"), ["head"]);
+  report(f("audit.alt"), visible("img:not([alt])").map(where));
+  report(f("audit.broken"), (visible("img[src]") as HTMLImageElement[]).filter((i) => i.complete && i.naturalWidth === 0).map(where));
   report(
-    "Campi senza etichetta",
+    f("audit.labels"),
     visible("input:not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]), select, textarea")
       .filter((el) => !named(el))
       .map(where),
   );
   report(
-    "Pulsanti e link senza nome accessibile",
+    f("audit.names"),
     visible("button, a[href], [role=button], [role=link], input[type=button], input[type=image]")
       .filter((el) => !named(el))
       .map(where),
   );
   report(
-    "iframe senza titolo",
+    f("audit.iframes"),
     visible("iframe")
       .filter((el) => !named(el))
       .map(where),
@@ -103,23 +106,23 @@ export function auditPage(): string {
   const ids = new Map<string, number>();
   for (const el of Array.from(document.querySelectorAll("[id]"))) if (el.id) ids.set(el.id, (ids.get(el.id) ?? 0) + 1);
   report(
-    "id duplicati",
+    f("audit.ids"),
     Array.from(ids)
       .filter(([, n]) => n > 1)
-      .map(([id, n]) => `#${id} usato ${n} volte`),
+      .map(([id, n]) => f("audit.idUsed", { id, n })),
   );
   const headings = visible("h1, h2, h3, h4, h5, h6");
   const outline: string[] = [];
   let previous = 0;
   for (const h of headings) {
     const level = Number(h.tagName[1]);
-    if (previous && level > previous + 1) outline.push(`h${previous} seguito da h${level}: ${JSON.stringify(text(h.textContent).slice(0, 60))}`);
+    if (previous && level > previous + 1) outline.push(f("audit.skip", { from: previous, to: level, text: JSON.stringify(text(h.textContent).slice(0, 60)) }));
     previous = level;
   }
-  if (!headings.some((h) => h.tagName === "H1")) outline.unshift("nessun h1");
-  report("Struttura dei titoli", outline);
+  if (!headings.some((h) => h.tagName === "H1")) outline.unshift(f("audit.noH1"));
+  report(f("audit.headings"), outline);
   report(
-    "tabindex positivo (altera l'ordine di tabulazione)",
+    f("audit.tabindex"),
     visible("[tabindex]")
       .filter((el) => Number(el.getAttribute("tabindex")) > 0)
       .map(where),
@@ -161,19 +164,19 @@ export function auditPage(): string {
     const ratio = (hi! + 0.05) / (lo! + 0.05);
     const size = parseFloat(s.fontSize);
     const needed = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700) ? 3 : 4.5;
-    if (ratio < needed) faint.push(`${where(el)}: ${ratio.toFixed(2)}:1 (serve ${needed}:1)`);
+    if (ratio < needed) faint.push(f("audit.ratio", { where: where(el), ratio: ratio.toFixed(2), needed }));
   }
-  report("Contrasto insufficiente (testo su sfondo a tinta unita)", faint);
+  report(f("audit.contrast"), faint);
 
-  const head = total ? `${total} problemi trovati.` : "Nessun problema trovato.";
-  return [
-    `${head} Controlli automatici di base: non sostituiscono una verifica di accessibilità (tastiera esclusa; il contrasto solo su sfondi a tinta unita).`,
-    ...sections,
-  ].join("\n\n");
+  const head = total ? f("audit.found", { n: total }) : f("audit.none");
+  return [`${head} ${f("audit.note")}`, ...sections].join("\n\n");
 }
 
 /** Load timings, Web Vitals and the heaviest resources of the current page load. */
-export async function pagePerformance(): Promise<string> {
+export async function pagePerformance(tx: Record<string, string>): Promise<string> {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   /** The entries the browser buffered for a type, or none where the type is unsupported. */
   const buffered = (type: string): Promise<any[]> =>
     new Promise((resolve) => {
@@ -190,8 +193,8 @@ export async function pagePerformance(): Promise<string> {
         resolve([]);
       }
     });
-  /** Formats a duration, or "n/d" when not measured. */
-  const ms = (v: number | undefined) => (v === undefined || v <= 0 ? "n/d" : `${Math.round(v)} ms`);
+  /** Formats a duration, or "n/a" when not measured. */
+  const ms = (v: number | undefined) => (v === undefined || v <= 0 ? f("audit.na") : `${Math.round(v)} ms`);
   /** Formats a size in kilobytes. */
   const kb = (v: number) => `${Math.round(v / 1024)} KB`;
   const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
@@ -216,28 +219,31 @@ export async function pagePerformance(): Promise<string> {
     `First Contentful Paint: ${ms(fcp)}`,
     `Largest Contentful Paint: ${ms(lcps.at(-1)?.startTime)}`,
     `Cumulative Layout Shift: ${shifts.reduce((sum, s) => sum + (s.hadRecentInput ? 0 : s.value), 0).toFixed(3)}`,
-    `Long task: ${longTasks.length} (${ms(longTasks.reduce((sum, t) => sum + t.duration, 0))} in tutto)`,
-    `Elementi DOM: ${document.getElementsByTagName("*").length}`,
-    `Documento: ${kb(nav?.transferSize ?? 0)}; risorse: ${resources.length}, ${kb(resources.reduce((sum, r) => sum + bytes(r), 0))}`,
+    f("audit.longTasks", { n: longTasks.length, ms: ms(longTasks.reduce((sum, t) => sum + t.duration, 0)) }),
+    f("audit.dom", { n: document.getElementsByTagName("*").length }),
+    f("audit.document", { size: kb(nav?.transferSize ?? 0), n: resources.length, total: kb(resources.reduce((sum, r) => sum + bytes(r), 0)) }),
   ];
-  if (resources.length) out.push("", "Risorse più lente:", ...top((r) => r.duration), "", "Risorse più pesanti:", ...top(bytes));
+  if (resources.length) out.push("", f("audit.slowest"), ...top((r) => r.duration), "", f("audit.heaviest"), ...top(bytes));
   return out.join("\n");
 }
 
 /** Runs the axe-core injected before this (same isolated world) and writes its violations as text. */
-export async function runAxe(): Promise<string> {
+export async function runAxe(tx: Record<string, string>): Promise<string> {
+  /** Fills a text of `tx` with its `{name}` placeholders. */
+  const f = (key: string, vars: Record<string, string | number> = {}) =>
+    (tx[key] ?? key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
   const axe = (globalThis as unknown as { axe?: { run: (context: unknown, options: unknown) => Promise<{ violations: any[] }> } }).axe;
-  if (!axe) return "axe-core non è stato caricato nella pagina.";
+  if (!axe) return f("audit.noAxe");
   const MAX_EXAMPLES = 5;
   // Our own overlay is not part of the page; frames are other documents, maybe of excluded sites.
   const { violations } = await axe.run({ exclude: ["cib-agent-overlay", "cib-selection"] }, { iframes: false, resultTypes: ["violations"] });
   const order = ["critical", "serious", "moderate", "minor"];
   violations.sort((a, b) => order.indexOf(a.impact) - order.indexOf(b.impact));
   const sections = violations.map((v) => {
-    const more = v.nodes.length > MAX_EXAMPLES ? [`- … altri ${v.nodes.length - MAX_EXAMPLES}`] : [];
+    const more = v.nodes.length > MAX_EXAMPLES ? [`- ${f("audit.more", { n: v.nodes.length - MAX_EXAMPLES })}`] : [];
     const nodes = v.nodes.slice(0, MAX_EXAMPLES).map((n: { target: unknown[] }) => `- ${n.target.flat().join(" ")}`);
     return [`[${v.impact}] ${v.id}: ${v.help} (${v.nodes.length})`, v.helpUrl, ...nodes, ...more].join("\n");
   });
-  const head = violations.length ? `${violations.length} regole violate.` : "Nessuna violazione trovata.";
-  return [`${head} axe-core: le regole automatiche non sostituiscono una verifica a mano (tastiera, lettore di schermo).`, ...sections].join("\n\n");
+  const head = violations.length ? f("audit.violated", { n: violations.length }) : f("audit.noViolations");
+  return [`${head} ${f("audit.axeNote")}`, ...sections].join("\n\n");
 }
