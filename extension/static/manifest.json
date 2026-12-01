@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Pilot for GitHub Copilot CLI",
   "short_name": "AI Pilot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA+ptDzD/ie86bJ6aQ5KcV1Mf0RYJjv5i2ASCzkMH9a3AeE09YnKxM0PSEvd0NShzniOD+1HlxmMe31OQdFqWjXnEJaDLDMNoTvyiEuGdrsFIgn8v5A00hsJ9Wc1Zy5sWPJxSTbrAZQhcZklYx4pJYYHI44rZm1dgHPmsOjdwCmxgZjHFIS5cIeRRbacQJwQCsi6Mp3o5egF3zcDv/zkTPVa/0UEr1j9PZJ4fPbVoU41OOCo+4juRdApLoFsahIQaL6vtqWtRxHdwwtJ1JVktUswMb99m6pMmvue0II61hK4MF6Q6kvjnni6qxyRU1tTNO9Jm5ehjEVh9Yo3L5Yc80MwIDAQAB",
   "description": "__MSG_description__",
   "default_locale": "en",
