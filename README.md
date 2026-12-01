@@ -26,7 +26,7 @@ The hub is started by Chrome through Native Messaging when the extension loads a
 
 ### From the Chrome Web Store
 
-A Store extension cannot install programs, so the native host is installed separately, once per computer (Node ≥ 20 and Copilot CLI required). Download `copilot-in-browser-vX.Y.Z-host.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page, unzip it in a permanent folder and run:
+A Store extension cannot install programs, so the native host is installed separately, once per computer (Node ≥ 20 and Copilot CLI required). Download `ai-pilot-vX.Y.Z-host.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page, unzip it in a permanent folder and run:
 ```bash
 node host/install.js     # install or update
 node host/doctor.js      # check
@@ -36,12 +36,12 @@ The host accepts both the development ID and the Store ID (`STORE_EXTENSION_ID` 
 
 ### From a release
 
-1. Download `copilot-in-browser-vX.Y.Z.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page and unzip it in a permanent folder (the installer records absolute paths).
+1. Download `ai-pilot-vX.Y.Z.zip` from the [Releases](https://github.com/spdivn/copilot-in-browser/releases) page and unzip it in a permanent folder (the installer records absolute paths).
 2. Register the native host and the MCP server:
    ```bash
-   node copilot-in-browser-vX.Y.Z/host/install.js
+   node ai-pilot-vX.Y.Z/host/install.js
    ```
-3. Continue from step 2 below, selecting the `copilot-in-browser-vX.Y.Z/extension` folder in **Load unpacked**.
+3. Continue from step 2 below, selecting the `ai-pilot-vX.Y.Z/extension` folder in **Load unpacked**.
 
 To update, unzip the new release, re-run its `host/install.js` and load its `extension` folder. The release also contains `…-extension.zip` (the extension folder only).
 
@@ -295,7 +295,7 @@ Steps 3–5, 9, 10, 14–15, the tools of 22 (and the copy, prompt recall and me
 npm version patch      # or minor / major: bumps package.json and manifest.json, commits and tags vX.Y.Z
 git push --follow-tags
 ```
-The tag starts `.github/workflows/release.yml`: it checks that the tag matches both versions, runs typecheck, lint, format check, unit, smoke and e2e tests, then publishes a GitHub release with `copilot-in-browser-vX.Y.Z.zip` (`host/` + `extension/`) and `copilot-in-browser-vX.Y.Z-extension.zip`. Versions must be numeric (`x.y.z`): Chrome refuses others.
+The tag starts `.github/workflows/release.yml`: it checks that the tag matches both versions, runs typecheck, lint, format check, unit, smoke and e2e tests, then publishes a GitHub release with `ai-pilot-vX.Y.Z.zip` (`host/` + `extension/`) and `ai-pilot-vX.Y.Z-extension.zip`. Versions must be numeric (`x.y.z`): Chrome refuses others.
 
 `npm run package` builds every artifact in `release/` (needs `zip`): the two zips above, `…-host.zip` (host only), `…-store.zip` (the extension without `"key"`, to upload to the Chrome Web Store) and `ai-pilot-host-X.Y.Z.tgz`; publish the npm package with `npm publish release/npm`. After the first Store upload, put the assigned ID in `STORE_EXTENSION_ID` (`shared/constants.ts`), so the host accepts it. The Store review will ask why `nativeMessaging`, `debugger` and `<all_urls>` are needed.
 
@@ -324,7 +324,7 @@ Start with `npm run doctor` (from a release: `node host/doctor.js`). It checks N
    ```bash
    npm run uninstall-host
    ```
-   (from a release: `node copilot-in-browser-vX.Y.Z/host/uninstall.js`)
+   (from a release: `node ai-pilot-vX.Y.Z/host/uninstall.js`)
    It removes the Native Messaging manifests (Windows: the `HKCU` registry keys), the `~/.copilot-in-browser/` folder (token, config, launcher, socket, log) and the `copilot-in-browser` entry from `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`), keeping the other MCP servers. If that file is not valid JSON it is left untouched and the script tells you to remove the entry by hand.
 3. Restart the browser to stop a hub that is still running.
 

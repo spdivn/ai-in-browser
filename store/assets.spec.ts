@@ -164,6 +164,7 @@ for (const lang of ["it", "en"] as const) {
     await tile.setViewportSize({ width: 1400, height: 800 });
     await promo(tile, lang, 440, 280, path.join(dir, "promo-small.png"));
     await promo(tile, lang, 1400, 560, path.join(dir, "promo-marquee.png"));
+    if (lang === "en") await promo(tile, lang, 1280, 640, path.join(OUT, "social-preview.png"));
     await ext.context.unroute("https://shop.example.com/**");
     fs.rmSync(demoFile, { force: true });
   });

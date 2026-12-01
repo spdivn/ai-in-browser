@@ -1,8 +1,8 @@
 // Builds the release artifacts in release/ (run after `npm run build`; needs the `zip` command):
-//   copilot-in-browser-vX.Y.Z.zip            host/ + extension/ (unpacked install, ID pinned by the manifest key)
-//   copilot-in-browser-vX.Y.Z-extension.zip  the extension folder only
-//   copilot-in-browser-vX.Y.Z-store.zip      the extension for the Chrome Web Store (no "key": the Store assigns the ID)
-//   copilot-in-browser-vX.Y.Z-host.zip       host/ only, for users who installed the extension from the Store
+//   ai-pilot-vX.Y.Z.zip            host/ + extension/ (unpacked install, ID pinned by the manifest key)
+//   ai-pilot-vX.Y.Z-extension.zip  the extension folder only
+//   ai-pilot-vX.Y.Z-store.zip      the extension for the Chrome Web Store (no "key": the Store assigns the ID)
+//   ai-pilot-vX.Y.Z-host.zip       host/ only, for users who installed the extension from the Store
 //   ai-pilot-host-X.Y.Z.tgz        npm package (`npx ai-pilot-host`); publish with `npm publish release/npm`
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,7 +12,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const dist = path.join(root, "dist");
 const out = path.join(root, "release");
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-const name = `copilot-in-browser-v${version}`;
+const name = `ai-pilot-v${version}`;
 
 if (!fs.existsSync(path.join(dist, "host", "cli.js"))) {
   console.error("package.mjs: run `npm run build` first.");
