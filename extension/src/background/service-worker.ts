@@ -50,7 +50,17 @@ import {
 } from "./permissions";
 import { markUntrusted } from "./untrusted";
 import { redactText } from "./redact";
-import { executeTool, getPageContext, pickOnActiveTab, resolveTarget, selectedText, webUrl, type ToolTarget } from "./tool-executor";
+import {
+  executeTool,
+  forgetTargets,
+  getPageContext,
+  pickOnActiveTab,
+  resolveTarget,
+  selectedText,
+  unpinTarget,
+  webUrl,
+  type ToolTarget,
+} from "./tool-executor";
 
 const CONFIRM_TIMEOUT_MS = 60_000;
 /** Shorter than the 120 s a terminal call waits. */
@@ -210,6 +220,7 @@ function ask<T>(id: string, message: SwToPanel, timeoutMs: number, onTimeout: T)
 
 /** Marks that no answer is running and forgets the permissions granted for it. */
 function endAnswer(): void {
+  unpinTarget("panel");
   answering = false;
   turnHosts.clear();
 }
@@ -295,7 +306,7 @@ function activity(name: string, status: "running" | ActivityEntry["status"], det
 }
 
 /** The single path of every tool call: validate, check permissions, ask the user if needed, run it and log the outcome. */
-async function handleToolCall(name: string, args: Record<string, unknown>, fromPanel = false): Promise<ToolResult> {
+async function handleToolCall(name: string, args: Record<string, unknown>, fromPanel = false, session = "panel"): Promise<ToolResult> {
   const spec = toolByName(name);
   if (!spec) return { ok: false, error: t("bg.unknownTool", { name }) };
   const stopsBefore = stopCount;
@@ -313,7 +324,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
   }
   let target: ToolTarget;
   try {
-    target = await resolveTarget(name, args);
+    target = await resolveTarget(name, args, session);
   } catch (e) {
     activity(name, "error", errorText(e));
     return { ok: false, error: errorText(e) };
@@ -423,7 +434,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, fromP
     // Looked up before acting: a click may remove the element.
     const { name: element } = await lookUpTargets(target.tabId, args, false);
     if (view && target.tabId !== undefined) await showOverlay(target.tabId, view);
-    const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u)));
+    const result = markUntrusted(name, await executeTool(name, args, target.tabId, (u) => isExcluded(permState, u), session));
     armIdle();
     // The chat's steps are those of its own copilot, not of a terminal using the browser meanwhile.
     if (fromPanel && located && result.ok && recorded.length < MAX_RECORDED) {
@@ -527,11 +538,13 @@ async function onHubMessage(msg: HubToExt, from: chrome.runtime.Port): Promise<v
     case "tool.call": {
       // The panel's own calls end with its answer, and its connection never closes while it lives.
       if (msg.client !== undefined && !msg.panel) clients.add(msg.client);
-      const result = await handleToolCall(msg.name, msg.args, msg.panel);
+      const session = msg.panel ? "panel" : `client:${msg.client}`;
+      const result = await handleToolCall(msg.name, msg.args, msg.panel, session);
       reply({ type: "tool.result", callId: msg.callId, result });
       break;
     }
     case "client.gone":
+      forgetTargets(`client:${msg.client}`);
       // Mocks, emulation and recording stay for as long as someone who may have set them is there.
       if (clients.delete(msg.client) && !clients.size && !answering) void serialized(releaseAll);
       break;
@@ -654,6 +667,7 @@ function connectHub(): void {
     // Queued calls belong to an answer that is gone.
     dropWaiting("bg.cancelled");
     clients.clear();
+    forgetTargets();
     caseEnd = undefined;
     endAnswer();
     iconAnimator.stop();
@@ -724,6 +738,7 @@ async function onPanelMessage(port: chrome.runtime.Port, m: PanelToSw): Promise<
         if (lastStatus?.type === "status" && lastStatus.copilot === "starting") return;
         history = [];
         recorded = [];
+        forgetTargets("panel");
         caseEnd = undefined;
         lastUsage = undefined;
         lastTokens = undefined;

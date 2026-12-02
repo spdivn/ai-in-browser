@@ -47,7 +47,22 @@ import {
   type PageResult,
 } from "./page-scripts";
 
-let targetTabId: number | undefined;
+/** Each session (the panel, one per terminal connection) has its own tab: what it selected, else where its first call landed. */
+const selectedTabs = new Map<string, number>();
+const pinnedTabs = new Map<string, number>();
+
+/** Lets a session follow the active tab again; a tab it selected stays. */
+export function unpinTarget(session: string): void {
+  pinnedTabs.delete(session);
+}
+
+/** Drops every tab remembered for a session that ended, or for all of them. */
+export function forgetTargets(session?: string): void {
+  for (const tabs of [selectedTabs, pinnedTabs]) {
+    if (session === undefined) tabs.clear();
+    else tabs.delete(session);
+  }
+}
 
 const KEY_CODES: Record<string, number> = {
   Enter: 13,
@@ -84,17 +99,20 @@ export function webUrl(raw: unknown): string {
   return url;
 }
 
-/** The tab tools act on: the one the model selected, or the active one. */
-export async function targetTab(): Promise<chrome.tabs.Tab> {
-  if (targetTabId !== undefined) {
+/** The tab a session's tools act on: the one it selected or is pinned to, else the active one, which pins it. */
+export async function targetTab(session?: string, pin = true): Promise<chrome.tabs.Tab> {
+  for (const tabs of [selectedTabs, pinnedTabs]) {
+    const id = session === undefined ? undefined : tabs.get(session);
+    if (id === undefined) continue;
     try {
-      return await chrome.tabs.get(targetTabId);
+      return await chrome.tabs.get(id);
     } catch {
-      targetTabId = undefined;
+      tabs.delete(session!);
     }
   }
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab?.id) throw new Error(t("bg.noActiveTab"));
+  if (session !== undefined && pin) pinnedTabs.set(session, tab.id);
   return tab;
 }
 
@@ -614,14 +632,14 @@ export interface ToolTarget {
 }
 
 /** Which tab and address a call would touch, so that permissions can be decided before running it. */
-export async function resolveTarget(name: string, args: Record<string, unknown>): Promise<ToolTarget> {
+export async function resolveTarget(name: string, args: Record<string, unknown>, session = "panel"): Promise<ToolTarget> {
   if (name === "browser_tabs_list") return {};
   if (name === "browser_tab_new") return { url: String(args.url) };
   if (name === "browser_tab_select" || name === "browser_tab_close") {
     const tab = await chrome.tabs.get(Number(args.tabId));
     return { tabId: tab.id, url: tab.url };
   }
-  const tab = await targetTab();
+  const tab = await targetTab(session);
   if (name === "browser_navigate" && !isHistoryStep(args.url)) return { tabId: tab.id, url: String(args.url), pageUrl: tab.url };
   const frames = [...new Set(refsOf(args).map((r) => parseRef(r).frameId))];
   if (frames.some((f) => f !== 0)) {
@@ -635,7 +653,7 @@ export async function resolveTarget(name: string, args: Record<string, unknown>)
 
 /** Page content the user attaches to a prompt: excluded sites are refused here too. */
 export async function getPageContext(excluded: (url?: string) => boolean, tabId?: number): Promise<PageContext> {
-  const tab = tabId === undefined ? await targetTab() : await chrome.tabs.get(tabId);
+  const tab = tabId === undefined ? await targetTab("panel", false) : await chrome.tabs.get(tabId);
   if (excluded(tab.url)) throw new Error(excludedReason());
   const { url, title, text, selection } = await runInTab(tab.id!, getPageText, [pageTexts()]);
   await joinGroup(tab.id);
@@ -920,14 +938,15 @@ export async function executeTool(
   args: Record<string, unknown>,
   tabId?: number,
   excluded: (url?: string) => boolean = () => false,
+  session = "panel",
 ): Promise<ToolResult> {
   /** The tab of this call. */
-  const tid = async () => tabId ?? (await targetTab()).id!;
+  const tid = async () => tabId ?? (await targetTab(session)).id!;
   try {
     switch (name) {
       case "browser_tabs_list": {
         const tabs = await chrome.tabs.query({});
-        const current = await targetTab().catch(() => undefined);
+        const current = await targetTab(session).catch(() => undefined);
         /** One tab as a line of the list, hiding excluded sites. */
         const line = (tab: chrome.tabs.Tab) => (excluded(tab.url) ? t("bg.excludedSite") : redactText(`${tab.title}\t${tab.url}`));
         return text(tabs.map((tab) => `${tab.id === current?.id ? "*" : " "} ${tab.id}\t${line(tab)}`).join("\n"));
@@ -936,7 +955,7 @@ export async function executeTool(
         // Target only: the tab is not brought to the front, so the user keeps their current tab.
         const tab = await chrome.tabs.get(Number(args.tabId));
         if (!tab?.id) return { ok: false, error: t("bg.tabNotFound") };
-        targetTabId = tab.id;
+        selectedTabs.set(session, tab.id);
         return text(t("bg.tabSelected", { id: tab.id, title: tab.title ?? "" }));
       }
       case "browser_get_page_text": {
@@ -1086,7 +1105,7 @@ export async function executeTool(
       }
       case "browser_tab_new": {
         const tab = await chrome.tabs.create({ url: webUrl(args.url), active: false });
-        targetTabId = tab.id;
+        selectedTabs.set(session, tab.id!);
         await joinGroup(tab.id);
         await waitForLoad(tab.id!, true);
         return text(t("bg.tabNew", { id: tab.id ?? "" }));
@@ -1094,7 +1113,6 @@ export async function executeTool(
       case "browser_tab_close": {
         const id = Number(args.tabId);
         await chrome.tabs.remove(id);
-        if (targetTabId === id) targetTabId = undefined;
         return text(t("bg.tabClosed", { id }));
       }
       default:
