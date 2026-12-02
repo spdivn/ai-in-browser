@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const executeTool = vi.fn();
 const releaseAll = vi.fn(async () => {});
+const forgetTargets = vi.fn();
+const unpinTarget = vi.fn();
 let tab: { id: number; url: string; pendingUrl?: string };
 
 vi.mock("../extension/src/background/tool-executor", () => ({
   executeTool: (...a: unknown[]) => executeTool(...a),
   getPageContext: vi.fn(),
+  forgetTargets: (...a: unknown[]) => forgetTargets(...a),
+  unpinTarget: (...a: unknown[]) => unpinTarget(...a),
   pickOnActiveTab: vi.fn(),
   selectedText: vi.fn(),
   webUrl: (u: unknown) => String(u),
@@ -104,6 +108,8 @@ beforeEach(() => {
   tab = { id: 1, url: "https://a.it/" };
   executeTool.mockReset().mockImplementation(async () => ({ ok: true, content: [{ type: "text", text: "ok" }] }));
   releaseAll.mockClear();
+  forgetTargets.mockClear();
+  unpinTarget.mockClear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -396,5 +402,22 @@ describe("after the extension is installed or updated", () => {
     await flush();
     expect(chrome.tabs.query).toHaveBeenCalledWith({ url: ["http://*/*", "https://*/*"] });
     expect(injected).toEqual([3, 4].map((tabId) => ({ target: { tabId }, files: ["selection-button.js"] })));
+  });
+});
+
+describe("the tab of each session", () => {
+  it("is chosen by who calls, and released when that one is done", async () => {
+    await boot({ mode: "all", allowlist: [] });
+    hub().onMessage.emit({ type: "tool.call", callId: "t1", name: "browser_click", args: { ref: "e1" }, client: 3 });
+    await flush();
+    hub().onMessage.emit({ type: "tool.call", callId: "t2", name: "browser_click", args: { ref: "e1" }, client: 4, panel: true });
+    await flush();
+    expect(executeTool.mock.calls.map((c) => c[4])).toEqual(["client:3", "panel"]);
+    hub().onMessage.emit({ type: "client.gone", client: 3 });
+    await flush();
+    expect(forgetTargets).toHaveBeenCalledWith("client:3");
+    hub().onMessage.emit({ type: "prompt.done", stopReason: "end_turn" });
+    await flush();
+    expect(unpinTarget).toHaveBeenCalledWith("panel");
   });
 });

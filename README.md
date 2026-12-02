@@ -215,6 +215,8 @@ While Copilot acts on a page, a purple border and the "Copilot is working here" 
 
 Chrome lets the extension answer only dialogs opened while it was watching, hence `browser_dialog` comes first; a dialog already open on other tabs must be closed by hand. A page that does not answer within 15 s (for example blocked by an `alert`/`confirm` dialog) makes the tool fail with "The page is not responding" instead of hanging.
 
+Each session has its own target tab: the side panel and every terminal `copilot` never move each other's. A terminal session stays on the tab its first call landed on (or the one it selected) until it ends: switching tab yourself does not move it, `browser_tab_select` does. The panel stays on a tab until the answer ends, then follows the active tab again, unless it selected one (a new chat drops the selection).
+
 The agent works on tabs in the background: `browser_tab_new` and `browser_tab_select` never change the tab you are looking at. `browser_screenshot` on a background tab also uses `chrome.debugger` (`Page.captureScreenshot`); only if that fails does it briefly activate the tab and then switch back to the one you were on.
 
 ### From the terminal
